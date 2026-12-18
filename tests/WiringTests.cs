@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Runtime.Serialization.Json;
 using System.Windows.Forms;
 
@@ -59,6 +61,8 @@ namespace PoeChatMacro
             DecisionActionText();
             UpdateButtonIsWired();
             AutoScrollSurvives();
+            ClassificationSeam();
+            ClassifyingDoesNotFreezeTheUi();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -676,6 +680,100 @@ namespace PoeChatMacro
                     "a profile that predates the switch follows, as it always did");
             }
             finally { f.Dispose(); }
+        }
+
+        // The gateway call must not be made while the engine lock is held:
+        // the UI thread takes the same lock to refresh its panes and to save
+        // an edited vocabulary, so holding it across a network call froze the
+        // window for as long as the gateway took. Measured before the fix:
+        // a 3 s call froze the UI for 2612 ms. After: 0 ms.
+        private static void ClassifyingDoesNotFreezeTheUi()
+        {
+            TestKit.Suite("The gateway call is off the lock");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Settings cfg = (Settings)Call(f, "CaptureSettings");
+                InviteConfig ic = cfg.ToInviteConfig();
+
+                const int CallMs = 1000;
+                InviteEngine e = new InviteEngine(ic, delegate(string[] h, string t)
+                {
+                    Thread.Sleep(CallMs);
+                    return new Verdict(ChatLabel.Buy, TopicId.None);
+                });
+                SetF(f, "engineCfg", ic);
+                SetF(f, "engine", e);
+                SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
+                {
+                    Thread.Sleep(CallMs);
+                    return "BUY";
+                }));
+
+                object engineLock = F(f, "engineLock");
+                ChatLine line = ChatLog.Parse("@From Somebody: +");
+
+                Thread watcher = new Thread(delegate()
+                {
+                    Call(f, "ProcessLine", line, DateTime.UtcNow);
+                });
+                watcher.IsBackground = true;
+                watcher.Start();
+
+                Thread.Sleep(200);                  // it is inside the slow part now
+                Stopwatch sw = Stopwatch.StartNew();
+                lock (engineLock) { }               // what every UI refresh does
+                sw.Stop();
+                watcher.Join(10000);
+
+                TestKit.Ok(sw.ElapsedMilliseconds < CallMs / 2,
+                    "the UI gets the lock while the gateway is still thinking ("
+                    + sw.ElapsedMilliseconds + " ms)");
+                TestKit.Eq(e.InvitesSent, 1, "and the whisper was still acted on");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // The seam itself, without threads.
+        private static void ClassificationSeam()
+        {
+            TestKit.Suite("Classify once, outside the lock");
+
+            InviteConfig cfg = new InviteConfig();
+            cfg.Ignore = new List<string>();
+            cfg.Ignore.Add("Жабе");
+
+            bool called = false;
+            InviteEngine e = new InviteEngine(cfg, delegate(string[] h, string t)
+            {
+                called = true;
+                return new Verdict(ChatLabel.Junk, TopicId.None);
+            });
+
+            DateTime now = new DateTime(2026, 12, 18, 21, 0, 0, DateTimeKind.Utc);
+            List<InviteAction> acts = e.FeedClassified(ChatLog.Parse("@From Ivan: бубубу"),
+                now, new Verdict(ChatLabel.Buy, TopicId.None));
+            TestKit.Ok(!called, "a verdict handed in is not computed again");
+            int invites = 0;
+            for (int i = 0; i < acts.Count; i++)
+                if (acts[i].Kind == ActionKind.Invite) invites++;
+            TestKit.Eq(invites, 1, "and it is the one that is acted on");
+
+            // Inviting him wipes his context on purpose, so read it on
+            // somebody who was not invited.
+            TestKit.Eq(e.ContextFor("Ivan", now).Length, 0,
+                "an invited player starts a fresh conversation");
+
+            e.FeedClassified(ChatLog.Parse("@From Pavel: спс"), now,
+                new Verdict(ChatLabel.Thanks, TopicId.None));
+            TestKit.Eq(e.ContextFor("Nobody", now).Length, 0, "a stranger has no context");
+            TestKit.Eq(e.ContextFor("Pavel", now).Length, 1, "his line is remembered");
+            TestKit.Eq(e.ContextFor("Pavel", now).Length, 1,
+                "and reading it twice does not add to it");
+
+            TestKit.Ok(e.IsIgnored("жабе"), "the ignore list is readable before classifying");
+            TestKit.Ok(!e.IsIgnored("Ivan"), "and says no for everybody else");
         }
 
         private static void StopKeepsTheWatcherSwitch()

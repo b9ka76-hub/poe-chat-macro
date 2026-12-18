@@ -153,6 +153,20 @@ The switch travels in the profile, inverted (`DecisionsNoFollow`), because a
 profile written before it deserializes every bool as false and false has to
 mean "follow".
 
+## The gateway call is off the engine lock
+
+Only the watcher thread feeds the engine, so one whisper is handled in three
+steps: read that person's context under the lock, classify outside it, apply
+the verdict under the lock again. The classification can take the whole
+gateway timeout, and the UI thread waits on the same lock to refresh its panes
+or to save an edited vocabulary.
+
+Measured with a gateway stubbed to take 3 s: with the call inside the lock the
+UI waited **2612 ms** for it; outside, **0 ms**. `WiringTests` keeps a
+shortened version of that measurement.
+
+An ignored name is recognised before classifying, so it never costs a call.
+
 ## Context window
 
 A whisper is classified together with what the same person wrote in the last

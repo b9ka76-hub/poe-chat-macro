@@ -2190,28 +2190,7 @@ namespace PoeChatMacro
                     {
                         ChatLine parsed = ChatLog.Parse(lines[i]);
                         if (parsed.Kind == ChatKind.None) continue;
-
-                        List<InviteAction> acts;
-                        int sent, slots;
-                        bool queued;
-                        lock (engineLock)
-                        {
-                            if (engine == null) break;
-                            acts = engine.Feed(parsed, DateTime.UtcNow);
-                            sent = engine.InvitesSent;
-                            slots = engine.Config.Slots;
-                            queued = QueueHolds(engine, parsed.Name);
-                        }
-
-                        // Composing and storing the line is a string build, a list
-                        // append and one short file append - no UI, no lock the UI
-                        // thread holds, so the watcher keeps its 300 ms rhythm.
-                        if (parsed.Kind == ChatKind.Whisper)
-                            LogDecision(parsed, acts, sent, slots, queued);
-                        else if (parsed.Kind == ChatKind.PartyFull && acts.Count > 0)
-                            LogGameSaid("party full", "stop - the game refused an invite");
-
-                        for (int k = 0; k < acts.Count; k++) ApplyInviteAction(acts[k]);
+                        ProcessLine(parsed, DateTime.UtcNow);
                     }
                     if (lines.Count > 0) PostInviteRefresh();
                 }
@@ -2225,6 +2204,60 @@ namespace PoeChatMacro
                 for (int slept = 0; slept < WatcherPollMs && watcherRunning; slept += 50)
                     Thread.Sleep(50);
             }
+        }
+
+        // One log line, start to finish. Split out of the watcher loop so the
+        // slow part can be measured and tested on its own.
+        //
+        // The classification is deliberately NOT inside the lock. It can take
+        // the full gateway timeout, and the UI thread waits on the same lock
+        // to refresh its panes or to save an edited vocabulary - holding it
+        // across a network call froze the window for as long as the gateway
+        // felt like taking. Only the watcher thread feeds the engine, so
+        // nothing else can touch its state between the two locked sections.
+        private void ProcessLine(ChatLine parsed, DateTime now)
+        {
+            Verdict verdict = new Verdict(ChatLabel.Junk, TopicId.None);
+            bool classified = false;
+
+            if (parsed.Kind == ChatKind.Whisper && !string.IsNullOrEmpty(parsed.Name))
+            {
+                string[] history;
+                lock (engineLock)
+                {
+                    if (engine == null) return;
+                    // An ignored name never costs a gateway call.
+                    if (engine.IsIgnored(parsed.Name)) return;
+                    history = engine.ContextFor(parsed.Name, now);
+                }
+
+                verdict = ClassifyWhisper(history, parsed.Text);
+                classified = true;
+            }
+
+            List<InviteAction> acts;
+            int sent, slots;
+            bool queued;
+            lock (engineLock)
+            {
+                if (engine == null) return;
+                acts = classified
+                    ? engine.FeedClassified(parsed, now, verdict)
+                    : engine.Feed(parsed, now);
+                sent = engine.InvitesSent;
+                slots = engine.Config.Slots;
+                queued = QueueHolds(engine, parsed.Name);
+            }
+
+            // Composing and storing the line is a string build, a list append
+            // and one short file append - no UI, no lock the UI thread holds,
+            // so the watcher keeps its 300 ms rhythm.
+            if (parsed.Kind == ChatKind.Whisper)
+                LogDecision(parsed, acts, sent, slots, queued);
+            else if (parsed.Kind == ChatKind.PartyFull && acts.Count > 0)
+                LogGameSaid("party full", "stop - the game refused an invite");
+
+            for (int k = 0; k < acts.Count; k++) ApplyInviteAction(acts[k]);
         }
 
         private void PostInviteRefresh()

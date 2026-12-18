@@ -130,7 +130,35 @@ namespace PoeChatMacro
             // ones the new round invites. Drain() hands them out.
         }
 
+        // What this person said in the last few minutes, without recording
+        // anything. The caller asks for it, classifies off the lock - the
+        // gateway call is seconds long and the UI waits on the same lock -
+        // and hands the verdict back to FeedClassified.
+        public string[] ContextFor(string name, DateTime now)
+        {
+            return RecentFrom(name, now);
+        }
+
+        // Asked before classifying, so an ignored name never costs a call.
+        public bool IsIgnored(string name)
+        {
+            return Has(_cfg.Ignore, name);
+        }
+
         public List<InviteAction> Feed(ChatLine line, DateTime now)
+        {
+            return Feed(line, now, false, new Verdict(ChatLabel.Junk, TopicId.None));
+        }
+
+        // The same thing, with the classification already done elsewhere.
+        // The injected classifier is not called at all on this path.
+        public List<InviteAction> FeedClassified(ChatLine line, DateTime now, Verdict verdict)
+        {
+            return Feed(line, now, true, verdict);
+        }
+
+        private List<InviteAction> Feed(ChatLine line, DateTime now, bool haveVerdict,
+            Verdict given)
         {
             List<InviteAction> acts = new List<InviteAction>();
 
@@ -140,7 +168,7 @@ namespace PoeChatMacro
             switch (line.Kind)
             {
                 case ChatKind.Whisper:
-                    OnWhisper(line, now, acts);
+                    OnWhisper(line, now, acts, haveVerdict, given);
                     break;
 
                 case ChatKind.Joined:
@@ -205,17 +233,18 @@ namespace PoeChatMacro
         {
         }
 
-        private void OnWhisper(ChatLine line, DateTime now, List<InviteAction> acts)
+        private void OnWhisper(ChatLine line, DateTime now, List<InviteAction> acts,
+            bool haveVerdict, Verdict given)
         {
             string name = line.Name;
             if (string.IsNullOrEmpty(name)) return;
-            if (Has(_cfg.Ignore, name)) return;          // the ignore list wins over everything
+            if (IsIgnored(name)) return;                 // the ignore list wins over everything
 
             string text = line.Text == null ? "" : line.Text;
             string[] history = RecentFrom(name, now);
             Remember(name, text, now);
 
-            Verdict v = _classify(history, text);
+            Verdict v = haveVerdict ? given : _classify(history, text);
 
             if (v.Label == ChatLabel.Question)
             {
