@@ -1502,6 +1502,28 @@ namespace PoeChatMacro
 
             // ---- the answers: his own words, one row per topic
             pg.Controls.Add(Ui.Text("Answers - your words, nobody else's", 16, 376, 360, false));
+
+            var helpAnswers = new HelpBadge
+            {
+                Location = new Point(258, 377),
+                BubbleWidth = 470,
+                Help =
+                    "The classifier never writes chat text. It only decides WHAT a question "
+                    + "is about, and the line you typed here is what gets sent. Six subjects, "
+                    + "all taken from real whispers:\r\n\r\n"
+                    + "level    what level can I come at?\r\n"
+                    + "points   is this the 3rd ascendancy? how many points?\r\n"
+                    + "when     how long until the start? is it now?\r\n"
+                    + "price    how much is it? do I pay before or after?\r\n"
+                    + "reqs     any hp / gear requirements?\r\n"
+                    + "terms    what does 'scam = guild report' mean?\r\n\r\n"
+                    + "Russian or English is chosen by the buyer's own message: Cyrillic in it "
+                    + "sends the Russian line, otherwise the English one.\r\n\r\n"
+                    + "Leave a line empty and that subject is never answered - the whisper goes "
+                    + "to 'Needs an answer' instead, and you reply by hand."
+            };
+            pg.Controls.Add(helpAnswers);
+            helpAnswers.BringToFront();
             int colW = Math.Max(140, (w - 80 - 8) / 2);
             pg.Controls.Add(Ui.Small("topic", 16, 402, 60, 18));
             pg.Controls.Add(Ui.Small("Russian", 80, 402, colW, 18));
@@ -1540,7 +1562,21 @@ namespace PoeChatMacro
 
             // ---- the three read-only panes
             int paneTop = 422 + AnswerTopics.Length * 38 + 14;
-            pg.Controls.Add(Ui.Small("Waiting for a slot", 16, paneTop, 200, 18));
+            pg.Controls.Add(Ui.Small("Waiting for a slot", 16, paneTop, 118, 18));
+
+            var helpQueue = new HelpBadge
+            {
+                Location = new Point(136, paneTop - 2),
+                BubbleWidth = 430,
+                Help =
+                    "Buyers who asked after the party was already full.\r\n\r\n"
+                    + "They are kept in the order they wrote, and the next one is invited as "
+                    + "soon as a place opens - that is, when you press Start for a new round, "
+                    + "or when you raise the slot count.\r\n\r\n"
+                    + "Nobody here has been whispered to. They do not know they are queued."
+            };
+            pg.Controls.Add(helpQueue);
+            helpQueue.BringToFront();
             pg.Controls.Add(Ui.Small("Counters", 330, paneTop, 200, 18));
 
             inpQueue = ReadOnlyPane(16, paneTop + 20, 300, 76);
@@ -1553,11 +1589,28 @@ namespace PoeChatMacro
             };
             lblCounters = Ui.Text("invited 0, arrived 0", 14, 12, Math.Max(180, w - 342), false);
             card.Controls.Add(lblCounters);
-            card.Controls.Add(Ui.Small("the cap counts invites sent, arrivals are the truth beside it",
+            card.Controls.Add(Ui.Small("the cap counts invites sent",
                 14, 38, Math.Max(180, w - 342), 30));
             pg.Controls.Add(card);
 
             int askTop = paneTop + 110;
+            var helpPending = new HelpBadge
+            {
+                Location = new Point(440, askTop - 2),
+                BubbleWidth = 450,
+                Help =
+                    "Whispers the program would not answer on its own: a question whose "
+                    + "subject it could not place, or one whose answer line you left empty.\r\n\r\n"
+                    + "Nothing was sent to these people - answer them yourself in the game.\r\n\r\n"
+                    + "If the same question keeps coming back, click the line, pick the subject "
+                    + "it belongs to on the right, and press Make a topic. The answer box for "
+                    + "that subject gets the focus; type your reply and from then on it is "
+                    + "answered automatically.\r\n\r\n"
+                    + "The six subjects are fixed - what they say is entirely yours."
+            };
+            pg.Controls.Add(helpPending);
+            helpPending.BringToFront();
+
             pg.Controls.Add(Ui.Small("Needs an answer - click a line, pick its topic, make a topic",
                 16, askTop, 420, 18));
 
