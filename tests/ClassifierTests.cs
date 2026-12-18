@@ -8,6 +8,13 @@ namespace PoeChatMacro
     // is wrong, never the expectation.
     internal static class ClassifierTests
     {
+        private static void Q(string text, Topic want, string what)
+        {
+            Verdict v = Classifier.ByWords(text);
+            TestKit.Eq(v.Label, ChatLabel.Question, what + " (label)");
+            TestKit.Eq(v.Topic, want, what + " (topic)");
+        }
+
         public static void RunAll()
         {
             TestKit.Suite("Classifier");
@@ -95,6 +102,26 @@ namespace PoeChatMacro
             TestKit.Check(v.Label == label && (!checkTopic || v.Topic == topic), what,
                 v.Label == label && (!checkTopic || v.Topic == topic)
                     ? "" : "got " + v.Label + "/" + v.Topic);
+
+            // A question does not need a question mark: in the sample half of
+            // them carry none, and before this they were silently ignored.
+            Q("какой уровень нужен", Topic.Level, "level question without a '?'");
+            Q("что значит скам гильд репорт", Topic.Terms, "terms question without a '?'");
+            Q("когда начало", Topic.When, "timing question without a '?'");
+            Q("а требования по хп есть", Topic.Reqs, "requirements question without a '?'");
+            Q("сколько поинтов дают", Topic.Points, "points question without a '?'");
+            Q("а что значит скам репорт и дашь ли ты скидку если я приведу друга",
+              Topic.Terms, "a long question is answered, not invited");
+
+            // ... but a bare currency link still means "take my money", even
+            // though "div" is also a price word.
+            TestKit.Eq(Classifier.ByWords("Divine Orb").Label, ChatLabel.Buy,
+                "a bare currency link stays Buy");
+            TestKit.Eq(Classifier.ByWords("Divine Orb х3 +1 на сехему").Label, ChatLabel.Buy,
+                "a currency link with a note stays Buy");
+            // A weak signal counts on its own, not inside a sentence.
+            TestKit.Eq(Classifier.ByWords("я").Label, ChatLabel.Buy, "'я' alone is a request");
+            TestKit.Eq(Classifier.ByWords("да").Label, ChatLabel.Buy, "'да' alone is a request");
         }
     }
 }

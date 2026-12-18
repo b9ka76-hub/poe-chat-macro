@@ -91,7 +91,15 @@ namespace PoeChatMacro
 
         private static readonly string[] BuyWords = new string[]
         {
-            "я", "го", "me", "go", "да", "+", "ya"
+            "го", "go", "+"
+        };
+        // Weak signals: a whole word that means "yes, me" on its own but that
+        // also turns up inside ordinary sentences ("дашь ли ты скидку если Я
+        // приведу друга"). They only count when the whisper is barely more
+        // than that word, or every long question would read as a request.
+        private static readonly string[] WeakBuyWords = new string[]
+        {
+            "я", "me", "да", "ya", "yes"
         };
 
         public static Verdict ByWords(string text)
@@ -109,13 +117,22 @@ namespace PoeChatMacro
             if (IsUnderAsk(low))
                 return new Verdict(ChatLabel.Haggle, Topic.None);
 
-            bool buying = HasAnyPart(low, BuyParts) || HasAnyWord(words, BuyWords);
+            bool buying = HasAnyPart(low, BuyParts) || HasAnyWord(words, BuyWords)
+                || (words.Count <= 2 && HasAnyWord(words, WeakBuyWords));
+
+            Topic subject = TopicOf(low);
 
             if (low.IndexOf('?') >= 0)
             {
-                Topic topic = TopicOf(low);
-                if (topic != Topic.None) return new Verdict(ChatLabel.Question, topic);
+                if (subject != Topic.None) return new Verdict(ChatLabel.Question, subject);
                 if (!buying) return new Verdict(ChatLabel.Question, Topic.Other);
+            }
+            // Half the questions in the sample carry no question mark at all
+            // ("какой уровень нужен", "когда начало"). Naming the subject is
+            // enough; without this they fell through to Junk and got no answer.
+            else if (subject != Topic.None && !buying)
+            {
+                return new Verdict(ChatLabel.Question, subject);
             }
 
             if (buying) return new Verdict(ChatLabel.Buy, Topic.None);
