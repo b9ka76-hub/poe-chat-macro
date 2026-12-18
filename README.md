@@ -1,4 +1,4 @@
-# PoE Chat Macro
+﻿# PoE Chat Macro
 
 Works with **Path of Exile 1 and Path of Exile 2** - the chat commands and the key
 sequence are identical, and the default window filter `Path of Exile` matches both
@@ -52,6 +52,28 @@ title the macro requires to be focused.
 Press **Save settings** to write `poe-chat-macro.json` next to the script; it is reloaded
 at startup.
 
+### Updates
+
+**Check for updates** asks GitHub for the newest published release of
+`b9ka76-hub/poe-chat-macro`, compares its tag with the version shown beside the
+button, and - after you confirm - downloads `PoEChatMacro.zip`, closes the
+program, unpacks the new build over the folder and starts it again.
+
+The release zip deliberately does **not** contain `poe-chat-macro.json`, so an
+update never overwrites settings, profiles or the gateway key. The button
+declines while the macro or the watcher is running: a restart mid-cycle would
+drop the invites still queued.
+
+Publishing a release:
+
+```
+git tag v1.2.0 && git push origin v1.2.0
+gh release create v1.2.0 PoEChatMacro.zip --repo b9ka76-hub/poe-chat-macro -t v1.2.0 -n "what changed"
+```
+
+`Updater.Version` in `src/Updater.cs` must equal the tag, otherwise the new
+build keeps offering itself the same update.
+
 ## Invites tab
 
 Reads the game's own `logs\Client.txt` - never the screen - and sorts each incoming
@@ -93,7 +115,7 @@ app, not a rebuild.
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform:x64 /optimize+ ^
   /out:PoEChatMacro.exe /win32manifest:src\app.manifest ^
   /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll ^
-  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs
+  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs
 ```
 
 ```

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows.Forms;
 
 namespace PoeChatMacro
@@ -17,6 +17,7 @@ namespace PoeChatMacro
             ModelClassifierTests.RunAll();
             EngineTests.RunAll();
             WiringTests.RunAll();
+            UpdaterTests.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0

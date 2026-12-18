@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -83,7 +83,10 @@ namespace PoeChatMacro
         {
             "+", "инв", "inv", "пати", "part", "сехем", "сахем", "сехэм",
             "sekhem", "sanctum", "купить", "покупа", "куплю", "беру", "возьму",
-            "есть место", "места есть", "место есть", "свободно", "gotov",
+            // "мест" on purpose, not "есть место": it catches every case
+            // form, the words either side ("есть ещё место") and the typo
+            // "месть". Asking whether a slot is free is a request to join.
+            "мест", "свободно", "слот", "slot", "спот", "gotov",
             "готов", "ready", "запиши", "собираеш", "хочу",
             // His advert asks buyers to link currency, so the link is the request.
             "orb", "divine", "exalt", "annul", "дивайн"
@@ -414,6 +417,8 @@ namespace PoeChatMacro
             "ya gotov", "BUY",
             "есть место?", "BUY",
             "места есть?", "BUY",
+            "место", "BUY",
+            "есть ещё месть?", "BUY",
             "на сехем", "BUY",
             "+ на сахем", "BUY",
             "хочу купить", "BUY",

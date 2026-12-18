@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace PoeChatMacro
 {
@@ -40,6 +40,15 @@ namespace PoeChatMacro
             Buy("Divine Orb");
             // The reply that turns an answered question into a request.
             Buy("тогда +");
+            // A buyer asking whether a slot is free is a buyer, not a question.
+            // Measured misread: "место" read as Junk and "есть ещё месть?"
+            // (a typo) read as QUESTION:OTHER, so the macro answered instead
+            // of inviting.
+            Buy("место");
+            Buy("есть ещё месть?");
+            Buy("а место есть");
+            Buy("свободные места?");
+            Buy("слот есть?");
 
             // --- QUESTION: answered from the owner's own text, never invited -
             Question("44 уровнем можно идти?", Topic.Level);

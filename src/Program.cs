@@ -1,4 +1,4 @@
-// PoE Chat Macro - rotates Path of Exile trade channels and posts a message.
+﻿// PoE Chat Macro - rotates Path of Exile trade channels and posts a message.
 // Native WinForms, .NET Framework 4.x. Input via SendInput (scancodes).
 //
 // Send sequence follows awakened-poe-trade (main/src/shortcuts/text-box.ts:18-50):
@@ -11,6 +11,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -501,7 +502,7 @@ namespace PoeChatMacro
         private const int DecisionPaneHeight = 132;
         private const int DecisionBlockHeight = 10 + 18 + 2 + DecisionPaneHeight;
         private const int BasicHeight = 570 + DecisionBlockHeight;
-        private const int AdvancedHeight = 884;
+        private const int AdvancedHeight = 940;
         private const int MacrosHeight = 520;
         // The Invites page is the tallest; it also scrolls, so a shorter screen
         // still reaches the panes at the bottom.
@@ -1193,6 +1194,40 @@ namespace PoeChatMacro
             chkTop.CheckedChanged += delegate { TopMost = chkTop.Checked; };
             pg.Controls.Add(chkTop);
 
+            y += 44;
+
+            // ---- update ----
+            pg.Controls.Add(Ui.Small("Version " + Updater.Version, 16, y + 7, 150, 18));
+
+            btnUpdate = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Check for updates",
+                Location = new Point(168, y),
+                Size = new Size(160, Theme.ControlHeight)
+            };
+            btnUpdate.Click += delegate { CheckForUpdate(); };
+            pg.Controls.Add(btnUpdate);
+
+            lblUpdate = Ui.Text("", 338, y + 7, w - 354, true);
+            pg.Controls.Add(lblUpdate);
+
+            pg.Controls.Add(new HelpBadge
+            {
+                Location = new Point(w - 8, y + 6),
+                BubbleWidth = 460,
+                Help =
+                    "Check for updates: спрашивает у GitHub, есть ли сборка новее "
+                    + "этой, и если есть - качает её и ставит.\r\n\r\n"
+                    + "Как это проходит: программа закрывается, поверх папки "
+                    + "распаковывается новый exe со шрифтами, программа "
+                    + "запускается снова. Твои настройки, профили и ключ от "
+                    + "gateway лежат в poe-chat-macro.json - этого файла в "
+                    + "обновлении нет, его не трогают.\r\n\r\n"
+                    + "Пока макрос или авто-инвайт работают, кнопка ничего не "
+                    + "делает: перезапуск в середине спама оборвал бы цикл."
+            });
+
             // keep the total honest as soon as anything feeding it changes
             foreach (ShadNumeric n in new[] { numCycle, numOpenDelay, numPreSend, numJitter,
                                               numCharDelay, numMaxTrade, numTradeStart })
@@ -1201,6 +1236,147 @@ namespace PoeChatMacro
             chkClipboard.CheckedChanged += delegate { RefreshTiming(); };
             chkClose.CheckedChanged += delegate { RefreshTiming(); };
             RefreshTiming();
+        }
+
+
+        // ---- self-update over GitHub releases ----
+
+        private ShadButton btnUpdate;
+        private Label lblUpdate;
+        private volatile bool updateBusy;
+
+        private void SayUpdate(string text)
+        {
+            if (lblUpdate == null || lblUpdate.IsDisposed) return;
+            // The window can close while the worker is still talking to
+            // GitHub; a handle that dies between the check and the call would
+            // throw on a thread with nobody to catch it.
+            try
+            {
+                if (lblUpdate.InvokeRequired)
+                {
+                    lblUpdate.BeginInvoke((MethodInvoker)delegate { SayUpdate(text); });
+                    return;
+                }
+                lblUpdate.Text = text;
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void EndUpdate(string text)
+        {
+            if (btnUpdate == null || btnUpdate.IsDisposed) return;
+            try
+            {
+                if (btnUpdate.InvokeRequired)
+                {
+                    btnUpdate.BeginInvoke((MethodInvoker)delegate { EndUpdate(text); });
+                    return;
+                }
+                updateBusy = false;
+                btnUpdate.Enabled = true;
+                SayUpdate(text);
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void CheckForUpdate()
+        {
+            if (updateBusy) return;
+
+            // Restarting mid-run would cut the spam cycle off and drop the
+            // invites still queued, so the button simply declines while
+            // anything is live.
+            if (running || workerRunning || watcherRunning)
+            {
+                SayUpdate("Сначала останови макрос и авто-инвайт.");
+                return;
+            }
+
+            updateBusy = true;
+            btnUpdate.Enabled = false;
+            SayUpdate("Спрашиваю GitHub...");
+
+            Thread t = new Thread(UpdateWorker);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void UpdateWorker()
+        {
+            string error;
+            Release latest = Updater.Fetch(Updater.Repo, Updater.TimeoutMs, out error);
+            if (latest == null)
+            {
+                EndUpdate("Не вышло: " + error);
+                return;
+            }
+            if (!Updater.IsNewer(latest.Tag))
+            {
+                EndUpdate("Уже последняя версия (" + Updater.Version + ").");
+                return;
+            }
+
+            string answer = Ask(latest);
+            if (answer != "yes")
+            {
+                EndUpdate("Есть " + latest.Tag + ". Обновление отложено.");
+                return;
+            }
+
+            SayUpdate("Качаю " + latest.Tag + "...");
+            string zip = Updater.Download(latest.Url, Updater.TimeoutMs * 4, out error);
+            if (zip == null)
+            {
+                EndUpdate("Не скачалось: " + error);
+                return;
+            }
+
+            string exe = Application.ExecutablePath;
+            string dir = Path.GetDirectoryName(exe);
+            string script = Updater.WriteScript(zip, dir, exe,
+                Process.GetCurrentProcess().Id, out error);
+            if (script == null)
+            {
+                EndUpdate("Не записать скрипт обновления: " + error);
+                return;
+            }
+            if (!Updater.Launch(script, out error))
+            {
+                EndUpdate("Не запустить обновление: " + error);
+                return;
+            }
+
+            SayUpdate("Обновляюсь, программа сейчас перезапустится...");
+            try { BeginInvoke((MethodInvoker)delegate { Close(); }); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        // Asked from the worker thread, answered on the UI thread.
+        private string Ask(Release latest)
+        {
+            string answer = "no";
+            string notes = latest.Notes;
+            if (notes != null && notes.Length > 600) notes = notes.Substring(0, 600) + "...";
+            try
+            {
+            Invoke((MethodInvoker)delegate
+            {
+                DialogResult r = MessageBox.Show(this,
+                    "Есть версия " + latest.Tag + ", у тебя " + Updater.Version + ".\r\n\r\n"
+                    + (string.IsNullOrEmpty(notes) ? "" : notes + "\r\n\r\n")
+                    + "Обновиться сейчас? Программа закроется и запустится заново. "
+                    + "Настройки, профили и ключ останутся на месте.",
+                    "Обновление", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r == DialogResult.Yes) answer = "yes";
+            });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+            return answer;
         }
 
         // ---- custom macros: own hotkey, own list of chat lines with own delays ----
@@ -1359,7 +1535,11 @@ namespace PoeChatMacro
         // The gateway the owner pays for. The URL is not a secret; the key is,
         // and it lives in the config file only - never in the repository.
         private const string ApiBaseUrl = "https://api.aikeysforyou.com";
-        private const int ApiTimeoutMs = 4000;
+        // 4000 was too tight: the flash model medians ~1.3 s and its slow
+        // tail ran past the deadline, so healthy calls were counted as
+        // outages and the tab read "gateway unreachable". 9 s still answers
+        // long before the median whisper-to-arrival gap of 16 s.
+        private const int ApiTimeoutMs = 9000;
         private const int WatcherPollMs = 300;
 
         private static readonly string[] ApiModels = new string[]

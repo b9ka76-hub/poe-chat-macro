@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -57,6 +57,7 @@ namespace PoeChatMacro
             DecisionHealthStates();
             DecisionFileSurvivesABadFolder();
             DecisionActionText();
+            UpdateButtonIsWired();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -582,6 +583,50 @@ namespace PoeChatMacro
         // Stop and F9 used to untick "Watch the game log", which read as the
         // checkbox turning itself off while buyers were writing. Stop means
         // "stop typing", not "forget what I set".
+        // The update button is a control that must reach a handler: a button
+        // built but never wired looks perfectly fine on screen and does
+        // nothing when pressed.
+        private static void UpdateButtonIsWired()
+        {
+            TestKit.Suite("Update button");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+
+            ShadButton btn = (ShadButton)F(f, "btnUpdate");
+            Label lbl = (Label)F(f, "lblUpdate");
+            TestKit.Ok(btn != null, "the button exists");
+            TestKit.Ok(lbl != null, "the status label exists");
+
+            Panel adv = (Panel)F(f, "pageAdvanced");
+            TestKit.Ok(adv != null && adv.Controls.Contains(btn),
+                "it sits on the Advanced page");
+            TestKit.Ok(btn != null && btn.Text == "Check for updates", "and says so");
+
+            // Pressing it mid-run must decline instead of restarting.
+            SetF(f, "running", true);
+            Call(btn, "OnClick", EventArgs.Empty);
+            TestKit.Ok(lbl.Text.IndexOf("останови") >= 0,
+                "pressed while the macro runs, it declines");
+            TestKit.Ok(btn.Enabled, "and stays pressable");
+
+            // With nothing running it must actually start the check, which is
+            // the proof the click reaches the handler at all.
+            SetF(f, "running", false);
+            SetF(f, "updateBusy", false);
+            lbl.Text = "";
+            Call(btn, "OnClick", EventArgs.Empty);
+            TestKit.Ok(lbl.Text.Length > 0, "pressed when idle, it starts asking GitHub");
+            TestKit.Ok(!btn.Enabled, "and locks itself while it asks");
+
+            // The version the app reports is the one the release tag is
+            // compared against, so an empty one would make every release look
+            // like an update.
+            TestKit.Ok(Updater.Version.Length > 0 && Updater.Compare(Updater.Version, "0.0.0") > 0,
+                "the build carries a real version");
+
+            f.Dispose();
+        }
+
         private static void StopKeepsTheWatcherSwitch()
         {
             TestKit.Suite("Stop keeps the watcher switch");
