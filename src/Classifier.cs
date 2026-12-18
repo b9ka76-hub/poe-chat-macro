@@ -42,6 +42,13 @@ namespace PoeChatMacro
         // haggling; the same price in a question is a question about the price.
         public const double OwnerPriceDiv = 3.0;
 
+        // The live asking price, seeded from the constant above and overwritten
+        // from Settings.AskPriceDiv when the app starts or a profile loads. It
+        // is a static because the word list is static and every caller wants
+        // the same price: the day he sells at 5 div, a hardcoded 3 would label
+        // every "за 4 дивана?" a haggle instead of a question.
+        public static double AskPriceDiv = OwnerPriceDiv;
+
         // Rough divine-per-chaos rate. Only its order of magnitude matters: it
         // decides whether a chaos-denominated offer undercuts the asking price.
         private const double ChaosPerDiv = 150.0;
@@ -176,7 +183,7 @@ namespace PoeChatMacro
             }
 
             if (!found) return false;
-            return div + chaos / ChaosPerDiv < OwnerPriceDiv;
+            return div + chaos / ChaosPerDiv < AskPriceDiv;
         }
 
         // Answer language is decided by the message, never by a model.

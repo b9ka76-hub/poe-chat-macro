@@ -1,0 +1,2379 @@
+// PoE Chat Macro - rotates Path of Exile trade channels and posts a message.
+// Native WinForms, .NET Framework 4.x. Input via SendInput (scancodes).
+//
+// Send sequence follows awakened-poe-trade (main/src/shortcuts/text-box.ts:18-50):
+//   Enter -> [Ctrl+A] -> Ctrl+V (or typed text) -> Enter -> Escape
+// Message text travels by clipboard, not synthesized keystrokes - that is the
+// pattern with evidence behind it, and the only one proven for non-ASCII.
+//
+// Delays follow nidark/Poe-Companion (PoeCompanion.ahk:128, 771-776).
+// UI tokens come from the shadcn/ui Figma kit - see Theme.cs.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace PoeChatMacro
+{
+    // ------------------------------------------------------------------ input
+
+    internal static class PoeInput
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Explicit, Size = 40)]
+        private struct INPUT
+        {
+            [FieldOffset(0)] public uint type;
+            [FieldOffset(8)] public KEYBDINPUT ki;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder s, int max);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        private const uint INPUT_KEYBOARD = 1;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+        private const uint KEYEVENTF_UNICODE = 0x0004;
+        private const uint KEYEVENTF_SCANCODE = 0x0008;
+
+        // Scancodes (set 1) - layout independent, unlike virtual keys.
+        public const ushort SC_ESC = 0x01;
+        public const ushort SC_ENTER = 0x1C;
+        public const ushort SC_CTRL = 0x1D;
+        public const ushort SC_SHIFT = 0x2A;
+        public const ushort SC_A = 0x1E;
+        public const ushort SC_V = 0x2F;
+
+        private static void Send(INPUT[] inputs)
+        {
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+            if (sent != inputs.Length)
+            {
+                throw new InvalidOperationException(
+                    "SendInput was blocked (sent " + sent + " of " + inputs.Length +
+                    "). Run as Administrator - PoE may run at a higher integrity level.");
+            }
+        }
+
+        private static INPUT Scan(ushort scan, bool up)
+        {
+            INPUT i = new INPUT();
+            i.type = INPUT_KEYBOARD;
+            i.ki.wScan = scan;
+            i.ki.dwFlags = KEYEVENTF_SCANCODE | (up ? KEYEVENTF_KEYUP : 0);
+            return i;
+        }
+
+        private static INPUT Uni(char c, bool up)
+        {
+            INPUT i = new INPUT();
+            i.type = INPUT_KEYBOARD;
+            i.ki.wScan = c;
+            i.ki.dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0);
+            return i;
+        }
+
+        public static void Tap(ushort scan)
+        {
+            Send(new[] { Scan(scan, false), Scan(scan, true) });
+        }
+
+        public static void CtrlTap(ushort scan)
+        {
+            Send(new[]
+            {
+                Scan(SC_CTRL, false), Scan(scan, false),
+                Scan(scan, true), Scan(SC_CTRL, true)
+            });
+        }
+
+        // A held physical Shift would turn the line into a modified keypress.
+        public static void ReleaseModifiers()
+        {
+            Send(new[] { Scan(SC_SHIFT, true), Scan(SC_CTRL, true) });
+        }
+
+        public static void TypeText(string s, int charDelayMs)
+        {
+            foreach (char c in s)
+            {
+                if (c == '\n' || c == '\r') continue;
+                Send(new[] { Uni(c, false), Uni(c, true) });
+                if (charDelayMs > 0) Thread.Sleep(charDelayMs);
+            }
+        }
+
+        public static string ActiveWindowTitle()
+        {
+            StringBuilder sb = new StringBuilder(512);
+            GetWindowTextW(GetForegroundWindow(), sb, sb.Capacity);
+            return sb.ToString();
+        }
+
+        // Panic key: Pause/Break.
+        public static bool PanicKeyDown()
+        {
+            return (GetAsyncKeyState(0x13) & 0x8000) != 0;
+        }
+    }
+
+    // --------------------------------------------------------------- settings
+
+    [DataContract]
+    internal sealed class MessagePreset
+    {
+        [DataMember] public string Name = "";
+        [DataMember] public string Text = "";
+        [DataMember] public string Command = "";
+        [DataMember] public string Language = "";
+    }
+
+    [DataContract]
+    internal sealed class MacroVariant
+    {
+        [DataMember] public string Name = "";
+        [DataMember] public string Steps = "";
+    }
+
+    [DataContract]
+    internal sealed class MacroBind
+    {
+        [DataMember] public string Name = "";
+        [DataMember] public int Key = 0;      // Keys value, modifier flags included
+        [DataMember] public string Steps = "";
+        [DataMember] public MacroVariant[] Variants = null;
+        [DataMember] public int ActiveVariant = 0;
+    }
+
+    [DataContract]
+    internal sealed class Settings
+    {
+        [DataMember] public string Message = "$WTS  Испытания схемы 4 этаж / 8 очков восхождения / 3div // ОПЛАТА ПОСЛЕ — СКАМ ГИЛЬД-РЕПОРТ";
+        [DataMember] public string Steps = "{cmd} {t} {lang}|1000\r\n{tag}{msg}|2500";
+        [DataMember] public int MaxTrade = 10;
+        [DataMember] public int TradeStart = 1;
+        [DataMember] public int CycleDelayMs = 2500;
+        [DataMember] public int JitterMs = 150;
+        [DataMember] public int CharDelayMs = 8;
+        [DataMember] public int OpenChatDelay = 130;
+        [DataMember] public int PreSendDelay = 130;
+        [DataMember] public bool UseClipboard = true;
+        [DataMember] public bool ClearChatBox = true;
+        [DataMember] public bool CloseChatAfter = false;
+        [DataMember] public int Counter = 1;
+        [DataMember] public int CounterStep = 1;
+        [DataMember] public bool OnlyWhenFocused = true;
+        [DataMember] public string WindowTitle = "Path of Exile";
+        [DataMember] public bool ManualMode = false;
+        [DataMember] public bool DarkTheme = true;
+        [DataMember] public MessagePreset[] Presets = null;
+        [DataMember] public int ActivePreset = 0;
+        [DataMember] public bool RotatePool = false;
+        [DataMember] public string ChannelCommand = "/trade";
+        [DataMember] public string MessageTag = "$";
+        [DataMember] public bool AlwaysOnTop = true;
+        [DataMember] public int StartKey = 0x77;   // F8
+        [DataMember] public int StopKey = 0x78;    // F9
+        [DataMember] public string LastProfile = "";
+        [DataMember] public MacroBind[] Macros = null;
+
+        // ---- auto-invite (Task 5). DataContractJsonSerializer never runs field
+        // initialisers, so a profile written before this feature deserialises
+        // with 0 / null / false here; NormaliseInvite() puts the documented
+        // defaults back and NormalisePool() calls it on every load path.
+        [DataMember] public bool InviteOn = false;
+        [DataMember] public int InviteSlots = DefaultSlots;
+        [DataMember] public string GameLogPath = "";
+        [DataMember] public string IgnoreList = "";          // one name per line
+        [DataMember] public string ApiKey = "";              // never committed
+        [DataMember] public string ApiModel = DefaultApiModel;
+        [DataMember] public bool ApiOn = false;
+        [DataMember] public string[] AnswerRu = InviteConfig.DefaultRu();
+        [DataMember] public string[] AnswerEn = InviteConfig.DefaultEn();
+        [DataMember] public double AskPriceDiv = Classifier.OwnerPriceDiv;
+
+        public const int DefaultSlots = 5;
+        public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
+
+        // The documented defaults for every invite field, applied to a fresh
+        // Settings and to an old profile that predates them alike.
+        public void NormaliseInvite()
+        {
+            if (InviteSlots <= 0) InviteSlots = DefaultSlots;
+            if (GameLogPath == null) GameLogPath = "";
+            if (IgnoreList == null) IgnoreList = "";
+            if (ApiKey == null) ApiKey = "";
+            if (string.IsNullOrEmpty(ApiModel)) ApiModel = DefaultApiModel;
+            if (AskPriceDiv <= 0) AskPriceDiv = Classifier.OwnerPriceDiv;
+            AnswerRu = NormaliseAnswers(AnswerRu, InviteConfig.DefaultRu());
+            AnswerEn = NormaliseAnswers(AnswerEn, InviteConfig.DefaultEn());
+        }
+
+        // The answers seed from InviteConfig, never from a second copy of the
+        // spec's table: two copies drift. A short array from an older build is
+        // padded, a long one trimmed, and nulls become empty strings.
+        private static string[] NormaliseAnswers(string[] got, string[] fallback)
+        {
+            if (got == null || got.Length == 0) return fallback;
+            string[] result = new string[InviteConfig.TopicCount];
+            for (int i = 0; i < result.Length; i++)
+                result[i] = i < got.Length && got[i] != null ? got[i] : "";
+            return result;
+        }
+
+        // The owner's lists travel as one text box per list, one entry a line.
+        public static List<string> SplitLines(string text)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(text)) return result;
+            foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
+            {
+                string t = raw.Trim();
+                if (t.Length > 0) result.Add(t);
+            }
+            return result;
+        }
+
+        // Everything the engine needs, built from the saved settings.
+        public InviteConfig ToInviteConfig()
+        {
+            var cfg = new InviteConfig();
+            cfg.Slots = InviteSlots > 0 ? InviteSlots : DefaultSlots;
+            cfg.Ignore = SplitLines(IgnoreList);
+            cfg.AnswerRu = NormaliseAnswers(AnswerRu, InviteConfig.DefaultRu());
+            cfg.AnswerEn = NormaliseAnswers(AnswerEn, InviteConfig.DefaultEn());
+            return cfg;
+        }
+
+        public const int MacroCount = 5;
+
+        public void NormaliseMacros()
+        {
+            var list = new System.Collections.Generic.List<MacroBind>();
+            if (Macros != null) list.AddRange(Macros);
+            while (list.Count < MacroCount) list.Add(new MacroBind());
+            if (list.Count > MacroCount) list.RemoveRange(MacroCount, list.Count - MacroCount);
+            foreach (MacroBind m in list)
+            {
+                if (m.Name == null) m.Name = "";
+                if (m.Steps == null) m.Steps = "";
+
+                // Two language versions per macro. An older config only had one
+                // list of lines - it becomes the first (RU) version.
+                var vs = new System.Collections.Generic.List<MacroVariant>();
+                if (m.Variants != null) vs.AddRange(m.Variants);
+                string[] labels = { "RU", "EN" };
+                while (vs.Count < labels.Length) vs.Add(new MacroVariant());
+                if (vs.Count > labels.Length) vs.RemoveRange(labels.Length, vs.Count - labels.Length);
+                for (int vi = 0; vi < vs.Count; vi++)
+                {
+                    if (vs[vi].Steps == null) vs[vi].Steps = "";
+                    vs[vi].Name = labels[vi];
+                }
+                if (vs[0].Steps.Length == 0 && m.Steps.Length > 0) vs[0].Steps = m.Steps;
+                m.Variants = vs.ToArray();
+                if (m.ActiveVariant < 0 || m.ActiveVariant >= labels.Length) m.ActiveVariant = 0;
+            }
+            Macros = list.ToArray();
+        }
+        [DataMember] public int WindowWidth = 0;
+        [DataMember] public int WindowHeight = 0;
+
+        public const int PoolSize = 5;
+
+        public const string RuTemplate = "$WTS  \u0418\u0441\u043F\u044B\u0442\u0430\u043D\u0438\u044F \u0441\u0445\u0435\u043C\u044B 4 \u044D\u0442\u0430\u0436 / 8 \u043E\u0447\u043A\u043E\u0432 \u0432\u043E\u0441\u0445\u043E\u0436\u0434\u0435\u043D\u0438\u044F / 3div // \u041E\u041F\u041B\u0410\u0422\u0410 \u041F\u041E\u0421\u041B\u0415 \u2014 \u0421\u041A\u0410\u041C \u0413\u0418\u041B\u042C\u0414-\u0420\u0415\u041F\u041E\u0420\u0422";
+        public const string DeTemplate = "$WTS Sekhema-Pruefung Carry - Ebene 4 / 8 Aufstiegspunkte / 3div // ZAHLUNG DANACH - BETRUG = GILDEN-REPORT";
+        public const string EsTemplate = "$WTS Carry Prueba de los Sekhemas - piso 4 / 8 puntos de ascendencia / 3div // PAGO DESPUES - ESTAFA = REPORTE AL GREMIO";
+        public const string PtTemplate = "$WTS Carry Provacao dos Sekhemas - andar 4 / 8 pontos de ascendencia / 3div // GOLPE = REPORTE DE GUILDA, PAGAMENTO DEPOIS";
+        public const string EnTemplate = "$WTS Trial of the Sekhemas carry - floor 4 / 8 ascendancy points / 3div // PAYMENT AFTER - SCAMMERS GET GUILD REPORTED";
+
+        // A fresh install and older configs only carry the single Message field.
+        public void NormalisePool()
+        {
+            var list = new System.Collections.Generic.List<MessagePreset>();
+            if (Presets != null) list.AddRange(Presets);
+            while (list.Count < PoolSize) list.Add(new MessagePreset());
+            if (list.Count > PoolSize) list.RemoveRange(PoolSize, list.Count - PoolSize);
+            foreach (MessagePreset m in list)
+            {
+                if (m.Name == null) m.Name = "";
+                if (m.Text == null) m.Text = "";
+                if (m.Command == null) m.Command = "";
+                if (m.Language == null) m.Language = "";
+            }
+            // Slots are LANGUAGES, not regions. PoE has no language channels: a
+            // channel is league + number + realm, so an EN and a RU client on the
+            // same number sit in the same room. Reaching a different audience means
+            // posting the same offer in their language, which is what these are for.
+            bool blank = true;
+            foreach (MessagePreset m in list) if (m.Text.Length > 0 || m.Name.Length > 0) { blank = false; break; }
+            if (blank)
+            {
+                string[] names = { "\u0420\u0443\u0441\u0441\u043A\u0438\u0439", "English", "", "", "" };
+                // Only the two codes confirmed in game ship filled in:
+                // "/trade 1 \u0440\u0443" and "/trade 1 en". Slots 3-5 are left blank on
+                // purpose - a guessed code answers "That realm does not exist".
+                string[] langs = { "\u0440\u0443", "en", "", "", "" };
+                string[] bodies = { RuTemplate, EnTemplate, "", "", "" };
+                for (int i = 0; i < list.Count && i < names.Length; i++)
+                {
+                    list[i].Name = names[i];
+                    list[i].Text = bodies[i];
+                    list[i].Command = "/trade";
+                    list[i].Language = langs[i];
+                }
+            }
+            foreach (MessagePreset m in list) if (m.Command.Length == 0) m.Command = "/trade";
+            if (!string.IsNullOrEmpty(Message) && Message != RuTemplate) list[0].Text = Message;
+            Presets = list.ToArray();
+            if (ActivePreset < 0 || ActivePreset >= PoolSize) ActivePreset = 0;
+            NormaliseMacros();
+            NormaliseInvite();
+        }
+
+        public static string Path
+        {
+            get
+            {
+                string dir = System.IO.Path.GetDirectoryName(Application.ExecutablePath);
+                return System.IO.Path.Combine(dir, "poe-chat-macro.json");
+            }
+        }
+
+        public static Settings Load()
+        {
+            try
+            {
+                if (!File.Exists(Path)) { var d = new Settings(); d.NormalisePool(); return d; }
+                // Notepad and PowerShell write UTF-8 with a BOM; the JSON reader
+                // treats the BOM bytes as a stray character and throws.
+                byte[] raw = File.ReadAllBytes(Path);
+                int skip = (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) ? 3 : 0;
+                using (var fs = new MemoryStream(raw, skip, raw.Length - skip))
+                {
+                    var ser = new DataContractJsonSerializer(typeof(Settings));
+                    var s = (ser.ReadObject(fs) as Settings) ?? new Settings();
+                    s.NormalisePool();
+                    return s;
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Settings file unreadable, using defaults:\r\n" + ex.Message,
+                    "PoE Chat Macro");
+                return new Settings();
+            }
+        }
+
+        public void Save()
+        {
+            using (FileStream fs = File.Create(Path))
+            {
+                new DataContractJsonSerializer(typeof(Settings)).WriteObject(fs, this);
+            }
+        }
+    }
+
+    // Named setting profiles live in profiles\<name>.json next to the exe.
+    // The live config stays in poe-chat-macro.json; a profile is a copy of it.
+    internal static class ProfileStore
+    {
+        public static string Dir
+        {
+            get
+            {
+                string exeDir = System.IO.Path.GetDirectoryName(Application.ExecutablePath);
+                return System.IO.Path.Combine(exeDir ?? ".", "profiles");
+            }
+        }
+
+        public static string Sanitise(string name)
+        {
+            if (name == null) return "";
+            name = name.Trim();
+            foreach (char bad in System.IO.Path.GetInvalidFileNameChars())
+                name = name.Replace(bad.ToString(), "");
+            return name.Length > 48 ? name.Substring(0, 48) : name;
+        }
+
+        public static string[] List()
+        {
+            try
+            {
+                if (!Directory.Exists(Dir)) return new string[0];
+                string[] files = Directory.GetFiles(Dir, "*.json");
+                var names = new List<string>();
+                foreach (string f in files) names.Add(System.IO.Path.GetFileNameWithoutExtension(f));
+                names.Sort(StringComparer.OrdinalIgnoreCase);
+                return names.ToArray();
+            }
+            catch { return new string[0]; }
+        }
+
+        private static string PathFor(string name)
+        {
+            return System.IO.Path.Combine(Dir, Sanitise(name) + ".json");
+        }
+
+        public static bool Exists(string name)
+        {
+            string n = Sanitise(name);
+            return n.Length > 0 && File.Exists(PathFor(n));
+        }
+
+        public static void Save(string name, Settings s)
+        {
+            string n = Sanitise(name);
+            if (n.Length == 0) throw new ArgumentException("Profile name is empty.");
+            Directory.CreateDirectory(Dir);
+            using (FileStream fs = File.Create(PathFor(n)))
+            {
+                new DataContractJsonSerializer(typeof(Settings)).WriteObject(fs, s);
+            }
+        }
+
+        public static Settings Load(string name)
+        {
+            string n = Sanitise(name);
+            if (n.Length == 0 || !File.Exists(PathFor(n))) return null;
+
+            byte[] raw = File.ReadAllBytes(PathFor(n));
+            int skip = (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) ? 3 : 0;
+            using (var ms = new MemoryStream(raw, skip, raw.Length - skip))
+            {
+                var s = new DataContractJsonSerializer(typeof(Settings)).ReadObject(ms) as Settings;
+                if (s != null) s.NormalisePool();
+                return s;
+            }
+        }
+
+        public static void Delete(string name)
+        {
+            string n = Sanitise(name);
+            if (n.Length == 0) return;
+            if (File.Exists(PathFor(n))) File.Delete(PathFor(n));
+        }
+    }
+
+    internal struct Step
+    {
+        public string Text;
+        public int Delay;
+    }
+
+    // ------------------------------------------------------------------- form
+
+    internal sealed class MainForm : Form
+    {
+        [DllImport("user32.dll")]
+        private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll")]
+        private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        private const int BasicHeight = 570;
+        private const int AdvancedHeight = 884;
+        private const int MacrosHeight = 520;
+        private const int HK_MACRO_BASE = 10;
+
+        private const int WM_HOTKEY = 0x0312;
+        private const int HK_START = 1;
+        private const int HK_STOP = 2;
+
+        // widgets rebuilt on theme switch
+        private ShadInput inpMessage, inpSteps, inpWindow, inpName, inpCommand, inpTag, inpLang;
+        private ShadButton[] chips;
+        private ShadSelect selProfile;
+        private ShadInput inpProfileName;
+        private string currentProfile = "";
+        private bool suppressProfileEvents;
+        private MessagePreset[] presets;
+        private int activePreset;
+        private MacroBind[] macros;
+
+        // ---- auto-invite state carried across a BuildUi (Task 5).
+        // These mirror the Settings fields of the same name. Task 6 binds the
+        // Invites tab's controls to them; until then they are the only copy,
+        // and CaptureSettings reads them straight back, which is what keeps
+        // them alive across a theme switch.
+        private bool inviteOn;
+        private int inviteSlots = Settings.DefaultSlots;
+        private string gameLogPath = "";
+        private string ignoreList = "";
+        private string apiKey = "";
+        private string apiModel = Settings.DefaultApiModel;
+        private bool apiOn;
+        private string[] answerRu = InviteConfig.DefaultRu();
+        private string[] answerEn = InviteConfig.DefaultEn();
+        private double askPriceDiv = Classifier.OwnerPriceDiv;
+
+        // The sender's priority inbox: /invite and answer lines the watcher
+        // produced, drained by WorkerLoop between steps. Guarded by its own
+        // lock because the watcher thread writes it and the sender reads it.
+        private readonly Queue<string> inbox = new Queue<string>();
+        private readonly object inboxLock = new object();
+
+        // Test seam. Null in the app, so every line goes through SendChatLine
+        // and the real keyboard; the wiring suite sets it to record lines
+        // instead, which is how the drain order is proven without typing.
+        private Action<string> sendSink;
+        private int activeMacro;
+        private ShadButton[] macroChips;
+        private ShadInput inpMacroName, inpMacroSteps;
+        private HotkeyBox hkMacro;
+        private ShadButton[] variantButtons;
+        private Panel pageMacros;
+        private List<Step> pendingMacro;
+        private ShadNumeric numMaxTrade, numTradeStart, numCycle, numOpenDelay,
+                            numPreSend, numJitter, numCharDelay, numCounter, numCounterStep;
+        private ShadCheck chkManual, chkClipboard, chkClear, chkClose, chkFocus, chkRotate, chkTop;
+        private ShadButton btnReset, btnSave, btnLock;
+        private bool uiLocked;
+        private ShadCard statusCard;
+        private Label lblMaxCap, lblStartCap;
+        private Label lblTiming;
+        private HotkeyBox hkStart, hkStop;
+        private ShadButton btnStart, btnStop;
+        private Label lblState, lblDetail;
+        private Panel pageBasic, pageAdvanced;
+        private ShadTitleBar titleBar;
+
+        private Thread worker;
+        private volatile bool workerRunning;
+        private List<Step> steps = new List<Step>();
+        private volatile bool running;
+        private int stepIndex;
+        private int tradeNum = 1;
+        private int counter = 1;
+        private int cyclesDone;
+        private int sentTotal;
+        private readonly Random rng = new Random(12345);
+        private readonly bool isAdmin;
+        private bool darkTheme;
+        private string pendingStatus = "";
+
+        public MainForm()
+        {
+            isAdmin = new System.Security.Principal.WindowsPrincipal(
+                System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+
+            Settings cfg = Settings.Load();
+            cfg.NormalisePool();
+            presets = cfg.Presets;
+            macros = cfg.Macros;
+            activePreset = cfg.ActivePreset;
+            currentProfile = cfg.LastProfile ?? "";
+            darkTheme = cfg.DarkTheme;
+            Theme.P = darkTheme ? Palette.Dark() : Palette.Light();
+
+            Text = "PoE Chat Macro";   // taskbar / alt-tab; the bar itself is drawn
+            FormBorderStyle = FormBorderStyle.None;
+            ClientSize = new Size(
+                cfg.WindowWidth  > 600 ? cfg.WindowWidth  : 690,
+                cfg.WindowHeight > 480 ? cfg.WindowHeight : BasicHeight);
+            MinimumSize = new Size(620, 520);
+            StartPosition = FormStartPosition.CenterScreen;
+            TopMost = cfg.AlwaysOnTop;
+            KeyPreview = true;
+            DoubleBuffered = true;
+
+
+            BuildUi(cfg);
+            FormClosing += delegate { StopMacro(); };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Theme.ApplyWindowChrome(this, darkTheme);
+            RebindHotkeys();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            UnregisterHotKey(Handle, HK_START);
+            UnregisterHotKey(Handle, HK_STOP);
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Theme.P.Background);
+        }
+
+        // --------------------------------------------------------- building
+
+        private void BuildUi(Settings cfg)
+        {
+            // Read back before any control is built: ToggleTheme rebuilds the
+            // form from CaptureSettings, so this is the other half of the
+            // round-trip that keeps the invite settings alive.
+            AdoptInviteSettings(cfg);
+
+            SuspendLayout();
+            Controls.Clear();
+
+            titleBar = new ShadTitleBar(this)
+            {
+                Text = "PoE Chat Macro",
+                Subtitle = isAdmin ? "admin" : "no admin - keys may not reach PoE",
+                Dock = DockStyle.Top
+            };
+            Controls.Add(titleBar);
+
+            var tabs = new ShadTabs("Basic", "Advanced", "Macros")
+            {
+                Location = new Point(16, 56),
+                Size = new Size(340, 36)
+            };
+            Controls.Add(tabs);
+
+            btnLock = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Lock",
+                Location = new Point(ClientSize.Width - 110 - 88, 58),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Size = new Size(80, 32)
+            };
+            btnLock.Click += delegate
+            {
+                uiLocked = !uiLocked;
+                ApplyLock();
+                UpdateStatus(uiLocked
+                    ? "Locked - only Start and Stop respond."
+                    : "Unlocked.");
+            };
+            Controls.Add(btnLock);
+
+            var btnTheme = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = darkTheme ? "Light" : "Dark",
+                Location = new Point(ClientSize.Width - 110, 58),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Size = new Size(94, 32)
+            };
+            btnTheme.Click += delegate { ToggleTheme(); };
+            Controls.Add(btnTheme);
+
+            pageBasic = new Panel
+            {
+                Location = new Point(0, 104),
+                Size = new Size(ClientSize.Width, BasicHeight - 104),
+                BackColor = Color.Transparent
+            };
+            pageAdvanced = new Panel
+            {
+                Location = new Point(0, 104),
+                Size = new Size(ClientSize.Width, AdvancedHeight - 104),
+                BackColor = Color.Transparent,
+                Visible = false
+            };
+            pageMacros = new Panel
+            {
+                Location = new Point(0, 104),
+                Size = new Size(ClientSize.Width, MacrosHeight - 104),
+                BackColor = Color.Transparent,
+                Visible = false
+            };
+            Controls.Add(pageBasic);
+            Controls.Add(pageAdvanced);
+            Controls.Add(pageMacros);
+
+            tabs.SelectedChanged += delegate
+            {
+                int idx = tabs.SelectedIndex;
+                pageBasic.Visible = idx == 0;
+                pageAdvanced.Visible = idx == 1;
+                pageMacros.Visible = idx == 2;
+                // Each tab is a different length; one fixed height left dead space.
+                // Relaying explicitly: OnResize alone clipped the Advanced page,
+                // because the panel was not resized yet when it became visible.
+                int want = idx == 0 ? BasicHeight : (idx == 1 ? AdvancedHeight : MacrosHeight);
+                if (Height < want) Height = want;
+                LayoutPages();
+            };
+
+            BuildBasic(cfg);
+            BuildAdvanced(cfg);
+            BuildMacros(cfg);
+
+            ResumeLayout();
+            RefreshChips();
+            RefreshMacroChips();
+            LayoutPages();
+            UpdateStatus(pendingStatus);
+        }
+
+        private void BuildBasic(Settings cfg)
+        {
+            var pg = pageBasic;
+            int w = ClientSize.Width - 32;
+
+            pg.Controls.Add(Ui.Text("Message pool", 16, 4, 140, false));
+            pg.Controls.Add(Ui.Small("Placeholders: {t} trade channel, {n} counter", 330, 7, 328, 18));
+
+            // Five fixed slots. Collapsed, only the active one shows; the checkbox
+            // opens the rest, and picking one closes the row again.
+            chips = new ShadButton[Settings.PoolSize];
+            for (int i = 0; i < Settings.PoolSize; i++)
+            {
+                int slot = i;
+                var chip = new ShadButton
+                {
+                    Text = (i + 1).ToString(CultureInfo.InvariantCulture),
+                    Location = new Point(16 + i * 66, 28),
+                    Size = new Size(60, Theme.ControlHeight),
+                    Radius = Theme.RadiusMd
+                };
+                chip.Click += delegate { SelectPreset(slot); };
+                chips[i] = chip;
+                pg.Controls.Add(chip);
+            }
+
+            inpName = new ShadInput(false) { Location = new Point(16, 68), Size = new Size(252, Theme.ControlHeight) };
+            inpName.Inner.Text = presets[activePreset].Name;
+            inpName.SetPlaceholder("Slot name (optional)");
+            inpName.Inner.TextChanged += delegate
+            {
+                presets[activePreset].Name = inpName.Inner.Text;
+                RefreshChips();
+            RefreshMacroChips();
+            };
+            pg.Controls.Add(inpName);
+
+            var btnDup = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Duplicate",
+                Location = new Point(276, 68),
+                Size = new Size(104, Theme.ControlHeight)
+            };
+            btnDup.Click += delegate { DuplicatePreset(); };
+            pg.Controls.Add(btnDup);
+
+            var btnCopy = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Copy",
+                Location = new Point(388, 68),
+                Size = new Size(84, Theme.ControlHeight)
+            };
+            btnCopy.Click += delegate
+            {
+                try
+                {
+                    if (inpMessage.Text.Length > 0)
+                    {
+                        Clipboard.SetText(inpMessage.Text);
+                        UpdateStatus("Slot " + (activePreset + 1) + " copied to the clipboard.");
+                    }
+                }
+                catch (Exception ex) { UpdateStatus("Clipboard busy: " + ex.Message); }
+            };
+            pg.Controls.Add(btnCopy);
+
+            var btnClear = new ShadButton
+            {
+                Variant = ShadVariant.Ghost,
+                Text = "Clear slot",
+                Location = new Point(480, 68),
+                Size = new Size(100, Theme.ControlHeight)
+            };
+            btnClear.Click += delegate
+            {
+                presets[activePreset].Text = "";
+                presets[activePreset].Name = "";
+                inpMessage.Text = "";
+                inpName.Inner.Text = "";
+                RefreshChips();
+            RefreshMacroChips();
+                UpdateStatus("Slot " + (activePreset + 1) + " cleared.");
+            };
+            pg.Controls.Add(btnClear);
+
+            inpMessage = new ShadInput(true) { Location = new Point(16, 108), Size = new Size(w, 96) };
+            inpMessage.Text = presets[activePreset].Text;
+            inpMessage.Inner.TextChanged += delegate { presets[activePreset].Text = inpMessage.Text; };
+            pg.Controls.Add(inpMessage);
+
+            chkRotate = new ShadCheck
+            {
+                Text = "Rotate the pool - use the next filled slot on every channel",
+                Location = new Point(16, 232),
+                Size = new Size(w, 22),
+                Checked = cfg.RotatePool
+            };
+            pg.Controls.Add(chkRotate);
+
+            lblMaxCap = Ui.Small("Max trade channel", 16, 268, 140, 18);
+            pg.Controls.Add(lblMaxCap);
+            numMaxTrade = new ShadNumeric { Location = new Point(16, 288), Width = 130, Minimum = 1, Maximum = 999 };
+            numMaxTrade.Value = cfg.MaxTrade;
+            pg.Controls.Add(numMaxTrade);
+
+            lblStartCap = Ui.Small("Start at channel", 164, 268, 140, 18);
+            pg.Controls.Add(lblStartCap);
+            numTradeStart = new ShadNumeric { Location = new Point(164, 288), Width = 130, Minimum = 1, Maximum = 999 };
+            numTradeStart.Value = cfg.TradeStart;
+            pg.Controls.Add(numTradeStart);
+
+            chkManual = new ShadCheck
+            {
+                Text = "Manual mode - F8 posts one cycle, then advances the channel",
+                Location = new Point(16, 330),
+                Size = new Size(w, 22),
+                Checked = cfg.ManualMode
+            };
+            chkManual.CheckedChanged += delegate { UpdateStatus(""); };
+            pg.Controls.Add(chkManual);
+
+            btnStart = new ShadButton
+            {
+                Variant = ShadVariant.Primary,
+                Text = "Start   F8",
+                Location = new Point(16, 362),
+                Size = new Size(170, Theme.ControlHeightLg)
+            };
+            btnStart.Click += delegate { if (chkManual.Checked) ManualCycle(); else StartMacro(); };
+            pg.Controls.Add(btnStart);
+
+            btnStop = new ShadButton
+            {
+                Variant = ShadVariant.Destructive,
+                Text = "Stop   F9",
+                Location = new Point(196, 362),
+                Size = new Size(150, Theme.ControlHeightLg),
+                Enabled = false
+            };
+            btnStop.Click += delegate { StopMacro(); };
+            pg.Controls.Add(btnStop);
+
+            btnReset = new ShadButton
+            {
+                Variant = ShadVariant.Ghost,
+                Text = "Reset counters",
+                Location = new Point(356, 362),
+                Size = new Size(140, Theme.ControlHeightLg)
+            };
+            btnReset.Click += delegate
+            {
+                tradeNum = numTradeStart.Value;
+                counter = numCounter.Value;
+                cyclesDone = 0;
+                sentTotal = 0;
+                UpdateStatus("Counters reset.");
+            };
+            pg.Controls.Add(btnReset);
+
+            btnSave = new ShadButton
+            {
+                Variant = ShadVariant.Secondary,
+                Text = "Save",
+                Location = new Point(506, 362),
+                Size = new Size(152, Theme.ControlHeightLg)
+            };
+            btnSave.Click += delegate { SaveSettings(); };
+            pg.Controls.Add(btnSave);
+
+            statusCard = new ShadCard { Location = new Point(16, 414), Size = new Size(w, 66) };
+            lblState = new Label
+            {
+                Location = new Point(14, 10),
+                Size = new Size(w - 28, 20),
+                Font = Theme.FontMono,
+                ForeColor = Theme.P.Foreground,
+                BackColor = Color.Transparent
+            };
+            lblDetail = new Label
+            {
+                Location = new Point(14, 34),
+                Size = new Size(w - 28, 20),
+                Font = Theme.FontMono,
+                ForeColor = Theme.P.MutedForeground,
+                BackColor = Color.Transparent
+            };
+            statusCard.Controls.Add(lblState);
+            statusCard.Controls.Add(lblDetail);
+            pg.Controls.Add(statusCard);
+
+
+        }
+
+        private void BuildAdvanced(Settings cfg)
+        {
+            var pg = pageAdvanced;
+            int w = ClientSize.Width - 32;
+
+            // ---- profiles ----
+            pg.Controls.Add(Ui.Small("Profile", 16, 12, 70, 18));
+
+            selProfile = new ShadSelect
+            {
+                Location = new Point(16, 32),
+                Size = new Size(220, Theme.ControlHeight),
+                Placeholder = "(unsaved)"
+            };
+            selProfile.SetItems(ProfileStore.List());
+            selProfile.SelectedItem = currentProfile;
+            selProfile.SelectedChanged += delegate { LoadProfile(selProfile.SelectedItem); };
+            pg.Controls.Add(selProfile);
+
+            inpProfileName = new ShadInput(false) { Location = new Point(248, 32), Size = new Size(190, Theme.ControlHeight) };
+            inpProfileName.Text = currentProfile;
+            inpProfileName.SetPlaceholder("new profile name");
+            pg.Controls.Add(inpProfileName);
+
+            var btnProfSave = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Save as",
+                Location = new Point(450, 32),
+                Size = new Size(100, Theme.ControlHeight)
+            };
+            btnProfSave.Click += delegate { SaveProfile(); };
+            pg.Controls.Add(btnProfSave);
+
+            var btnProfDel = new ShadButton
+            {
+                Variant = ShadVariant.Ghost,
+                Text = "Delete",
+                Location = new Point(558, 32),
+                Size = new Size(96, Theme.ControlHeight)
+            };
+            btnProfDel.Click += delegate { DeleteProfile(); };
+            pg.Controls.Add(btnProfDel);
+
+            // ---- channel ----
+            pg.Controls.Add(Ui.Small("Channel command", 16, 84, 200, 18));
+            inpCommand = new ShadInput(false) { Location = new Point(16, 104), Size = new Size(200, Theme.ControlHeight) };
+            inpCommand.Text = presets[activePreset].Command;
+            inpCommand.Inner.TextChanged += delegate { presets[activePreset].Command = inpCommand.Text; };
+            pg.Controls.Add(inpCommand);
+
+            pg.Controls.Add(Ui.Small("Chat language", 232, 84, 160, 18));
+            inpLang = new ShadInput(false) { Location = new Point(232, 104), Size = new Size(190, Theme.ControlHeight) };
+            inpLang.Text = presets[activePreset].Language;
+            inpLang.SetPlaceholder("en");
+            inpLang.Inner.TextChanged += delegate { presets[activePreset].Language = inpLang.Text; };
+            pg.Controls.Add(inpLang);
+
+            pg.Controls.Add(Ui.Small("Message tag", 438, 84, 86, 18));
+            inpTag = new ShadInput(false) { Location = new Point(438, 104), Size = new Size(80, Theme.ControlHeight) };
+            inpTag.Text = cfg.MessageTag;
+            pg.Controls.Add(inpTag);
+
+            // ---- delays ----
+            int y = 152;
+            numCycle = AddRow(pg, "Delay between channels (ms)", ref y, 0, 600000, cfg.CycleDelayMs, 500);
+            numOpenDelay = AddRow(pg, "Delay after opening chat (ms)", ref y, 0, 5000, cfg.OpenChatDelay, 10);
+            numPreSend = AddRow(pg, "Delay before pressing Enter (ms)", ref y, 0, 5000, cfg.PreSendDelay, 10);
+            numJitter = AddRow(pg, "Random jitter added to each wait (ms)", ref y, 0, 2000, cfg.JitterMs, 10);
+            numCharDelay = AddRow(pg, "Typing mode: per-character delay (ms)", ref y, 0, 200, cfg.CharDelayMs, 1);
+            numCounter = AddRow(pg, "Counter {n} start value", ref y, -99999, 99999, cfg.Counter, 1);
+            numCounterStep = AddRow(pg, "Counter {n} step per cycle", ref y, -999, 999, cfg.CounterStep, 1);
+
+            // ---- the steps themselves, each line "text|delay in ms" ----
+            pg.Controls.Add(Ui.Small("Delay between steps  (text|ms)", 16, y + 4, 300, 18));
+            y += 26;
+
+            inpSteps = new ShadInput(true) { Location = new Point(16, y), Size = new Size(w, 74) };
+            inpSteps.Text = cfg.Steps;
+            pg.Controls.Add(inpSteps);
+            y += 86;
+
+            // ---- the sum of it all ----
+            var btnTiming = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Total delay",
+                Location = new Point(16, y),
+                Size = new Size(130, Theme.ControlHeight)
+            };
+            btnTiming.Click += delegate { RefreshTiming(); };
+            pg.Controls.Add(btnTiming);
+
+            lblTiming = Ui.Small("", 160, y - 2, w - 144, 40);
+            lblTiming.Font = Theme.FontMono;
+            pg.Controls.Add(lblTiming);
+            y += 44;
+
+            // ---- switches ----
+            chkClipboard = AddCheck(pg, "Send text via clipboard + Ctrl+V (needed for Cyrillic)", ref y, cfg.UseClipboard);
+            chkClear = AddCheck(pg, "Ctrl+A first (clears text the chat box kept)", ref y, cfg.ClearChatBox);
+            chkClose = AddCheck(pg, "Escape after sending (leave the chat box closed)", ref y, cfg.CloseChatAfter);
+
+            y += 6;
+            chkFocus = new ShadCheck
+            {
+                Text = "Only send while this window is active",
+                Location = new Point(16, y + 4),
+                Size = new Size(300, 22),
+                Checked = cfg.OnlyWhenFocused
+            };
+            pg.Controls.Add(chkFocus);
+
+            inpWindow = new ShadInput(false) { Location = new Point(330, y), Size = new Size(240, Theme.ControlHeight) };
+            inpWindow.Text = cfg.WindowTitle;
+            pg.Controls.Add(inpWindow);
+            y += 44;
+
+            // ---- hotkeys ----
+            pg.Controls.Add(Ui.Small("Start", 16, y + 7, 44, 18));
+            hkStart = new HotkeyBox { Location = new Point(60, y), Width = 92, Key = (Keys)cfg.StartKey };
+            hkStart.KeyChanged += delegate { RebindHotkeys(); };
+            pg.Controls.Add(hkStart);
+
+            pg.Controls.Add(Ui.Small("Stop", 168, y + 7, 44, 18));
+            hkStop = new HotkeyBox { Location = new Point(208, y), Width = 92, Key = (Keys)cfg.StopKey };
+            hkStop.KeyChanged += delegate { RebindHotkeys(); };
+            pg.Controls.Add(hkStop);
+
+            chkTop = new ShadCheck
+            {
+                Text = "Always on top",
+                Location = new Point(330, y + 5),
+                Size = new Size(200, 22),
+                Checked = cfg.AlwaysOnTop
+            };
+            chkTop.CheckedChanged += delegate { TopMost = chkTop.Checked; };
+            pg.Controls.Add(chkTop);
+
+            // keep the total honest as soon as anything feeding it changes
+            foreach (ShadNumeric n in new[] { numCycle, numOpenDelay, numPreSend, numJitter,
+                                              numCharDelay, numMaxTrade, numTradeStart })
+                n.ValueChanged += delegate { RefreshTiming(); };
+            inpSteps.Inner.TextChanged += delegate { RefreshTiming(); };
+            chkClipboard.CheckedChanged += delegate { RefreshTiming(); };
+            chkClose.CheckedChanged += delegate { RefreshTiming(); };
+            RefreshTiming();
+        }
+
+        // ---- custom macros: own hotkey, own list of chat lines with own delays ----
+
+        private void BuildMacros(Settings cfg)
+        {
+            var pg = pageMacros;
+            int w = ClientSize.Width - 32;
+
+            pg.Controls.Add(Ui.Small("Macro", 16, 12, 70, 18));
+
+            macroChips = new ShadButton[Settings.MacroCount];
+            for (int i = 0; i < Settings.MacroCount; i++)
+            {
+                int slot = i;
+                var chip = new ShadButton
+                {
+                    Text = (i + 1).ToString(CultureInfo.InvariantCulture),
+                    Location = new Point(16 + i * 66, 32),
+                    Size = new Size(60, Theme.ControlHeight),
+                    Radius = Theme.RadiusMd
+                };
+                chip.Click += delegate { SelectMacro(slot); };
+                macroChips[i] = chip;
+                pg.Controls.Add(chip);
+            }
+
+            inpMacroName = new ShadInput(false) { Location = new Point(16, 76), Size = new Size(220, Theme.ControlHeight) };
+            inpMacroName.Text = macros[activeMacro].Name;
+            inpMacroName.SetPlaceholder("macro name");
+            inpMacroName.Inner.TextChanged += delegate
+            {
+                macros[activeMacro].Name = inpMacroName.Text;
+                RefreshMacroChips();
+            };
+            pg.Controls.Add(inpMacroName);
+
+            pg.Controls.Add(Ui.Small("Bind", 248, 83, 44, 18));
+            hkMacro = new HotkeyBox
+            {
+                Location = new Point(292, 76),
+                Width = 150,
+                Key = (Keys)macros[activeMacro].Key
+            };
+            hkMacro.KeyChanged += delegate
+            {
+                macros[activeMacro].Key = (int)hkMacro.Key;
+                RefreshMacroChips();
+                RebindHotkeys();
+            };
+            pg.Controls.Add(hkMacro);
+
+            var btnRun = new ShadButton
+            {
+                Variant = ShadVariant.Primary,
+                Text = "Run now",
+                Location = new Point(456, 76),
+                Size = new Size(110, Theme.ControlHeight)
+            };
+            btnRun.Click += delegate { RunMacro(activeMacro); };
+            pg.Controls.Add(btnRun);
+
+            var btnClearMacro = new ShadButton
+            {
+                Variant = ShadVariant.Ghost,
+                Text = "Clear",
+                Location = new Point(574, 76),
+                Size = new Size(80, Theme.ControlHeight)
+            };
+            btnClearMacro.Click += delegate
+            {
+                macros[activeMacro].Name = "";
+                foreach (MacroVariant v in macros[activeMacro].Variants) v.Steps = "";
+                macros[activeMacro].Key = 0;
+                inpMacroName.Inner.Text = "";
+                inpMacroSteps.Text = "";
+                hkMacro.Key = Keys.None;
+                RefreshMacroChips();
+                RebindHotkeys();
+                UpdateStatus("Macro " + (activeMacro + 1) + " cleared.");
+            };
+            pg.Controls.Add(btnClearMacro);
+
+            pg.Controls.Add(Ui.Small("Lines to send  (text|delay in ms)", 16, 124, 200, 18));
+
+            var help = new HelpBadge
+            {
+                Location = new Point(236, 125),
+                BubbleWidth = 460,
+                Help =
+                    "One line = one chat message. The number after | is the pause that follows "
+                    + "it, in milliseconds. A line starting with # is a comment.\r\n\r\n"
+                    + "Pick the chat with a tag at the start of the line:\r\n"
+                    + "$ trade    # global    % party    & guild    @name whisper\r\n"
+                    + "Example:   %come on in|500\r\n\r\n"
+                    + "{msg} pastes the WHOLE text of the active slot on the Basic tab - it is "
+                    + "a substitution, not a blank to append to.\r\n\r\n"
+                    + "{cmd} {t} {lang} {tag} belong to the Basic cycle and work here too, but "
+                    + "{t} is whatever channel the cycle last reached, not something the macro "
+                    + "advances.\r\n\r\n"
+                    + "This runs ONCE per press - a macro, not a loop. It does not touch the "
+                    + "channel number, the counter or the pool. Every line's delay applies, "
+                    + "the last one included."
+            };
+            pg.Controls.Add(help);
+            help.BringToFront();
+
+            // one macro, two language versions - the active one is what the bind sends
+            variantButtons = new ShadButton[macros[activeMacro].Variants.Length];
+            for (int v = 0; v < variantButtons.Length; v++)
+            {
+                int which = v;
+                var vb = new ShadButton
+                {
+                    Text = macros[activeMacro].Variants[v].Name,
+                    Location = new Point(170 + v * 52, 330),
+                    Size = new Size(48, Theme.ControlHeight),
+                    Radius = Theme.RadiusMd
+                };
+                vb.Click += delegate { SelectVariant(which); };
+                variantButtons[v] = vb;
+                pg.Controls.Add(vb);
+            }
+            RefreshVariantButtons();   // ShadButton defaults to Primary - paint the real state
+
+            var btnTemplate = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Base template",
+                Location = new Point(16, 330),
+                Size = new Size(134, Theme.ControlHeight)
+            };
+            btnTemplate.Click += delegate { FillMacroTemplate(); };
+            pg.Controls.Add(btnTemplate);
+
+            inpMacroSteps = new ShadInput(true) { Location = new Point(16, 146), Size = new Size(w, 170) };
+            inpMacroSteps.Text = CurrentVariant().Steps;
+            inpMacroSteps.Inner.TextChanged += delegate
+            {
+                CurrentVariant().Steps = inpMacroSteps.Text;
+                RefreshVariantButtons();
+                RefreshMacroChips();
+            };
+            pg.Controls.Add(inpMacroSteps);
+
+        }
+
+        // A working starting point: join the channel of the active slot, post its
+        // message, then a follow-up line. Edit the text and the numbers to taste.
+        private void FillMacroTemplate()
+        {
+            string tpl =
+                "# one line = one chat message, the number after | is the pause after it\r\n"
+                + "# tags: $ trade   # global   % party   & guild   @name whisper\r\n"
+                + "%come on in|500\r\n"
+                + "%still open|0";
+
+            if (inpMacroSteps.Text.Trim().Length > 0 &&
+                MessageBox.Show("Replace the lines in macro " + (activeMacro + 1) + "?",
+                                "PoE Chat Macro", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                return;
+
+            inpMacroSteps.Text = tpl;
+            CurrentVariant().Steps = tpl;
+            RefreshMacroChips();
+            UpdateStatus("Template written into macro " + (activeMacro + 1) + ".");
+        }
+
+        private MacroVariant CurrentVariant()
+        {
+            MacroBind m = macros[activeMacro];
+            return m.Variants[m.ActiveVariant];
+        }
+
+        private void SelectVariant(int which)
+        {
+            MacroBind m = macros[activeMacro];
+            if (which < 0 || which >= m.Variants.Length) return;
+
+            m.Variants[m.ActiveVariant].Steps = inpMacroSteps.Text;   // keep what was typed
+            m.ActiveVariant = which;
+            inpMacroSteps.Text = m.Variants[which].Steps;
+            RefreshVariantButtons();
+            RefreshMacroChips();
+            RebindHotkeys();
+            UpdateStatus("Macro " + (activeMacro + 1) + ": " + m.Variants[which].Name + " version.");
+        }
+
+        private void RefreshVariantButtons()
+        {
+            if (variantButtons == null) return;
+            MacroBind m = macros[activeMacro];
+            for (int v = 0; v < variantButtons.Length; v++)
+            {
+                bool on = v == m.ActiveVariant;
+                bool filled = m.Variants[v].Steps.Trim().Length > 0;
+                variantButtons[v].Variant = on ? ShadVariant.Primary
+                                              : (filled ? ShadVariant.Outline : ShadVariant.Ghost);
+                variantButtons[v].Invalidate();
+            }
+        }
+
+        private void SelectMacro(int slot)
+        {
+            if (macros == null || slot < 0 || slot >= macros.Length) return;
+            activeMacro = slot;
+            inpMacroName.Inner.Text = macros[slot].Name;
+            inpMacroSteps.Text = CurrentVariant().Steps;
+            hkMacro.Key = (Keys)macros[slot].Key;
+            RefreshVariantButtons();
+            RefreshMacroChips();
+            UpdateStatus("Macro " + (slot + 1) + " selected.");
+        }
+
+        private void RefreshMacroChips()
+        {
+            if (macroChips == null) return;
+            for (int i = 0; i < macroChips.Length; i++)
+            {
+                bool filled = false;
+                foreach (MacroVariant v in macros[i].Variants)
+                    if (v.Steps.Trim().Length > 0) { filled = true; break; }
+                macroChips[i].Variant = i == activeMacro
+                    ? ShadVariant.Primary
+                    : (filled ? ShadVariant.Outline : ShadVariant.Ghost);
+
+                string name = macros[i].Name.Trim();
+                macroChips[i].Text = name.Length > 0
+                    ? name
+                    : (i + 1).ToString(CultureInfo.InvariantCulture);
+                macroChips[i].Invalidate();
+            }
+        }
+
+        // A macro is a one-shot sequence: it does not touch the channel number,
+        // the counter or the pool - only the lines you wrote, with your delays.
+        private void RunMacro(int index)
+        {
+            if (macros == null || index < 0 || index >= macros.Length) return;
+            if (worker != null && worker.IsAlive)
+            {
+                UpdateStatus("Busy - stop the current run first.");
+                return;
+            }
+
+            MacroBind mb = macros[index];
+            List<Step> st = ParseSteps(mb.Variants[mb.ActiveVariant].Steps);
+            if (st.Count == 0)
+            {
+                UpdateStatus("Macro " + (index + 1) + " has no lines.");
+                return;
+            }
+
+            pendingMacro = st;
+            workerRunning = true;
+            running = true;
+            btnStart.Enabled = false;
+            btnStop.Enabled = true;
+
+            worker = new Thread(MacroWorker);
+            worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+
+            string label = macros[index].Name.Trim();
+            UpdateStatus("Macro " + (label.Length > 0 ? label : (index + 1).ToString(CultureInfo.InvariantCulture)) + " running.");
+        }
+
+        private void MacroWorker()
+        {
+            try
+            {
+                RunCfg c = Snapshot();
+                List<Step> st = pendingMacro;
+                if (c == null || st == null) { PostStop(null); return; }
+
+                for (int i = 0; i < st.Count && workerRunning; i++)
+                {
+                    if (PoeInput.PanicKeyDown()) { PostStop("Panic key pressed."); return; }
+
+                    if (!GameFocused(c))
+                    {
+                        Post("Waiting for '" + c.WindowTitle + "'");
+                        if (!SleepUnlessStopped(300)) break;
+                        i--;                       // retry the same line once the game is back
+                        continue;
+                    }
+
+                    string text = Expand(st[i].Text, c);
+                    SendChatLine(text, c);
+                    sentTotal++;
+                    Post(text);
+
+                    if (!SleepUnlessStopped(st[i].Delay + Jitter(c))) break;
+                }
+                PostStop(null);
+            }
+            catch (Exception ex)
+            {
+                PostStop("Macro failed: " + ex.Message);
+            }
+        }
+
+        private ShadNumeric AddRow(Panel pg, string label, ref int y, int min, int max, int val, int step)
+        {
+            pg.Controls.Add(Ui.Text(label, 16, y + 6, 310, true));
+            var n = new ShadNumeric
+            {
+                Location = new Point(330, y),
+                Width = 140,
+                Minimum = min,
+                Maximum = max,
+                Step = step
+            };
+            n.Value = val;
+            pg.Controls.Add(n);
+            y += 40;
+            return n;
+        }
+
+        private ShadCheck AddCheck(Panel pg, string label, ref int y, bool value)
+        {
+            var c = new ShadCheck
+            {
+                Text = label,
+                Location = new Point(16, y),
+                Size = new Size(ClientSize.Width - 32, 22),
+                Checked = value
+            };
+            pg.Controls.Add(c);
+            y += 28;
+            return c;
+        }
+
+        private void ToggleTheme()
+        {
+            StopMacro();
+            Settings snapshot = CaptureSettings();
+            darkTheme = !darkTheme;
+            snapshot.DarkTheme = darkTheme;
+            Theme.P = darkTheme ? Palette.Dark() : Palette.Light();
+            Theme.ApplyWindowChrome(this, darkTheme);
+            BuildUi(snapshot);
+            Invalidate(true);
+        }
+
+        // ----------------------------------------------------------- engine
+
+        // The window is resizable, so the Basic tab reflows: fixed blocks keep their
+        // height and the message box absorbs whatever vertical slack is left.
+        private const int MinMessageHeight = 64;
+        private const int AdvancedContentHeight = 1010;
+
+        [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+        private const int WM_NCLBUTTONDOWN = 0x00A1;
+
+        private Control gripRight, gripBottom, gripLeft, gripCorner;
+
+        // The pages cover the client area edge to edge, so WM_NCHITTEST on the form
+        // never sees the pointer - a child window gets it instead and the frame is
+        // unreachable. These thin strips sit on top of everything and hand the drag
+        // straight to the window manager.
+        private Control MakeGrip(Cursor cursor, int hitCode)
+        {
+            var strip = new Control { Cursor = cursor, BackColor = Theme.P.Background, TabStop = false };
+            strip.MouseDown += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, hitCode, 0);
+            };
+            Controls.Add(strip);
+            strip.BringToFront();
+            return strip;
+        }
+
+        private void BuildGrips()
+        {
+            gripRight = MakeGrip(Cursors.SizeWE, HTRIGHT);
+            gripLeft = MakeGrip(Cursors.SizeWE, HTLEFT);
+            gripBottom = MakeGrip(Cursors.SizeNS, HTBOTTOM);
+            gripCorner = MakeGrip(Cursors.SizeNWSE, HTBOTTOMRIGHT);
+        }
+
+        private void LayoutGrips()
+        {
+            if (gripRight == null) return;
+            int w = ClientSize.Width, h = ClientSize.Height;
+            const int g = GripSize;
+
+            gripLeft.SetBounds(0, 104, g, Math.Max(0, h - 104 - g));
+            gripRight.SetBounds(w - g, 104, g, Math.Max(0, h - 104 - g));
+            gripBottom.SetBounds(0, h - g, Math.Max(0, w - 14), g);
+            gripCorner.SetBounds(w - 14, h - 14, 14, 14);
+
+            gripLeft.BringToFront();
+            gripRight.BringToFront();
+            gripBottom.BringToFront();
+            gripCorner.BringToFront();
+        }
+
+        private void LayoutPages()
+        {
+            if (pageBasic == null) return;
+
+            int pw = ClientSize.Width;
+            int ph = ClientSize.Height - 104;
+            pageBasic.SetBounds(0, 104, pw, ph);
+            pageAdvanced.SetBounds(0, 104, pw, ph);
+            pageMacros.SetBounds(0, 104, pw, ph);
+
+            // Content taller than the window scrolls instead of being cut off.
+            LayoutBasic(pw, ph);
+            LayoutAdvanced(pw);
+        }
+
+        private void LayoutBasic(int pw, int ph)
+        {
+            if (inpMessage == null || statusCard == null) return;
+
+            int w = pw - 32;
+            const int msgTop = 108;
+
+            // everything that sits below the message box, bottom-up
+            const int statusH = 66, buttonsH = Theme.ControlHeightLg;
+            const int midH = 22 + 14 + 18 + 2 + Theme.ControlHeight + 16 + 22 + 14;
+            int below = midH + buttonsH + 10 + statusH + 16;
+
+            int msgH = Math.Max(MinMessageHeight, ph - msgTop - below);
+            inpMessage.SetBounds(16, msgTop, w, msgH);
+
+            int y = msgTop + msgH + 10;
+            chkRotate.SetBounds(16, y, w, 22); y += 36;
+
+            lblMaxCap.SetBounds(16, y, 140, 18);
+            lblStartCap.SetBounds(164, y, 140, 18);
+            y += 20;
+            numMaxTrade.Location = new Point(16, y);
+            numTradeStart.Location = new Point(164, y);
+            y += Theme.ControlHeight + 16;
+
+            chkManual.SetBounds(16, y, w, 22); y += 36;
+
+            btnStart.Location = new Point(16, y);
+            btnStop.Location = new Point(196, y);
+            btnReset.Location = new Point(356, y);
+            btnSave.SetBounds(Math.Max(506, pw - 16 - 152), y, 152, buttonsH);
+            y += buttonsH + 10;
+
+            statusCard.SetBounds(16, y, w, statusH);
+            foreach (Control c in statusCard.Controls) c.Width = w - 28;
+            y += statusH + 10;
+
+        }
+
+        private void LayoutAdvanced(int pw)
+        {
+            if (inpSteps == null) return;
+            int w = pw - 32;
+            inpSteps.Width = w;
+            foreach (Control c in pageAdvanced.Controls)
+            {
+                var lab = c as Label;
+                if (lab != null && lab.Left == 16 && lab.Width > 400) lab.Width = w;
+            }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutPages();
+        }
+
+        // ---- setting profiles ----
+
+        private void RefreshProfiles()
+        {
+            if (selProfile == null) return;
+            suppressProfileEvents = true;
+            try
+            {
+                selProfile.SetItems(ProfileStore.List());
+                selProfile.SelectedItem = currentProfile;
+            }
+            finally { suppressProfileEvents = false; }
+        }
+
+        private void SaveProfile()
+        {
+            string name = ProfileStore.Sanitise(inpProfileName.Text);
+            if (name.Length == 0) name = ProfileStore.Sanitise(selProfile.SelectedItem);
+            if (name.Length == 0)
+            {
+                UpdateStatus("Type a profile name first.");
+                return;
+            }
+            try
+            {
+                currentProfile = name;
+                ProfileStore.Save(name, CaptureSettings());
+                RefreshProfiles();
+                UpdateStatus("Profile \"" + name + "\" saved.");
+            }
+            catch (Exception ex)
+            {
+                UpdateStatus("Could not save profile: " + ex.Message);
+            }
+        }
+
+        private void LoadProfile(string name)
+        {
+            if (suppressProfileEvents) return;
+            name = ProfileStore.Sanitise(name);
+            if (name.Length == 0 || name == currentProfile) return;
+
+            Settings s;
+            try { s = ProfileStore.Load(name); }
+            catch (Exception ex) { UpdateStatus("Profile unreadable: " + ex.Message); return; }
+            if (s == null) { UpdateStatus("Profile \"" + name + "\" not found."); return; }
+
+            StopMacro("Loading profile...");
+
+            currentProfile = name;
+            presets = s.Presets;
+            macros = s.Macros;
+            activePreset = s.ActivePreset;
+            darkTheme = s.DarkTheme;
+            Theme.P = darkTheme ? Palette.Dark() : Palette.Light();
+            Theme.ApplyWindowChrome(this, darkTheme);
+            TopMost = s.AlwaysOnTop;
+
+            suppressProfileEvents = true;
+            try { BuildUi(s); }
+            finally { suppressProfileEvents = false; }
+
+            RebindHotkeys();
+            UpdateStatus("Profile \"" + name + "\" loaded.");
+        }
+
+        private void DeleteProfile()
+        {
+            string name = ProfileStore.Sanitise(selProfile.SelectedItem);
+            if (name.Length == 0) name = ProfileStore.Sanitise(inpProfileName.Text);
+            if (name.Length == 0 || !ProfileStore.Exists(name))
+            {
+                UpdateStatus("Pick an existing profile to delete.");
+                return;
+            }
+            if (MessageBox.Show("Delete profile \"" + name + "\"?", "PoE Chat Macro",
+                                MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            try
+            {
+                ProfileStore.Delete(name);
+                if (string.Equals(currentProfile, name, StringComparison.OrdinalIgnoreCase)) currentProfile = "";
+                RefreshProfiles();
+                UpdateStatus("Profile \"" + name + "\" deleted.");
+            }
+            catch (Exception ex)
+            {
+                UpdateStatus("Could not delete profile: " + ex.Message);
+            }
+        }
+
+        private void RebindHotkeys()
+        {
+            if (!IsHandleCreated) return;
+
+            UnregisterHotKey(Handle, HK_START);
+            UnregisterHotKey(Handle, HK_STOP);
+            for (int i = 0; i < Settings.MacroCount; i++) UnregisterHotKey(Handle, HK_MACRO_BASE + i);
+
+            Keys ks = hkStart != null ? hkStart.Key : Keys.F8;
+            Keys kp = hkStop != null ? hkStop.Key : Keys.F9;
+
+            bool a = ks != Keys.None &&
+                RegisterHotKey(Handle, HK_START, HotkeyBox.ModifiersOf(ks), HotkeyBox.VirtualKeyOf(ks));
+            bool b = kp != Keys.None &&
+                RegisterHotKey(Handle, HK_STOP, HotkeyBox.ModifiersOf(kp), HotkeyBox.VirtualKeyOf(kp));
+
+            int bound = 0, refused = 0;
+            if (macros != null)
+            {
+                for (int i = 0; i < macros.Length && i < Settings.MacroCount; i++)
+                {
+                    Keys k = (Keys)macros[i].Key;
+                    if (k == Keys.None) continue;
+                    if (RegisterHotKey(Handle, HK_MACRO_BASE + i, HotkeyBox.ModifiersOf(k), HotkeyBox.VirtualKeyOf(k)))
+                        bound++;
+                    else
+                        refused++;
+                }
+            }
+
+            string names = HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp);
+            string extra = bound > 0 ? "  +" + bound + " macro bind(s)" : "";
+            if (refused > 0) extra += "  (" + refused + " refused - taken by another app)";
+            UpdateStatus(a && b
+                ? "Hotkeys " + names + " registered." + extra
+                : names + ": taken by another app - use the buttons or pick other keys." + extra);
+        }
+
+        private string CurrentMessage()
+        {
+            return presets[activePreset].Text;
+        }
+
+        private void SelectPreset(int slot)
+        {
+            if (slot < 0 || slot >= presets.Length) return;
+            activePreset = slot;
+            inpMessage.Text = presets[slot].Text;
+            inpName.Inner.Text = presets[slot].Name;
+            if (inpCommand != null) inpCommand.Text = presets[slot].Command;
+            if (inpLang != null) inpLang.Text = presets[slot].Language;
+            RefreshChips();
+            RefreshMacroChips();
+            RefreshTiming();
+            UpdateStatus("Slot " + (slot + 1) + " selected.");
+        }
+
+        // The lock freezes the whole interface except Start/Stop (and the title bar,
+        // so the window can still be closed). Hotkeys keep working - they are
+        // registered with the OS, not with these controls.
+        private void ApplyLock()
+        {
+            if (btnLock == null) return;
+
+            foreach (Control c in Controls)
+            {
+                if (c == btnLock) continue;
+                if (c is ShadTitleBar) continue;
+                if (c == pageBasic || c == pageAdvanced || c == pageMacros) { LockPage((Panel)c); continue; }
+                c.Enabled = !uiLocked;
+            }
+
+            btnLock.Text = uiLocked ? "Locked" : "Lock";
+            btnLock.Variant = uiLocked ? ShadVariant.Destructive : ShadVariant.Outline;
+            btnLock.Invalidate();
+        }
+
+        private void LockPage(Panel page)
+        {
+            foreach (Control c in page.Controls)
+            {
+                if (c == btnStart) { c.Enabled = true; continue; }
+                if (c == btnStop) { c.Enabled = running; continue; }
+                if (c is ShadCard) { c.Enabled = true; continue; }   // status read-out
+                c.Enabled = !uiLocked;
+            }
+        }
+
+        // What one pass actually costs, from the same numbers the worker uses.
+        // Jitter is random 0..N per wait, so its mean N/2 is what gets counted.
+        private int EstimateSendMs(string text)
+        {
+            int ms = numOpenDelay.Value + numPreSend.Value + numJitter.Value;  // two jitter draws
+            if (chkClipboard.Checked) ms += 160;        // 40 before Ctrl+V, 120 clipboard window
+            else ms += numCharDelay.Value * Math.Max(1, text.Length);
+            if (chkClose.Checked) ms += 60;
+            return ms;
+        }
+
+        private static string FormatSpan(double ms)
+        {
+            double sec = ms / 1000.0;
+            if (sec < 60) return sec.ToString("0.0", CultureInfo.InvariantCulture) + " s";
+            int min = (int)(sec / 60);
+            double rest = sec - min * 60;
+            return min + " min " + rest.ToString("0", CultureInfo.InvariantCulture) + " s";
+        }
+
+        private void RefreshTiming()
+        {
+            if (lblTiming == null || inpSteps == null || numCycle == null) return;
+
+            List<Step> st = ParseSteps(inpSteps.Text);
+            if (st.Count == 0) { lblTiming.Text = "No steps defined - nothing to time."; return; }
+
+            // The engine replaces the LAST step's own delay with the channel gap,
+            // so one lap on its own does not include that gap.
+            string msg = CurrentMessage();
+            int lap = 0;
+            for (int i = 0; i < st.Count; i++)
+            {
+                lap += EstimateSendMs(st[i].Text.Replace("{msg}", msg));
+                if (i < st.Count - 1) lap += st[i].Delay + numJitter.Value / 2;
+            }
+
+            int gap = numCycle.Value + numJitter.Value / 2;
+            double ten = 10.0 * lap + 9.0 * gap;   // nine gaps sit between ten laps
+
+            lblTiming.Text = string.Format(CultureInfo.InvariantCulture,
+                "1 lap  ~ {0}   (without the channel gap){1}10 laps ~ {2}   (plus 9 gaps of {3})",
+                FormatSpan(lap), "\r\n", FormatSpan(ten), FormatSpan(gap));
+        }
+        private void RefreshChips()
+        {
+            if (chips == null) return;
+            for (int i = 0; i < chips.Length; i++)
+            {
+                bool filled = presets[i].Text.Trim().Length > 0;
+                bool active = i == activePreset;
+
+                chips[i].Variant = active
+                    ? ShadVariant.Primary
+                    : (filled ? ShadVariant.Outline : ShadVariant.Ghost);
+
+                string name = presets[i].Name.Trim();
+                chips[i].Text = name.Length > 0
+                    ? name
+                    : (i + 1).ToString(CultureInfo.InvariantCulture);
+
+                chips[i].Visible = true;
+                chips[i].Location = new Point(16 + i * 66, 28);
+                chips[i].Invalidate();
+            }
+        }
+
+        private void DuplicatePreset()
+        {
+            int free = -1;
+            for (int i = 0; i < presets.Length; i++)
+                if (presets[i].Text.Trim().Length == 0) { free = i; break; }
+
+            if (free < 0) { UpdateStatus("All 10 slots are full - clear one first."); return; }
+
+            presets[free].Text = presets[activePreset].Text;
+            string n = presets[activePreset].Name.Trim();
+            presets[free].Name = n.Length > 0 ? n + " copy" : "";
+            SelectPreset(free);
+            UpdateStatus("Copied into slot " + (free + 1) + ".");
+        }
+
+        // Advances to the next filled slot; stays put if this is the only one.
+        private void AdvancePool()
+        {
+            for (int step = 1; step <= presets.Length; step++)
+            {
+                int i = (activePreset + step) % presets.Length;
+                if (presets[i].Text.Trim().Length > 0) { SelectPreset(i); return; }
+            }
+        }
+
+        private void UpdateStatus(string extra)
+        {
+            if (extra != null && extra.Length > 0) pendingStatus = extra;
+            if (lblState == null) return;
+
+            string state = running ? "RUN" : (chkManual != null && chkManual.Checked ? "MANUAL" : "IDLE");
+            lblState.Text = string.Format(CultureInfo.InvariantCulture,
+                "{0}   trade {1}   n {2}   cycles {3}   sent {4}",
+                state, tradeNum, counter, cyclesDone, sentTotal);
+            lblState.ForeColor = running ? Theme.P.Success : Theme.P.Foreground;
+            lblDetail.Text = pendingStatus;
+        }
+
+        private static List<Step> ParseSteps(string text)
+        {
+            var list = new List<Step>();
+            foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
+            {
+                string l = raw.Trim();
+                if (l.Length == 0 || l.StartsWith("#", StringComparison.Ordinal)) continue;
+
+                int delay = 1000;
+                string body = l;
+                int idx = l.LastIndexOf('|');
+                if (idx >= 0)
+                {
+                    int n;
+                    if (int.TryParse(l.Substring(idx + 1).Trim(), NumberStyles.Integer,
+                                     CultureInfo.InvariantCulture, out n))
+                    {
+                        body = l.Substring(0, idx);
+                        delay = Math.Max(0, n);
+                    }
+                }
+                if (body.Length == 0) continue;
+                list.Add(new Step { Text = body, Delay = delay });
+            }
+            return list;
+        }
+
+        // ---- sending runs on its own thread ----
+        //
+        // Every send sleeps for roughly half a second (open chat, paste, send).
+        // On the UI thread that froze the window, so delays could not be edited
+        // while the macro ran. The worker owns the sleeping; the UI only reads
+        // controls when the worker asks for a fresh snapshot, which is cheap.
+
+        private sealed class RunCfg
+        {
+            public List<Step> Steps;
+            public int MaxTrade, TradeStart, CycleDelay, JitterMs, OpenDelay, PreSend, CharDelay, CounterStep;
+            public bool UseClipboard, ClearFirst, CloseAfter, OnlyFocused, Rotate;
+            public string WindowTitle, Tag, Cmd, Lang, Msg;
+        }
+
+        // Called from the worker; hops to the UI thread to read the controls.
+        private RunCfg Snapshot()
+        {
+            if (InvokeRequired)
+            {
+                try { return (RunCfg)Invoke(new Func<RunCfg>(Snapshot)); }
+                catch (ObjectDisposedException) { return null; }
+                catch (InvalidOperationException) { return null; }
+            }
+            if (IsDisposed || inpSteps == null) return null;
+
+            return new RunCfg
+            {
+                Steps = ParseSteps(inpSteps.Text),
+                MaxTrade = numMaxTrade.Value,
+                TradeStart = numTradeStart.Value,
+                CycleDelay = numCycle.Value,
+                JitterMs = numJitter.Value,
+                OpenDelay = numOpenDelay.Value,
+                PreSend = numPreSend.Value,
+                CharDelay = numCharDelay.Value,
+                CounterStep = numCounterStep.Value,
+                UseClipboard = chkClipboard.Checked,
+                ClearFirst = chkClear.Checked,
+                CloseAfter = chkClose.Checked,
+                OnlyFocused = chkFocus.Checked,
+                Rotate = chkRotate.Checked,
+                WindowTitle = inpWindow.Text.Trim(),
+                Tag = inpTag.Text.Trim(),
+                Cmd = presets[activePreset].Command.Trim(),
+                Lang = presets[activePreset].Language.Trim(),
+                Msg = CurrentMessage().Replace("\r\n", " ").Replace("\n", " ").Trim()
+            };
+        }
+
+        private void Post(string text)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action<string>(UpdateStatus), text); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void PostStop(string reason)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action<string>(StopMacro), reason); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private int Jitter(RunCfg c)
+        {
+            return c.JitterMs <= 0 ? 0 : rng.Next(0, c.JitterMs + 1);
+        }
+
+        private string Expand(string t, RunCfg c)
+        {
+            // Literal replacements only - the payload is never treated as a pattern.
+            t = t.Replace("{cmd}", c.Cmd);
+            t = t.Replace("{lang}", c.Lang);
+            t = t.Replace("{tag}", c.Tag);
+            t = t.Replace("{msg}", c.Msg);
+            t = t.Replace("{t}", tradeNum.ToString(CultureInfo.InvariantCulture));
+            t = t.Replace("{n}", counter.ToString(CultureInfo.InvariantCulture));
+            t = t.Replace("{max}", c.MaxTrade.ToString(CultureInfo.InvariantCulture));
+            // An empty {lang} would otherwise leave "/trade 1 " with a trailing space.
+            while (t.Contains("  ")) t = t.Replace("  ", " ");
+            return t.Trim();
+        }
+
+        private void SendChatLine(string text, RunCfg c)
+        {
+            PoeInput.ReleaseModifiers();
+            PoeInput.Tap(PoeInput.SC_ENTER);                   // open chat
+            Thread.Sleep(c.OpenDelay + Jitter(c));
+
+            if (c.ClearFirst) PoeInput.CtrlTap(PoeInput.SC_A);
+
+            if (c.UseClipboard)
+            {
+                string saved = null;
+                try { if (Clipboard.ContainsText()) saved = Clipboard.GetText(); }
+                catch { /* clipboard owned by another process */ }
+
+                Clipboard.SetText(text);
+                Thread.Sleep(40);
+                PoeInput.CtrlTap(PoeInput.SC_V);
+                Thread.Sleep(120);   // PoE must read the clipboard inside this window
+                try { if (saved != null) Clipboard.SetText(saved); }
+                catch { /* best effort restore */ }
+            }
+            else
+            {
+                PoeInput.TypeText(text, c.CharDelay);
+            }
+
+            Thread.Sleep(c.PreSend + Jitter(c));
+            PoeInput.Tap(PoeInput.SC_ENTER);                   // send
+
+            if (c.CloseAfter)
+            {
+                Thread.Sleep(60);
+                PoeInput.Tap(PoeInput.SC_ESC);
+            }
+        }
+
+        private static bool GameFocused(RunCfg c)
+        {
+            if (!c.OnlyFocused) return true;
+            if (c.WindowTitle.Length == 0) return true;
+            return PoeInput.ActiveWindowTitle().IndexOf(c.WindowTitle, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // Returns true when the cycle wrapped (channel advanced).
+        private bool OneStep(RunCfg c)
+        {
+            Step step = c.Steps[stepIndex];
+            string text = Expand(step.Text, c);
+            Emit(text, c);
+
+            stepIndex++;
+            if (stepIndex >= c.Steps.Count)
+            {
+                stepIndex = 0;
+                cyclesDone++;
+                counter += c.CounterStep;
+                tradeNum++;
+                if (tradeNum > c.MaxTrade) tradeNum = c.TradeStart;
+                if (c.Rotate && IsHandleCreated)
+                {
+                    try { BeginInvoke(new Action(AdvancePool)); }
+                    catch (InvalidOperationException) { }
+                }
+                return true;
+            }
+            return false;
+        }
+
+        // Sleeps in slices so Stop and the panic key are honoured promptly.
+        private bool SleepUnlessStopped(int ms)
+        {
+            int left = Math.Max(0, ms);
+            while (left > 0)
+            {
+                if (!workerRunning) return false;
+                if (PoeInput.PanicKeyDown()) return false;
+                int slice = Math.Min(50, left);
+                Thread.Sleep(slice);
+                left -= slice;
+            }
+            return workerRunning;
+        }
+
+        // One place where a chat line leaves this app, so the inbox and the
+        // spam cycle cannot interleave inside a single line.
+        private void Emit(string text, RunCfg c)
+        {
+            Action<string> sink = sendSink;
+            if (sink != null) sink(text);
+            else SendChatLine(text, c);
+            sentTotal++;
+            Post(text);
+        }
+
+        // Called from the watcher thread (Task 6). It only enqueues: the
+        // existing sender thread stays the only code that synthesizes keys.
+        private void PostChatLine(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            lock (inboxLock) inbox.Enqueue(line);
+        }
+
+        // A method, not a property: the wiring suite reaches it by reflection
+        // and a property would hide behind get_InboxCount.
+        private int InboxCount()
+        {
+            lock (inboxLock) { return inbox.Count; }
+        }
+
+        // Drained by WorkerLoop AFTER a line has been sent and before the next
+        // step begins. Splicing an /invite into the middle of "/trade 12 ру"
+        // would corrupt the line and break the channel hop, so this is never
+        // called from inside SendChatLine.
+        private void DrainInbox(RunCfg c)
+        {
+            while (true)
+            {
+                if (!GameFocused(c)) return;     // keep them queued, do not type elsewhere
+                string line;
+                lock (inboxLock)
+                {
+                    if (inbox.Count == 0) return;
+                    line = inbox.Dequeue();
+                }
+                Emit(line, c);
+            }
+        }
+
+        // The engine's actions, turned into app behaviour. Invite and Say are
+        // chat lines; NeedsAnswer is the owner's problem and only the Invites
+        // tab shows it (Task 6); StopCycle stops the spam macro.
+        private void ApplyInviteAction(InviteAction a)
+        {
+            switch (a.Kind)
+            {
+                case ActionKind.Invite:
+                    PostChatLine(a.Text);
+                    break;
+                case ActionKind.Say:
+                    PostChatLine("@" + a.Name + " " + a.Text);
+                    break;
+                case ActionKind.StopCycle:
+                    PostStop(a.Text);
+                    break;
+            }
+        }
+
+        // Settings -> live state, including the one value the classifier reads
+        // from a static. Called by BuildUi, so the ctor, a theme switch and a
+        // profile load all go through it.
+        private void AdoptInviteSettings(Settings cfg)
+        {
+            if (cfg == null) return;
+            cfg.NormaliseInvite();
+            inviteOn = cfg.InviteOn;
+            inviteSlots = cfg.InviteSlots;
+            gameLogPath = cfg.GameLogPath;
+            ignoreList = cfg.IgnoreList;
+            apiKey = cfg.ApiKey;
+            apiModel = cfg.ApiModel;
+            apiOn = cfg.ApiOn;
+            answerRu = cfg.AnswerRu;
+            answerEn = cfg.AnswerEn;
+            askPriceDiv = cfg.AskPriceDiv;
+            Classifier.AskPriceDiv = askPriceDiv;
+        }
+
+        private void WorkerLoop(object state)
+        {
+            bool once = (bool)state;
+            try
+            {
+                while (workerRunning)
+                {
+                    RunCfg c = Snapshot();
+                    if (c == null || c.Steps.Count == 0) { PostStop("No steps defined."); return; }
+
+                    if (PoeInput.PanicKeyDown()) { PostStop("Panic key pressed."); return; }
+
+                    if (!GameFocused(c))
+                    {
+                        Post("Waiting for '" + c.WindowTitle + "'");
+                        if (!SleepUnlessStopped(300)) break;
+                        continue;
+                    }
+
+                    bool wrapped = OneStep(c);
+
+                    // Between lines, never inside one.
+                    DrainInbox(c);
+
+                    if (once && wrapped) { PostStop(null); return; }
+
+                    int wait = wrapped ? c.CycleDelay : c.Steps[stepIndex].Delay;
+                    if (!SleepUnlessStopped(wait + Jitter(c))) break;
+                }
+                PostStop(PoeInput.PanicKeyDown() ? "Panic key pressed." : null);
+            }
+            catch (Exception ex)
+            {
+                PostStop("Send failed: " + ex.Message);
+            }
+        }
+
+        private bool InitRun()
+        {
+            List<Step> parsed = ParseSteps(inpSteps.Text);
+            if (parsed.Count == 0)
+            {
+                UpdateStatus("No steps defined on the Advanced tab.");
+                return false;
+            }
+            // Editing the channel numbers must take effect without a Reset first.
+            if (tradeNum < numTradeStart.Value || tradeNum > numMaxTrade.Value)
+                tradeNum = numTradeStart.Value;
+
+            if (CurrentMessage().Trim().Length == 0 && inpSteps.Text.Contains("{msg}"))
+            {
+                UpdateStatus("Slot " + (activePreset + 1) + " is empty.");
+                return false;
+            }
+            return true;
+        }
+
+        private void LaunchWorker(bool once)
+        {
+            if (worker != null && worker.IsAlive) return;
+
+            workerRunning = true;
+            running = true;
+            btnStart.Enabled = false;
+            btnStop.Enabled = true;
+
+            worker = new Thread(WorkerLoop);
+            worker.IsBackground = true;
+            // STA or the clipboard calls throw - OLE clipboard needs an STA thread.
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start(once);
+        }
+
+        private void StartMacro()
+        {
+            if (!InitRun()) return;
+            stepIndex = 0;
+            tradeNum = numTradeStart.Value;
+            counter = numCounter.Value;
+            LaunchWorker(false);
+            UpdateStatus("Running.");
+        }
+
+        private void StopMacro()
+        {
+            StopMacro("Stopped.");
+        }
+
+        // Never joins the worker: it calls Invoke, so waiting here would deadlock.
+        private void StopMacro(string reason)
+        {
+            workerRunning = false;
+            running = false;
+            if (btnStart != null) btnStart.Enabled = true;
+            if (btnStop != null) btnStop.Enabled = false;
+            UpdateStatus(string.IsNullOrEmpty(reason) ? "Stopped." : reason);
+        }
+
+        // One hotkey press = one full cycle (join channel + post), then advance.
+        private void ManualCycle()
+        {
+            if (!InitRun()) return;
+            stepIndex = 0;
+            LaunchWorker(true);
+            UpdateStatus("Posting one cycle...");
+        }
+
+        // The form is borderless, so Windows draws no resize frame. Report the
+        // outer few pixels as frame edges and the OS handles the drag itself.
+        // FormBorderStyle.None strips WS_THICKFRAME, and without it Windows will not
+        // resize the window at all - neither a hit-test result nor WM_NCLBUTTONDOWN
+        // does anything. Put the sizing frame back; it stays invisible on a
+        // borderless form, but the window manager will now honour a drag.
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.Style |= 0x00040000;   // WS_SIZEBOX / WS_THICKFRAME
+                return cp;
+            }
+        }
+
+        private const int WM_NCHITTEST = 0x0084;
+        private const int HTCLIENT = 1;
+        private const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13,
+                          HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
+        private const int GripSize = 6;
+
+        private int HitTestEdge(Point screenPoint)
+        {
+            Point p = PointToClient(screenPoint);
+            bool left = p.X <= GripSize;
+            bool right = p.X >= ClientSize.Width - GripSize;
+            bool top = p.Y <= GripSize;
+            bool bottom = p.Y >= ClientSize.Height - GripSize;
+
+            if (top && left) return HTTOPLEFT;
+            if (top && right) return HTTOPRIGHT;
+            if (bottom && left) return HTBOTTOMLEFT;
+            if (bottom && right) return HTBOTTOMRIGHT;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+            if (top) return HTTOP;
+            if (bottom) return HTBOTTOM;
+            return HTCLIENT;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_NCHITTEST)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == HTCLIENT)
+                {
+                    int lp = m.LParam.ToInt32();
+                    var screen = new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
+                    m.Result = (IntPtr)HitTestEdge(screen);
+                }
+                return;
+            }
+
+            if (m.Msg == WM_HOTKEY)
+            {
+                // A rebind in progress must not also trigger the macro.
+                if ((hkStart != null && hkStart.Capturing) || (hkStop != null && hkStop.Capturing)
+                    || (hkMacro != null && hkMacro.Capturing))
+                {
+                    base.WndProc(ref m);
+                    return;
+                }
+
+                int id = m.WParam.ToInt32();
+                if (id == HK_START)
+                {
+                    if (chkManual.Checked) ManualCycle();
+                    else if (running) StopMacro();
+                    else StartMacro();
+                }
+                else if (id == HK_STOP)
+                {
+                    StopMacro();
+                }
+                else if (id >= HK_MACRO_BASE && id < HK_MACRO_BASE + Settings.MacroCount)
+                {
+                    RunMacro(id - HK_MACRO_BASE);
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        private Settings CaptureSettings()
+        {
+            return new Settings
+            {
+                Message = presets[0].Text,
+                Presets = presets,
+                ActivePreset = activePreset,
+                RotatePool = chkRotate.Checked,
+                ChannelCommand = inpCommand.Text,
+                MessageTag = inpTag.Text,
+                AlwaysOnTop = chkTop.Checked,
+                StartKey = (int)hkStart.Key,
+                StopKey = (int)hkStop.Key,
+                Steps = inpSteps.Text,
+                MaxTrade = numMaxTrade.Value,
+                TradeStart = numTradeStart.Value,
+                CycleDelayMs = numCycle.Value,
+                JitterMs = numJitter.Value,
+                CharDelayMs = numCharDelay.Value,
+                OpenChatDelay = numOpenDelay.Value,
+                PreSendDelay = numPreSend.Value,
+                UseClipboard = chkClipboard.Checked,
+                ClearChatBox = chkClear.Checked,
+                CloseChatAfter = chkClose.Checked,
+                Counter = numCounter.Value,
+                CounterStep = numCounterStep.Value,
+                OnlyWhenFocused = chkFocus.Checked,
+                WindowTitle = inpWindow.Text,
+                WindowWidth = ClientSize.Width,
+                WindowHeight = ClientSize.Height,
+                LastProfile = currentProfile,
+                Macros = macros,
+                ManualMode = chkManual.Checked,
+                DarkTheme = darkTheme,
+
+                // Anything added above and forgotten here is lost on a theme
+                // switch - WiringTests asserts every one of these round-trips.
+                InviteOn = inviteOn,
+                InviteSlots = inviteSlots,
+                GameLogPath = gameLogPath,
+                IgnoreList = ignoreList,
+                ApiKey = apiKey,
+                ApiModel = apiModel,
+                ApiOn = apiOn,
+                AnswerRu = answerRu,
+                AnswerEn = answerEn,
+                AskPriceDiv = askPriceDiv
+            };
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                CaptureSettings().Save();
+                UpdateStatus("Saved to " + Settings.Path);
+            }
+            catch (Exception ex)
+            {
+                UpdateStatus("Could not save settings: " + ex.Message);
+            }
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+}
