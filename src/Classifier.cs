@@ -144,6 +144,10 @@ namespace PoeChatMacro
                 // form, the words either side ("есть ещё место") and the typo
                 // "месть". Asking whether a slot is free is a request to join.
                 "мест", "свободно", "слот", "slot", "спот", "gotov",
+            // "ещё актуально?" means "are you still running it?" - a request
+            // to join, not a question. Both spellings: he gets asked with the
+            // typo as often as not.
+            "актуал", "октуал", "в силе",
                 "готов", "ready", "запиши", "собираеш", "хочу",
                 // His advert asks buyers to link currency, so the link is the request.
                 "orb", "divine", "exalt", "annul", "дивайн"
@@ -777,6 +781,7 @@ namespace PoeChatMacro
             "места есть?", "BUY",
             "место", "BUY",
             "есть ещё месть?", "BUY",
+            "привет.ещё октуально?", "BUY",
             "на сехем", "BUY",
             "+ на сахем", "BUY",
             "хочу купить", "BUY",

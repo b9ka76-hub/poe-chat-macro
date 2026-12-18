@@ -20,6 +20,7 @@ namespace PoeChatMacro
             DeletedTopicsStayDeleted();
             CopySurvivesARawVocabulary();
             PartyFullStops();
+            FillTimer();
         }
 
         private static Vocabulary Fresh()
@@ -342,6 +343,61 @@ namespace PoeChatMacro
             List<InviteAction> reopened = e.Feed(ChatLog.Parse("@From E: +"), t0.AddMinutes(10));
             TestKit.Eq(Count(reopened, ActionKind.Invite), 2, "inviting works again");
             TestKit.Eq(reopened[0].Name, "C", "and the one who waited goes first");
+        }
+
+        private static void FillTimer()
+        {
+            TestKit.Suite("Engine: how long the party took to fill");
+
+            Vocabulary v = Fresh();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Voc = v;
+            cfg.Slots = 3;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+
+            DateTime t0 = Now();
+            e.NewRound(t0);
+            TestKit.Eq(e.FillSeconds, -1.0, "nothing to show before it is full");
+
+            e.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(10));
+            e.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(40));
+            TestKit.Eq(e.FillSeconds, -1.0, "still nothing with a slot left");
+
+            e.Feed(ChatLog.Parse("@From C: +"), t0.AddSeconds(100));
+            TestKit.Eq(e.FillSeconds, 100.0, "the last invite stops the clock");
+
+            // Later whispers must not move it.
+            e.Feed(ChatLog.Parse("@From D: +"), t0.AddSeconds(300));
+            TestKit.Eq(e.FillSeconds, 100.0, "and nothing after it moves the number");
+
+            // The game saying so counts too, even with slots left on our count.
+            InviteEngine g = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            g.NewRound(t0);
+            g.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(5));
+            g.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(45));
+            TestKit.Eq(g.FillSeconds, 45.0, "the game's refusal stops the clock too");
+
+            // A new round starts a new measurement.
+            g.NewRound(t0.AddMinutes(10));
+            TestKit.Eq(g.FillSeconds, -1.0, "Start clears the last one");
+
+            // NewRound() with no clock still works - it just has nothing to measure from.
+            InviteEngine n = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            n.NewRound();
+            n.Feed(ChatLog.Parse("@From A: +"), t0);
+            n.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(1));
+            n.Feed(ChatLog.Parse("@From C: +"), t0.AddSeconds(2));
+            TestKit.Eq(n.FillSeconds, -1.0, "with no start time there is no number to show");
+
+            TestKit.Eq(DecisionLog.Span(-1.0), "", "nothing to render before it is full");
+            TestKit.Eq(DecisionLog.Span(45.0), "party full in 45s", "under a minute reads in seconds");
+            TestKit.Eq(DecisionLog.Span(100.0), "party full in 1m 40s", "over a minute reads in both");
+            TestKit.Eq(DecisionLog.Span(3600.0), "party full in 60m 00s", "and keeps counting in minutes");
         }
 
         private static void DeletedTopicsStayDeleted()

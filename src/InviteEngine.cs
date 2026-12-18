@@ -75,6 +75,13 @@ namespace PoeChatMacro
         // the owner may have invited somebody by hand, or somebody from the
         // last run may still be in the party.
         public bool PartyFull;
+
+        // How long this round took to fill, in seconds, or -1 while it has
+        // not filled yet. The clock is the caller's, like every other time in
+        // here: NewRound(now) starts it, the last invite or the game's own
+        // refusal stops it.
+        public double FillSeconds = -1.0;
+        private DateTime _roundStart = DateTime.MinValue;
         public int Arrived;
         public readonly List<string> Queue = new List<string>();
         // Raw whispers the owner has to deal with himself, as "name: text".
@@ -95,6 +102,13 @@ namespace PoeChatMacro
         // resetting there would let a sixth invite out mid-run.
         public void NewRound()
         {
+            NewRound(DateTime.MinValue);
+        }
+
+        public void NewRound(DateTime now)
+        {
+            _roundStart = now;
+            FillSeconds = -1.0;
             InvitesSent = 0;
             Arrived = 0;
             _invited.Clear();
@@ -117,7 +131,7 @@ namespace PoeChatMacro
             List<InviteAction> acts = new List<InviteAction>();
 
             // Slots freed since the last line (by NewRound) go out first.
-            DrainInto(acts);
+            DrainInto(acts, now);
 
             switch (line.Kind)
             {
@@ -140,6 +154,7 @@ namespace PoeChatMacro
                     if (!PartyFull)
                     {
                         PartyFull = true;
+                        StopClock(now);
                         acts.Add(new InviteAction(ActionKind.StopCycle, "",
                             "The game says the party is full."));
                     }
@@ -172,18 +187,18 @@ namespace PoeChatMacro
         public List<InviteAction> Drain(DateTime now)
         {
             List<InviteAction> acts = new List<InviteAction>();
-            DrainInto(acts);
+            DrainInto(acts, now);
             return acts;
         }
 
-        private void DrainInto(List<InviteAction> acts)
+        private void DrainInto(List<InviteAction> acts, DateTime now)
         {
             while (!PartyFull && Queue.Count > 0 && InvitesSent < _cfg.Slots)
             {
                 string name = Queue[0];
                 Queue.RemoveAt(0);
                 if (Has(_invited, name)) continue;
-                SendInvite(name, acts);
+                SendInvite(name, acts, now);
             }
         }
 
@@ -221,11 +236,11 @@ namespace PoeChatMacro
             }
 
             if (PartyFull) Queue.Add(name);          // he is kept for the next round
-            else if (InvitesSent < _cfg.Slots) SendInvite(name, acts);
+            else if (InvitesSent < _cfg.Slots) SendInvite(name, acts, now);
             else Queue.Add(name);
         }
 
-        private void SendInvite(string name, List<InviteAction> acts)
+        private void SendInvite(string name, List<InviteAction> acts, DateTime now)
         {
             if (Same(_lastInvited, name)) _streak++;
             else { _lastInvited = name; _streak = 1; }
@@ -245,8 +260,11 @@ namespace PoeChatMacro
             // The cap counts invites sent, not arrivals: the fifth one also
             // stops the spam cycle and lets the owner take over.
             if (InvitesSent >= _cfg.Slots)
+            {
+                StopClock(now);
                 acts.Add(new InviteAction(ActionKind.StopCycle, name,
                     "Party full - " + InvitesSent + " invited."));
+            }
         }
 
         // A question is answered, never invited: with only five invites to
@@ -340,6 +358,17 @@ namespace PoeChatMacro
             // turn into an ever-growing list on a thread nobody is watching.
             int cap = Classifier.ContextMessages * 40;
             if (_said.Count > cap) _said.RemoveRange(0, _said.Count - cap);
+        }
+
+        // Stops the fill clock, once. A second full-party line, or an invite
+        // after the game already refused one, must not move the number he is
+        // reading.
+        private void StopClock(DateTime now)
+        {
+            if (FillSeconds >= 0) return;
+            if (_roundStart == DateTime.MinValue) return;   // nobody pressed Start with a clock
+            double sec = (now - _roundStart).TotalSeconds;
+            FillSeconds = sec < 0 ? 0 : sec;
         }
 
         private void RemoveSaid(string name)

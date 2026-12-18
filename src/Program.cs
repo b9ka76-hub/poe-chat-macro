@@ -567,6 +567,7 @@ namespace PoeChatMacro
         private Label lblVocab;
         private ShadInput inpQueue, inpPending;
         private Label lblCounters;
+        private Label lblFill;
 
         // ---- the decision log, on the Basic tab. The log survives a theme switch
         // because it hangs off the form, not off a control, and it is not a setting:
@@ -1034,9 +1035,16 @@ namespace PoeChatMacro
             // exists so that a fallback to the word list stops being silent.
             int decTop = 414 + 66 + 10;
 
-            lblHealth = Ui.Small("Decisions - " + decisions.Health(apiOn), 16, decTop, 420, 18);
+            lblHealth = Ui.Small("Decisions - " + decisions.Health(apiOn), 16, decTop, 320, 18);
             lblHealth.Font = Theme.FontMono;
             pg.Controls.Add(lblHealth);
+
+            // How long the party took to fill, to the right of the help badge
+            // so neither can run over the other.
+            lblFill = Ui.Small("", 372, decTop, Math.Max(120, w - 372), 18);
+            lblFill.Font = Theme.FontMono;
+            lblFill.TextAlign = ContentAlignment.TopRight;
+            pg.Controls.Add(lblFill);
 
             helpDecisions = new HelpBadge
             {
@@ -1065,6 +1073,10 @@ namespace PoeChatMacro
                     + "Если там 'gateway unreachable - using the word list', модель "
                     + "недоступна и решает грубый word list: инвайты идут, но точность "
                     + "падает.\r\n\r\n"
+                    + "Справа от этой строки - за сколько набралась пати: время от "
+                    + "нажатия Start до пятого инвайта, либо до момента, когда игра "
+                    + "сама отказала словами 'party is already full'. Сбрасывается "
+                    + "следующим Start.\r\n\r\n"
                     + "То же самое пишется в logs\\decisions-ГГГГ-ММ-ДД.txt рядом с exe - "
                     + "вечер можно разобрать потом. Там чужая переписка, в git это не едет."
             };
@@ -1557,7 +1569,13 @@ namespace PoeChatMacro
         // tail ran past the deadline, so healthy calls were counted as
         // outages and the tab read "gateway unreachable". 9 s still answers
         // long before the median whisper-to-arrival gap of 16 s.
-        private const int ApiTimeoutMs = 9000;
+        // Measured again on 2026-12-18, after the prompt grew to carry his own
+        // topics: five calls came back in 2.4-6.6 s, median ~4 s, where the
+        // first measurement had a 1.3 s median. 12 s covers that spread; much
+        // more than that and a slow gateway would delay the invite itself,
+        // and buyers arrive a median 16 s after they write. A call that does
+        // time out is not lost - the word list answers it.
+        private const int ApiTimeoutMs = 12000;
         private const int WatcherPollMs = 300;
 
         private static readonly string[] ApiModels = new string[]
@@ -2296,8 +2314,17 @@ namespace PoeChatMacro
                 inpDecisions.Inner.ScrollToCaret();
             }
 
+            double fill;
+            lock (engineLock) { fill = engine == null ? -1.0 : engine.FillSeconds; }
+
             string health = "Decisions - " + decisions.Health(apiOn);
             if (lblHealth.Text != health) lblHealth.Text = health;
+
+            if (lblFill != null)
+            {
+                string span = DecisionLog.Span(fill);
+                if (lblFill.Text != span) lblFill.Text = span;
+            }
         }
         private void RefreshInvitePanes()
         {
@@ -3439,8 +3466,12 @@ namespace PoeChatMacro
             // the names that were waiting for a slot are the first ones out.
             stopPending = false;
             stopReason = "";
-            lock (engineLock) { if (engine != null) engine.NewRound(); }
+            lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
             DrainEngine();
+            // Clear the last round's fill time straight away: without this it
+            // stays on screen until the next log line arrives, and reads as
+            // this round's.
+            RefreshInvitePanes();
 
             LaunchWorker(false);
             UpdateStatus("Running.");

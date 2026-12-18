@@ -127,7 +127,7 @@ namespace PoeChatMacro
             TestKit.Ok(p.Contains("'++'"), "the prompt carries the example '++'");
             TestKit.Ok(p.Contains("'44 уровнем можно идти?' -> QUESTION:LEVEL"),
                 "the prompt carries a worked QUESTION example with its topic");
-            TestKit.Eq(CountExamples(p), 34, "the prompt carries the measured examples");
+            TestKit.Eq(CountExamples(p), 35, "the prompt carries the measured examples");
             TestKit.Ok(p.IndexOf("QUESTION:TOPIC", StringComparison.Ordinal) >= 0,
                 "the prompt states the label:topic contract");
             TestKit.Ok(p.IndexOf("Only the label", StringComparison.Ordinal) >= 0,

@@ -119,6 +119,11 @@ On that line it stops the spam cycle and stops inviting. Questions are still
 answered, and anybody who writes meanwhile keeps his place in the queue and is
 invited first when the next round opens. Only pressing START clears it.
 
+The counters line says PARTY FULL while it holds, and the Basic tab shows how
+long the round took to fill, right of the decision feed's caption: from
+pressing START to the fifth invite, or to the game's refusal, whichever came
+first.
+
 The detection needs both halves of the sentence - "failed to send invit" and
 "party is already full" - because the same log also carries `Failed to join
 requested chat channel because it is full.`, which is a different thing. A

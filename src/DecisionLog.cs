@@ -134,6 +134,18 @@ namespace PoeChatMacro
             return s;
         }
 
+        // How long the party took to fill, for the line above the feed.
+        // Empty while it has not filled: an empty space says "not yet" more
+        // honestly than a zero does.
+        public static string Span(double seconds)
+        {
+            if (seconds < 0) return "";
+            int total = (int)Math.Round(seconds);
+            if (total < 60) return "party full in " + total + "s";
+            return "party full in " + (total / 60) + "m "
+                + (total % 60).ToString("00", CultureInfo.InvariantCulture) + "s";
+        }
+
         // Seconds while they still fit the column, minutes after that.
         private static string Gap(double sec)
         {

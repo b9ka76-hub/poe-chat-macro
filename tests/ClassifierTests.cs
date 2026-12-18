@@ -49,6 +49,14 @@ namespace PoeChatMacro
             Buy("а место есть");
             Buy("свободные места?");
             Buy("слот есть?");
+            // "ещё актуально?" is asking whether the carry is still on, which
+            // is a request to join, not a question to answer. Measured misread:
+            // it was read as QUESTION:OTHER and parked in "Needs an answer".
+            // "октуал" is there on purpose - that is how he was asked.
+            Buy("ещё актуально?");
+            Buy("привет.ещё октуально?");
+            Buy("актуально");
+            Buy("предложение ещё в силе?");
 
             // --- QUESTION: answered from the owner's own text, never invited -
             Question("44 уровнем можно идти?", "level");
