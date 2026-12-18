@@ -24,6 +24,7 @@ namespace PoeChatMacro
             RunClock();
             OnlyGameFullStops();
             PartyFilledIsAnnounced();
+            ArrivalsFillTheParty();
         }
 
         private static Vocabulary Fresh()
@@ -530,6 +531,76 @@ namespace PoeChatMacro
         {
             for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) return acts[i].Text;
             return "(none)";
+        }
+
+        // Measured against a real evening (2026-12-19): with "full party =
+        // only the game says so" on, the owner's party filled and he was told
+        // nothing. The game only refuses an invite when the macro tries to add
+        // somebody to a party that is already full - so if nobody writes after
+        // the last man joins, there is no refusal and no notice.
+        //
+        // The honest signal is the one he cares about anyway: how many people
+        // actually ARRIVED. Invites are not players - somebody declines,
+        // somebody never clicks - which is exactly why he turned the switch on.
+        private static void ArrivalsFillTheParty()
+        {
+            TestKit.Suite("Arrivals fill the party");
+
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 3;
+            cfg.OnlyGameFull = true;      // his setting
+            cfg.Voc = v;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            e.NewRound(t0);
+
+            // Four people ask and are invited - more than the slots, which is
+            // the whole point of that switch.
+            string[] who = new string[] { "A", "B", "C", "D" };
+            for (int i = 0; i < who.Length; i++)
+                e.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(i + 1));
+            TestKit.Eq(e.InvitesSent, 4, "all four were invited");
+
+            // Two of them turn up. Not full yet.
+            e.Feed(ChatLog.Parse("2026/01/01 12:00:30 1 [INFO Client 1] : A has joined the area."),
+                t0.AddSeconds(30));
+            List<InviteAction> two = e.Feed(
+                ChatLog.Parse("2026/01/01 12:00:40 1 [INFO Client 1] : B has joined the area."),
+                t0.AddSeconds(40));
+            TestKit.Eq(e.Arrived, 2, "two of them are in the party");
+            TestKit.Eq(Kinds(two, ActionKind.PartyFilled), 0, "two is not a full party");
+            TestKit.Ok(!e.PartyFull, "and it does not call itself full");
+
+            // The third one joins: that is the party, and nobody had to write
+            // another word for the program to notice.
+            List<InviteAction> full = e.Feed(
+                ChatLog.Parse("2026/01/01 12:00:55 1 [INFO Client 1] : C has joined the area."),
+                t0.AddSeconds(55));
+            TestKit.Eq(Kinds(full, ActionKind.PartyFilled), 1, "the third arrival fills it");
+            TestKit.Eq(Text(full, ActionKind.PartyFilled), "55", "and times the round");
+            TestKit.Eq(Kinds(full, ActionKind.StopCycle), 1, "the spam stops with it");
+            TestKit.Ok(e.PartyFull, "the party is full");
+
+            // A fourth man wandering in changes nothing and says nothing twice.
+            List<InviteAction> late = e.Feed(
+                ChatLog.Parse("2026/01/01 12:01:30 1 [INFO Client 1] : D has joined the area."),
+                t0.AddSeconds(90));
+            TestKit.Eq(Kinds(late, ActionKind.PartyFilled), 0, "a late arrival does not say it again");
+            TestKit.Eq(e.FillSeconds, 55.0, "nor move the time it took");
+
+            // Somebody who was never invited does not count as the party
+            // filling - the log sees everyone who walks into the hideout.
+            InviteEngine n = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            n.NewRound(t0);
+            for (int i = 0; i < 3; i++)
+                n.Feed(ChatLog.Parse("2026/01/01 12:00:10 1 [INFO Client 1] : Stranger"
+                    + i + " has joined the area."), t0.AddSeconds(10));
+            TestKit.Eq(n.Arrived, 0, "strangers do not fill his party");
+            TestKit.Ok(!n.PartyFull, "and it stays open for buyers");
         }
 
         // The clock he reads under the feed: it starts with Start, ticks while

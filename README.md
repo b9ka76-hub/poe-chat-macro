@@ -136,6 +136,13 @@ invited first when the next round opens. Only pressing START clears it.
 
 The counters line says PARTY FULL while it holds.
 
+The party also counts as full when **enough invited players have actually
+arrived** - `Arrived >= Slots`. Measured on a real evening (2026-12-19): with
+the switch below on, the owner's party filled and he was told nothing, because
+the game only refuses an invite when the macro tries to add somebody to a party
+that is already full, and nobody wrote after the last man joined. Arrivals are
+the honest measure in either mode: invites are not players.
+
 **Full party = only the game says so** (Advanced) hands the decision to the
 game entirely. Off, the default, the slot count on the Invites tab decides: the
 Nth invite stops the spam cycle and parks everyone after it on the waiting
@@ -181,9 +188,11 @@ The chat holds **at most two messages**, by design:
 - **The round.** One message, created once and edited in place for ever. It
   reads `Круг идёт 4:12` / `Позвано: 3 из 5, в пати: 2`, resets to the new
   round on START and freezes on the result. Editing raises no notification,
-  which is the point: he pressed START himself and does not need telling. With
-  "Full party = only the game says so" on, the slot count stops nothing, so the
-  line drops it and reads `Позвано: 6, в пати: 4` instead of looking broken.
+  which is the point: he pressed START himself and does not need telling - and
+  the message is created silent too, so the only thing that ever buzzes is the
+  push below. With "Full party = only the game says so" on, invites are
+  unbounded and the party size is what ends the round, so the limit moves to
+  the number it limits: `Позвано: 6, в пати: 4 из 5`.
 - **The party.** `Пати собрана за 1:12`, once per round, at the moment the run
   clock stops - so both the slot count and the game's own refusal trigger it,
   and neither triggers it twice. This is the one push. It is deleted when the

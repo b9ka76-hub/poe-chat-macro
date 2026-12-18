@@ -132,9 +132,15 @@ namespace PoeChatMacro
             TestKit.Eq(s, "Круг идёт 4:12\r\nПозвано: 3 из 5, в пати: 2",
                 "a running round reads as time and counts");
 
+            // With the game deciding, invites are unbounded and the party size
+            // is what matters - so the "из 5" moves to the number it limits,
+            // and he can see from his phone how many are still missing.
             TestKit.Eq(Tg.Status(252.0, true, false, 6, 5, 4, true),
-                "Круг идёт 4:12\r\nПозвано: 6, в пати: 4",
-                "with the game deciding, the slot count is left out");
+                "Круг идёт 4:12\r\nПозвано: 6, в пати: 4 из 5",
+                "with the game deciding, the limit sits on the party");
+
+            TestKit.Eq(Tg.Status(252.0, true, false, 6, 5, 4, true).IndexOf("Позвано: 6,") >= 0, true,
+                "and the invite count stands alone there");
 
             TestKit.Eq(Tg.Status(72.0, false, true, 5, 5, 5, false),
                 "Пати собрана за 1:12\r\nПозвано: 5 из 5, в пати: 5",

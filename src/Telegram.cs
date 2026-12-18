@@ -85,13 +85,18 @@ namespace PoeChatMacro
             else if (running) head = "Круг идёт " + Mmss(seconds);
             else head = "Круг остановлен, шёл " + Mmss(seconds);
 
+            // The limit is printed next to the number it actually limits. With
+            // the game deciding, invites are unbounded and the party size is
+            // what ends the round, so "из N" belongs there instead.
             string count = onlyGameFull
                 ? "Позвано: " + invited.ToString(CultureInfo.InvariantCulture)
+                    + ", в пати: " + arrived.ToString(CultureInfo.InvariantCulture)
+                    + " из " + slots.ToString(CultureInfo.InvariantCulture)
                 : "Позвано: " + invited.ToString(CultureInfo.InvariantCulture)
-                    + " из " + slots.ToString(CultureInfo.InvariantCulture);
+                    + " из " + slots.ToString(CultureInfo.InvariantCulture)
+                    + ", в пати: " + arrived.ToString(CultureInfo.InvariantCulture);
 
-            return head + "\r\n" + count
-                + ", в пати: " + arrived.ToString(CultureInfo.InvariantCulture);
+            return head + "\r\n" + count;
         }
 
         private static string Mmss(double seconds)

@@ -193,6 +193,22 @@ namespace PoeChatMacro
                     {
                         _arrived.Add(line.Name);
                         Arrived++;
+
+                        // People in the party are the only honest measure of a
+                        // full one. Invites are not players: somebody declines
+                        // and somebody never clicks, which is why the owner can
+                        // let the game decide instead of counting invites - and
+                        // the game only refuses when the macro tries to add one
+                        // more, so with nobody else writing it would never say
+                        // anything at all. Measured on a real evening: his party
+                        // filled and he was told nothing.
+                        if (!PartyFull && Arrived >= _cfg.Slots)
+                        {
+                            PartyFull = true;
+                            StopClock(now, acts);
+                            acts.Add(new InviteAction(ActionKind.StopCycle, line.Name,
+                                "Party full - " + Arrived + " in the party."));
+                        }
                     }
                     break;
 
