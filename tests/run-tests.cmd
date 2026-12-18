@@ -7,7 +7,7 @@ rem   PoEChatMacro-invite-tests.exe  offline suites: log parsing, classifier, en
 setlocal
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
-set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs"
+set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs"
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll
 
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe

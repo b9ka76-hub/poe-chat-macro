@@ -496,7 +496,11 @@ namespace PoeChatMacro
         [DllImport("user32.dll")]
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-        private const int BasicHeight = 570;
+        // The decision pane lives at the bottom of this page, so Basic is taller
+        // than it was: 570 of controls plus the pane and its health line.
+        private const int DecisionPaneHeight = 132;
+        private const int DecisionBlockHeight = 10 + 18 + 2 + DecisionPaneHeight;
+        private const int BasicHeight = 570 + DecisionBlockHeight;
         private const int AdvancedHeight = 884;
         private const int MacrosHeight = 520;
         // The Invites page is the tallest; it also scrolls, so a shorter screen
@@ -545,6 +549,21 @@ namespace PoeChatMacro
         private ShadInput[] inpAnsRu, inpAnsEn;
         private ShadInput inpQueue, inpPending;
         private Label lblCounters;
+
+        // ---- the decision log, on the Basic tab. The log survives a theme switch
+        // because it hangs off the form, not off a control, and it is not a setting:
+        // nothing of it goes through CaptureSettings.
+        private readonly DecisionLog decisions = new DecisionLog();
+        private ShadInput inpDecisions;
+        private Label lblHealth;
+        private HelpBadge helpDecisions;
+
+        // Written by ClassifyWhisper on the watcher thread and read by the same
+        // thread a few lines later, within one Feed. Nothing else looks at them.
+        private double lastTookSec = -1.0;
+        private bool lastGateway;
+        private bool lastFailed;
+        private Verdict lastVerdict;
 
         // The watcher: one background thread tailing the game's own log,
         // feeding the engine and pushing the engine's actions into the
@@ -646,7 +665,9 @@ namespace PoeChatMacro
             FormBorderStyle = FormBorderStyle.None;
             ClientSize = new Size(
                 cfg.WindowWidth  > 600 ? cfg.WindowWidth  : 690,
-                cfg.WindowHeight > 480 ? cfg.WindowHeight : BasicHeight);
+                // Never shorter than the Basic tab needs: a window saved before the
+                // decision pane existed would open with the pane clipped off.
+                Math.Max(cfg.WindowHeight, BasicHeight));
             MinimumSize = new Size(620, 520);
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = cfg.AlwaysOnTop;
@@ -987,6 +1008,48 @@ namespace PoeChatMacro
             statusCard.Controls.Add(lblState);
             statusCard.Controls.Add(lblDetail);
             pg.Controls.Add(statusCard);
+
+            // ---- the decision log. This is the tab he watches while he spams, so
+            // this is where the classifier has to account for itself. The health line
+            // exists so that a fallback to the word list stops being silent.
+            int decTop = 414 + 66 + 10;
+
+            lblHealth = Ui.Small(decisions.Health(apiOn), 16, decTop, 320, 18);
+            lblHealth.Font = Theme.FontMono;
+            pg.Controls.Add(lblHealth);
+
+            helpDecisions = new HelpBadge
+            {
+                Location = new Point(344, decTop),
+                BubbleWidth = 470,
+                Help =
+                    "Лента решений: одна строка - одно сообщение в личку и то, что "
+                    + "программа по нему сделала. Новые внизу, в памяти последние 200.\r\n\r\n"
+                    + "Колонки слева направо:\r\n"
+                    + "- время;\r\n"
+                    + "- пауза с прошлого решения (+28s), чтобы видеть, когда затишье;\r\n"
+                    + "- сколько думал классификатор (1.3s), -- значит мерить нечего;\r\n"
+                    + "- кто решал: gw - твой gateway (модель), wl - встроенный "
+                    + "word list;\r\n"
+                    + "- метка и тема: BUY, QUESTION:LEVEL, HAGGLE, THANKS, JUNK;\r\n"
+                    + "- ник;\r\n"
+                    + "- само сообщение, обрезанное до 24 знаков;\r\n"
+                    + "- что сделано: invite N/M, answer ru, answer en, queued, "
+                    + "needs answer, ignore, stop - party full.\r\n\r\n"
+                    + "Строка над лентой - здоровье gateway по последним 20 решениям. "
+                    + "Если там 'gateway unreachable - using the word list', модель "
+                    + "недоступна и решает грубый word list: инвайты идут, но точность "
+                    + "падает.\r\n\r\n"
+                    + "То же самое пишется в logs\\decisions-ГГГГ-ММ-ДД.txt рядом с exe - "
+                    + "вечер можно разобрать потом. Там чужая переписка, в git это не едет."
+            };
+            pg.Controls.Add(helpDecisions);
+            helpDecisions.BringToFront();
+
+            inpDecisions = MonoPane(16, decTop + 20, w, DecisionPaneHeight);
+            pg.Controls.Add(inpDecisions);
+
+            RefreshDecisionPane();
 
 
         }
@@ -1663,6 +1726,19 @@ namespace PoeChatMacro
             return pane;
         }
 
+        // The decision log is columnar: wrapping it would destroy the columns, and
+        // a horizontal scrollbar is not an option here, so it is plain mono text
+        // clipped at the right edge. The wheel still scrolls it vertically.
+        private static ShadInput MonoPane(int x, int y, int w, int h)
+        {
+            var pane = new ShadInput(true) { Location = new Point(x, y), Size = new Size(w, h) };
+            pane.Inner.ReadOnly = true;
+            pane.Inner.ScrollBars = ScrollBars.None;
+            pane.Inner.WordWrap = false;
+            pane.Inner.Font = Theme.FontMono;
+            return pane;
+        }
+
         private void BrowseLog()
         {
             using (var dlg = new OpenFileDialog())
@@ -1751,10 +1827,34 @@ namespace PoeChatMacro
                 Classifier.HttpTransport(ApiBaseUrl, apiKey.Trim(), apiModel, ApiTimeoutMs));
         }
 
+        // The one place where either the model or the word list decides, so the one
+        // place that can time it and name who answered. Called on the watcher thread,
+        // from inside InviteEngine.Feed; the fields it writes are read by that same
+        // thread right after Feed returns.
         private Verdict ClassifyWhisper(string text)
         {
             ModelClassifier m = model;
-            return m != null ? m.Classify(text) : Classifier.ByWords(text);
+            if (m == null)
+            {
+                lastGateway = false;
+                lastFailed = false;
+                lastTookSec = -1.0;
+                lastVerdict = Classifier.ByWords(text);
+                return lastVerdict;
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Verdict v = m.Classify(text);
+            sw.Stop();
+
+            // ModelClassifier falls back to the word list on its own and leaves the
+            // reason in LastError: that is the only way a gateway failure shows.
+            bool failed = !string.IsNullOrEmpty(m.LastError);
+            lastGateway = !failed;
+            lastFailed = failed;
+            lastTookSec = failed ? -1.0 : sw.Elapsed.TotalSeconds;
+            lastVerdict = v;
+            return v;
         }
 
         private void StartWatcher()
@@ -1812,11 +1912,23 @@ namespace PoeChatMacro
                         if (parsed.Kind == ChatKind.None) continue;
 
                         List<InviteAction> acts;
+                        int sent, slots;
+                        bool queued;
                         lock (engineLock)
                         {
                             if (engine == null) break;
                             acts = engine.Feed(parsed, DateTime.UtcNow);
+                            sent = engine.InvitesSent;
+                            slots = engine.Config.Slots;
+                            queued = QueueHolds(engine, parsed.Name);
                         }
+
+                        // Composing and storing the line is a string build, a list
+                        // append and one short file append - no UI, no lock the UI
+                        // thread holds, so the watcher keeps its 300 ms rhythm.
+                        if (parsed.Kind == ChatKind.Whisper)
+                            LogDecision(parsed, acts, sent, slots, queued);
+
                         for (int k = 0; k < acts.Count; k++) ApplyInviteAction(acts[k]);
                     }
                     if (lines.Count > 0) PostInviteRefresh();
@@ -1855,8 +1967,89 @@ namespace PoeChatMacro
             RefreshInvitePanes();
         }
 
+        // logs\decisions-YYYY-MM-DD.txt beside the exe. It holds strangers' chat,
+        // so the folder is git-ignored and nothing from it goes into the repository.
+        private static string DecisionLogDir
+        {
+            get
+            {
+                return System.IO.Path.Combine(
+                    System.IO.Path.GetDirectoryName(Application.ExecutablePath), "logs");
+            }
+        }
+
+        private static bool QueueHolds(InviteEngine e, string name)
+        {
+            if (e == null || string.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < e.Queue.Count; i++)
+                if (string.Equals(e.Queue[i], name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // What the program did with this whisper, in the owner's words. Only the
+        // actions carrying this sender's own name count: a drained invite for
+        // somebody else rode along in the same batch and is not this decision.
+        internal static string DescribeActions(ChatLine line, List<InviteAction> acts,
+                                               int sent, int slots, bool queued)
+        {
+            List<string> parts = new List<string>();
+            bool mine = false, stop = false;
+
+            for (int i = 0; acts != null && i < acts.Count; i++)
+            {
+                InviteAction a = acts[i];
+                if (a.Kind == ActionKind.StopCycle) { stop = true; continue; }
+                if (!string.Equals(a.Name, line.Name, StringComparison.OrdinalIgnoreCase)) continue;
+
+                mine = true;
+                if (a.Kind == ActionKind.Invite)
+                    parts.Add("invite " + sent + "/" + slots);
+                else if (a.Kind == ActionKind.Say)
+                    parts.Add(Classifier.IsCyrillic(line.Text) ? "answer ru" : "answer en");
+                else if (a.Kind == ActionKind.NeedsAnswer)
+                    parts.Add("needs answer");
+            }
+
+            if (!mine) parts.Add(queued ? "queued" : "ignore");
+            if (stop) parts.Add("stop - party full");
+            return string.Join(", ", parts.ToArray());
+        }
+
+        private void LogDecision(ChatLine line, List<InviteAction> acts,
+                                 int sent, int slots, bool queued)
+        {
+            DateTime when = DateTime.Now;      // wall clock: he reads it against his own
+            string rendered = decisions.Add(when, lastTookSec, lastGateway, lastFailed,
+                DecisionLog.LabelText(lastVerdict.Label, lastVerdict.Topic),
+                line.Name, line.Text,
+                DescribeActions(line, acts, sent, slots, queued));
+
+            // A folder that cannot be written is not a reason to stop inviting.
+            DecisionLog.Append(DecisionLogDir, when, rendered);
+        }
+
+        private void RefreshDecisionPane()
+        {
+            if (inpDecisions == null || lblHealth == null) return;
+
+            string text = decisions.Text;
+            if (inpDecisions.Inner.Text != text)
+            {
+                inpDecisions.Inner.Text = text;
+                // Newest line last, and no scrollbar to drag: park the caret at the
+                // end so the pane shows the bottom of the log.
+                inpDecisions.Inner.SelectionStart = inpDecisions.Inner.TextLength;
+                inpDecisions.Inner.SelectionLength = 0;
+                inpDecisions.Inner.ScrollToCaret();
+            }
+
+            string health = decisions.Health(apiOn);
+            if (lblHealth.Text != health) lblHealth.Text = health;
+        }
         private void RefreshInvitePanes()
         {
+            RefreshDecisionPane();
+
             if (inpQueue == null || lblCounters == null || inpPending == null) return;
 
             string queue, pending;
@@ -2166,7 +2359,7 @@ namespace PoeChatMacro
             // everything that sits below the message box, bottom-up
             const int statusH = 66, buttonsH = Theme.ControlHeightLg;
             const int midH = 22 + 14 + 18 + 2 + Theme.ControlHeight + 16 + 22 + 14;
-            int below = midH + buttonsH + 10 + statusH + 16;
+            int below = midH + buttonsH + 10 + statusH + 16 + DecisionBlockHeight;
 
             int msgH = Math.Max(MinMessageHeight, ph - msgTop - below);
             inpMessage.SetBounds(16, msgTop, w, msgH);
@@ -2193,6 +2386,17 @@ namespace PoeChatMacro
             foreach (Control c in statusCard.Controls) c.Width = w - 28;
             y += statusH + 10;
 
+            if (lblHealth != null)
+            {
+                lblHealth.SetBounds(16, y, Math.Max(120, w - 40), 18);
+                if (helpDecisions != null) helpDecisions.Location = new Point(16 + w - 22, y);
+                y += 20;
+            }
+            if (inpDecisions != null)
+            {
+                inpDecisions.SetBounds(16, y, w, DecisionPaneHeight);
+                y += DecisionPaneHeight;
+            }
         }
 
         private void LayoutAdvanced(int pw)
@@ -2388,6 +2592,9 @@ namespace PoeChatMacro
                 if (c == btnStart) { c.Enabled = true; continue; }
                 if (c == btnStop) { c.Enabled = running; continue; }
                 if (c is ShadCard) { c.Enabled = true; continue; }   // status read-out
+                // The decision log is the thing he locks the UI to watch.
+                if (c == inpDecisions) { c.Enabled = true; continue; }
+                if (c == helpDecisions) { c.Enabled = true; continue; }
                 c.Enabled = !uiLocked;
             }
         }

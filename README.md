@@ -93,7 +93,7 @@ app, not a rebuild.
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform:x64 /optimize+ ^
   /out:PoEChatMacro.exe /win32manifest:src\app.manifest ^
   /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll ^
-  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs
+  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs
 ```
 
 ```

@@ -51,6 +51,12 @@ namespace PoeChatMacro
             StaleLinesAgeOut();
             ClipboardSafety();
             StopKeepsTheWatcherSwitch();
+            DecisionColumns();
+            DecisionGapAcrossAMinute();
+            DecisionCapAt200();
+            DecisionHealthStates();
+            DecisionFileSurvivesABadFolder();
+            DecisionActionText();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -593,6 +599,208 @@ namespace PoeChatMacro
             TestKit.Eq(after.InviteOn, true, "and the setting still says so");
 
             f.Dispose();
+        }
+
+        // ---- the decision log (the live pane on the Basic tab) ----
+
+        // The columns are the feature: he reads them at a glance while spamming,
+        // so a shifted column is a broken feature.
+        private static void DecisionColumns()
+        {
+            TestKit.Suite("Decision log columns");
+
+            DateTime t = new DateTime(2026, 12, 18, 14, 37, 12);
+            string line = DecisionLog.Format(t, 28, 1.3, true, "BUY", "Shama__", "го", "invite 3/5");
+            TestKit.Eq(line,
+                "14:37:12  +28s  1.3s  gw  BUY             Shama__   \"го\"                 -> invite 3/5",
+                "a gateway BUY renders column for column");
+
+            string q = DecisionLog.Format(t, 28, 0.9, true, "QUESTION:LEVEL", "Zonnicc",
+                "44 уровнем можно?", "answer ru");
+            TestKit.Eq(q,
+                "14:37:12  +28s  0.9s  gw  QUESTION:LEVEL  Zonnicc   \"44 уровнем можно?\"  -> answer ru",
+                "a Cyrillic question renders column for column");
+
+            string w = DecisionLog.Format(t, 22, -1, false, "JUNK", "krestoua",
+                "иди спать сучара", "ignore");
+            TestKit.Eq(w,
+                "14:37:12  +22s   --   wl  JUNK            krestoua  \"иди спать сучара\"   -> ignore",
+                "a word-list decision has no duration to show");
+
+            TestKit.Eq(DecisionLog.Truncate("пойду я на сехем с вами если возьмёте", 24),
+                "пойду я на сехем с ва...",
+                "a long Cyrillic whisper is cut to 24 with an ellipsis");
+            TestKit.Eq(DecisionLog.Truncate("го", 24), "го", "a short one is left alone");
+            TestKit.Eq(DecisionLog.Truncate("two\r\nlines", 24), "two lines",
+                "a newline inside a whisper cannot break the column");
+            TestKit.Eq(DecisionLog.LabelText(ChatLabel.Question, Topic.Level), "QUESTION:LEVEL",
+                "the topic rides in the label column");
+            TestKit.Eq(DecisionLog.LabelText(ChatLabel.Buy, Topic.None), "BUY",
+                "a label with no topic stays bare");
+        }
+
+        // The gap is a duration, not a subtraction of clock fields: 13:59:50 to
+        // 14:00:12 is 22 seconds, not minus 38 minutes.
+        private static void DecisionGapAcrossAMinute()
+        {
+            TestKit.Suite("Decision log gap");
+
+            DecisionLog log = new DecisionLog();
+            string first = log.Add(new DateTime(2026, 12, 18, 13, 59, 50), 1.0, true, false,
+                "BUY", "a", "+", "invite 1/5");
+            TestKit.Ok(first.Contains("13:59:50   --  "), "the first decision has no gap to show");
+
+            string second = log.Add(new DateTime(2026, 12, 18, 14, 0, 12), 1.0, true, false,
+                "BUY", "b", "+", "invite 2/5");
+            TestKit.Ok(second.Contains("14:00:12  +22s"),
+                "a gap across the minute boundary is 22 s");
+
+            string third = log.Add(new DateTime(2026, 12, 18, 14, 3, 12), 1.0, true, false,
+                "BUY", "c", "+", "invite 3/5");
+            TestKit.Ok(third.Contains("14:03:12  +3m"),
+                "a gap too wide for the column is shown in minutes");
+        }
+
+        private static void DecisionCapAt200()
+        {
+            TestKit.Suite("Decision log cap");
+
+            DecisionLog log = new DecisionLog();
+            DateTime t = new DateTime(2026, 12, 18, 14, 0, 0);
+            for (int i = 0; i < 250; i++)
+                log.Add(t.AddSeconds(i), 1.0, true, false, "BUY", "p" + i, "+", "invite 1/5");
+
+            TestKit.Eq(log.Count, 200, "the log stops growing at 200 entries");
+            string[] lines = log.Lines;
+            TestKit.Ok(lines[0].Contains("p50"), "the oldest kept line is the 51st written");
+            TestKit.Ok(lines[lines.Length - 1].Contains("p249"), "the newest line is last");
+            TestKit.Ok(!log.Text.Contains("\"p49\""), "the oldest ones are gone");
+        }
+
+        // The whole point of the pane: a silent fallback must stop being silent.
+        private static void DecisionHealthStates()
+        {
+            TestKit.Suite("Decision log health line");
+
+            DateTime t = new DateTime(2026, 12, 18, 14, 0, 0);
+
+            DecisionLog off = new DecisionLog();
+            off.Add(t, -1, false, false, "BUY", "a", "+", "invite 1/5");
+            TestKit.Eq(off.Health(false), "word list (gateway off)",
+                "the owner turned the gateway off");
+
+            DecisionLog ok = new DecisionLog();
+            ok.Add(t, 1.2, true, false, "BUY", "a", "+", "invite 1/5");
+            ok.Add(t.AddSeconds(5), 1.4, true, false, "BUY", "b", "+", "invite 2/5");
+            TestKit.Eq(ok.Health(true), "gateway ok - 1.3s avg - 0 errors",
+                "a healthy gateway shows its average");
+
+            DecisionLog down = new DecisionLog();
+            for (int i = 0; i < 3; i++)
+                down.Add(t.AddSeconds(i), -1, false, true, "BUY", "c" + i, "+", "invite 1/5");
+            TestKit.Eq(down.Health(true), "gateway unreachable - using the word list",
+                "nothing but failures reads as unreachable");
+
+            // One timeout among good answers is a count, not a verdict.
+            down.Add(t.AddSeconds(9), 2.0, true, false, "BUY", "d", "+", "invite 2/5");
+            TestKit.Eq(down.Health(true), "gateway ok - 2.0s avg - 3 errors",
+                "one good answer back and the errors are counted, not fatal");
+
+            // Only the last 20 decisions count, so an old outage ages out.
+            for (int i = 0; i < 20; i++)
+                down.Add(t.AddSeconds(20 + i), 1.0, true, false, "BUY", "e" + i, "+", "invite 1/5");
+            TestKit.Eq(down.Health(true), "gateway ok - 1.0s avg - 0 errors",
+                "an outage older than 20 decisions is gone from the health line");
+
+            TestKit.Eq(new DecisionLog().Health(true), "gateway on - no decisions yet",
+                "an empty log claims nothing");
+        }
+
+        // A log that cannot be written must never interrupt a run.
+        private static void DecisionFileSurvivesABadFolder()
+        {
+            TestKit.Suite("Decision log file");
+
+            DateTime t = new DateTime(2026, 12, 18, 14, 0, 0);
+            string root = Path.Combine(Path.GetTempPath(), "poe-dec-" + Guid.NewGuid().ToString("N"));
+            string dir = Path.Combine(root, "logs");
+
+            TestKit.Ok(DecisionLog.Append(dir, t, "first"), "a missing folder is created on demand");
+            TestKit.Ok(DecisionLog.Append(dir, t, "second"), "the second line appends");
+            string file = DecisionLog.FileFor(dir, t);
+            TestKit.Eq(Path.GetFileName(file), "decisions-2026-12-18.txt", "one file per day");
+            TestKit.Eq(File.ReadAllText(file), "first\r\nsecond\r\n", "both lines are on disk");
+
+            // A file where the folder should be is the cheapest read-only folder
+            // there is: the create fails and Append has to swallow it.
+            string blocked = Path.Combine(root, "blocked");
+            File.WriteAllText(blocked, "not a folder");
+            TestKit.Ok(!DecisionLog.Append(Path.Combine(blocked, "logs"), t, "x"),
+                "an unwritable folder returns false instead of throwing");
+
+            // A file opened for exclusive writing is the read-only file case.
+            string locked = Path.Combine(root, "locked");
+            Directory.CreateDirectory(locked);
+            using (File.Open(DecisionLog.FileFor(locked, t), FileMode.Create, FileAccess.Write, FileShare.None))
+                TestKit.Ok(!DecisionLog.Append(locked, t, "x"),
+                    "a locked day file returns false instead of throwing");
+
+            TestKit.Ok(!DecisionLog.Append("", t, "x"), "an empty folder name is refused quietly");
+
+            try { Directory.Delete(root, true); } catch { }
+        }
+
+        // The action column, from the actions the engine actually returned.
+        private static void DecisionActionText()
+        {
+            TestKit.Suite("Decision log action column");
+
+            ChatLine w = new ChatLine();
+            w.Kind = ChatKind.Whisper;
+            w.Name = "Shama__";
+            w.Text = "го";
+
+            List<InviteAction> invite = new List<InviteAction>();
+            invite.Add(new InviteAction(ActionKind.Invite, "Shama__", "/invite Shama__"));
+            TestKit.Eq(MainForm.DescribeActions(w, invite, 3, 5, false), "invite 3/5",
+                "an invite shows how many of the slots are spent");
+
+            List<InviteAction> fifth = new List<InviteAction>();
+            fifth.Add(new InviteAction(ActionKind.Invite, "Shama__", "/invite Shama__"));
+            fifth.Add(new InviteAction(ActionKind.StopCycle, "Shama__", "Party full - 5 invited."));
+            TestKit.Eq(MainForm.DescribeActions(w, fifth, 5, 5, false),
+                "invite 5/5, stop - party full", "the fifth invite also stops the cycle");
+
+            List<InviteAction> say = new List<InviteAction>();
+            say.Add(new InviteAction(ActionKind.Say, "Shama__", "да, с любого уровня"));
+            TestKit.Eq(MainForm.DescribeActions(w, say, 0, 5, false), "answer ru",
+                "a Cyrillic whisper is answered in Russian");
+
+            ChatLine en = new ChatLine();
+            en.Kind = ChatKind.Whisper;
+            en.Name = "Hansken";
+            en.Text = "what level?";
+            List<InviteAction> sayEn = new List<InviteAction>();
+            sayEn.Add(new InviteAction(ActionKind.Say, "Hansken", "yes, any level"));
+            TestKit.Eq(MainForm.DescribeActions(en, sayEn, 0, 5, false), "answer en",
+                "an English whisper is answered in English");
+
+            List<InviteAction> needs = new List<InviteAction>();
+            needs.Add(new InviteAction(ActionKind.NeedsAnswer, "Shama__", "го"));
+            TestKit.Eq(MainForm.DescribeActions(w, needs, 0, 5, false), "needs answer",
+                "a question with no answer written is his to handle");
+
+            TestKit.Eq(MainForm.DescribeActions(w, new List<InviteAction>(), 5, 5, true), "queued",
+                "no action plus a place in the queue reads as queued");
+            TestKit.Eq(MainForm.DescribeActions(w, new List<InviteAction>(), 5, 5, false), "ignore",
+                "no action and no queue is silence");
+
+            // A drained invite for somebody else rides in the same batch and must
+            // not be reported as this sender's decision.
+            List<InviteAction> other = new List<InviteAction>();
+            other.Add(new InviteAction(ActionKind.Invite, "Zonnicc", "/invite Zonnicc"));
+            TestKit.Eq(MainForm.DescribeActions(w, other, 2, 5, false), "ignore",
+                "somebody else's invite is not this whisper's action");
         }
     }
 }
