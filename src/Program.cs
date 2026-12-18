@@ -501,7 +501,7 @@ namespace PoeChatMacro
         private const int MacrosHeight = 520;
         // The Invites page is the tallest; it also scrolls, so a shorter screen
         // still reaches the panes at the bottom.
-        private const int InvitesHeight = 900;
+        private const int InvitesHeight = 952;
         private const int HK_MACRO_BASE = 10;
 
         private const int WM_HOTKEY = 0x0312;
@@ -1228,19 +1228,19 @@ namespace PoeChatMacro
                 Location = new Point(236, 125),
                 BubbleWidth = 460,
                 Help =
-                    "One line = one chat message. The number after | is the pause that follows "
-                    + "it, in milliseconds. A line starting with # is a comment.\r\n\r\n"
-                    + "Pick the chat with a tag at the start of the line:\r\n"
-                    + "$ trade    # global    % party    & guild    @name whisper\r\n"
-                    + "Example:   %come on in|500\r\n\r\n"
-                    + "{msg} pastes the WHOLE text of the active slot on the Basic tab - it is "
-                    + "a substitution, not a blank to append to.\r\n\r\n"
-                    + "{cmd} {t} {lang} {tag} belong to the Basic cycle and work here too, but "
-                    + "{t} is whatever channel the cycle last reached, not something the macro "
-                    + "advances.\r\n\r\n"
-                    + "This runs ONCE per press - a macro, not a loop. It does not touch the "
-                    + "channel number, the counter or the pool. Every line's delay applies, "
-                    + "the last one included."
+                    "Одна строка - одно сообщение в чат. Число после | это пауза ПОСЛЕ неё, "
+                    + "в миллисекундах. Строка, начинающаяся с #, это комментарий.\r\n\r\n"
+                    + "Чат выбирается тегом в начале строки:\r\n"
+                    + "$ trade    # global    % party    & guild    @ник - личка\r\n"
+                    + "Пример:   %заходите|500\r\n\r\n"
+                    + "{msg} подставляет ВЕСЬ текст активного слота со вкладки Basic. Это "
+                    + "замена, а не пустое место, куда можно дописать.\r\n\r\n"
+                    + "{cmd} {t} {lang} {tag} - из цикла Basic, тут тоже работают, но {t} это "
+                    + "тот канал, до которого цикл дошёл последним. Сам макрос номер канала "
+                    + "не крутит.\r\n\r\n"
+                    + "Срабатывает ОДИН раз на нажатие - это макрос, а не цикл. Не трогает "
+                    + "номер канала, счётчик и пул слотов. Задержки применяются у всех строк, "
+                    + "включая последнюю."
             };
             pg.Controls.Add(help);
             help.BringToFront();
@@ -1320,22 +1320,23 @@ namespace PoeChatMacro
                 Location = new Point(110, 5),
                 BubbleWidth = 470,
                 Help =
-                    "This reads the game's OWN chat log - it never reads the screen and never "
-                    + "sends anything on its own except the lines below.\r\n\r\n"
-                    + "A whisper is sorted into buy / question / haggle / thanks / junk. Only a "
-                    + "buy gets an /invite, and only a question whose topic you have written an "
-                    + "answer for gets a reply. Haggling, thanks and junk get silence.\r\n\r\n"
-                    + "A question is answered, NOT invited: the buyer writes '+' after your "
-                    + "answer, and that '+' is the invite.\r\n\r\n"
-                    + "The slot count is a cap on invites SENT, not on arrivals. On the last one "
-                    + "the spam cycle stops itself and the party is yours to finish.\r\n\r\n"
-                    + "Russian or English is picked by the whisper itself: one Cyrillic letter "
-                    + "and the Russian answer goes out.\r\n\r\n"
-                    + "The model only PICKS a topic - every word that reaches the chat is yours. "
-                    + "With the gateway off, or when it is slow or unreachable, the built-in word "
-                    + "list decides instead.\r\n\r\n"
-                    + "A question nobody wrote an answer for lands in 'Needs an answer'. Pick a "
-                    + "topic beside it and press 'Make a topic' to fill that answer in."
+                    "Читает СОБСТВЕННЫЙ лог игры - не смотрит в экран, не лезет в память "
+                    + "и сам по себе ничего не пишет, кроме строк, которые ты задал ниже.\r\n\r\n"
+                    + "Каждое сообщение в личку раскладывается по пяти корзинам: buy, question, "
+                    + "haggle, thanks, junk. /invite уходит только на buy. Ответ уходит только "
+                    + "на question, и только если ты написал ответ для его темы. На торг, "
+                    + "спасибо и мусор программа молчит.\r\n\r\n"
+                    + "На вопрос она ОТВЕЧАЕТ, но НЕ зовёт. Человек после ответа сам пишет '+', "
+                    + "и вот этот '+' уже превращается в инвайт.\r\n\r\n"
+                    + "Party slots - это потолок на ОТПРАВЛЕННЫЕ инвайты, а не на дошедших. На "
+                    + "последнем спам-цикл останавливается сам, дальше пачка твоя.\r\n\r\n"
+                    + "Язык ответа выбирает само сообщение: есть хоть одна кириллическая буква "
+                    + "- уходит русская строка, иначе английская.\r\n\r\n"
+                    + "Нейросеть только ВЫБИРАЕТ тему. Каждое слово, которое попадёт в чат, "
+                    + "написано тобой. Если gateway выключен, тормозит или недоступен, решает "
+                    + "встроенный словарь, и программа продолжает работать.\r\n\r\n"
+                    + "Вопрос, на который ответа нет, падает в 'Needs an answer'. Выбери рядом "
+                    + "тему и нажми 'Make a topic', чтобы завести на него ответ."
             };
             pg.Controls.Add(help);
             help.BringToFront();
@@ -1491,7 +1492,7 @@ namespace PoeChatMacro
             pg.Controls.Add(chkApi);
 
             pg.Controls.Add(Ui.Small("Never invite these - one name per line", 16, 266, 300, 18));
-            inpIgnore = new ShadInput(true) { Location = new Point(16, 286), Size = new Size(300, 78) };
+            inpIgnore = new ShadInput(true) { Location = new Point(16, 286), Size = new Size(300, 54) };
             inpIgnore.Text = ignoreList;
             inpIgnore.Inner.TextChanged += delegate
             {
@@ -1501,33 +1502,33 @@ namespace PoeChatMacro
             pg.Controls.Add(inpIgnore);
 
             // ---- the answers: his own words, one row per topic
-            pg.Controls.Add(Ui.Text("Answers - your words, nobody else's", 16, 376, 360, false));
+            pg.Controls.Add(Ui.Text("Answers - your words, nobody else's", 16, 352, 360, false));
 
             var helpAnswers = new HelpBadge
             {
-                Location = new Point(258, 377),
+                Location = new Point(258, 353),
                 BubbleWidth = 470,
                 Help =
-                    "The classifier never writes chat text. It only decides WHAT a question "
-                    + "is about, and the line you typed here is what gets sent. Six subjects, "
-                    + "all taken from real whispers:\r\n\r\n"
-                    + "level    what level can I come at?\r\n"
-                    + "points   is this the 3rd ascendancy? how many points?\r\n"
-                    + "when     how long until the start? is it now?\r\n"
-                    + "price    how much is it? do I pay before or after?\r\n"
-                    + "reqs     any hp / gear requirements?\r\n"
-                    + "terms    what does 'scam = guild report' mean?\r\n\r\n"
-                    + "Russian or English is chosen by the buyer's own message: Cyrillic in it "
-                    + "sends the Russian line, otherwise the English one.\r\n\r\n"
-                    + "Leave a line empty and that subject is never answered - the whisper goes "
-                    + "to 'Needs an answer' instead, and you reply by hand."
+                    "Нейросеть не сочиняет текст. Она только определяет, О ЧЁМ спросили, "
+                    + "а в чат уходит та строка, которую ты здесь напечатал. Шесть тем, все "
+                    + "взяты из настоящих сообщений покупателей:\r\n\r\n"
+                    + "level     каким уровнем можно идти?\r\n"
+                    + "points    это 3-е вознесение? сколько поинтов дадут?\r\n"
+                    + "when      через сколько начало? прям щас?\r\n"
+                    + "price     сколько стоит? платить до или после?\r\n"
+                    + "reqs      какие требования по хп и шмоту?\r\n"
+                    + "terms     что значит 'скам = гильд-репорт'?\r\n\r\n"
+                    + "Russian или English выбирается по сообщению самого покупателя: есть "
+                    + "кириллица - уходит русская строка, нет - английская.\r\n\r\n"
+                    + "Оставишь строку пустой - на эту тему автоответа не будет. Такое "
+                    + "сообщение попадёт в 'Needs an answer', ответишь руками."
             };
             pg.Controls.Add(helpAnswers);
             helpAnswers.BringToFront();
             int colW = Math.Max(140, (w - 80 - 8) / 2);
-            pg.Controls.Add(Ui.Small("topic", 16, 402, 60, 18));
-            pg.Controls.Add(Ui.Small("Russian", 80, 402, colW, 18));
-            pg.Controls.Add(Ui.Small("English", 88 + colW, 402, colW, 18));
+            pg.Controls.Add(Ui.Small("topic", 16, 378, 60, 18));
+            pg.Controls.Add(Ui.Small("Russian", 80, 378, colW, 18));
+            pg.Controls.Add(Ui.Small("English", 88 + colW, 378, colW, 18));
 
             inpAnsRu = new ShadInput[AnswerTopics.Length];
             inpAnsEn = new ShadInput[AnswerTopics.Length];
@@ -1535,7 +1536,7 @@ namespace PoeChatMacro
             {
                 int row = i;
                 int ti = (int)AnswerTopics[i];
-                int y = 422 + i * 38;
+                int y = 398 + i * 34;
 
                 pg.Controls.Add(Ui.Small(AnswerTopicNames[i], 16, y + 8, 62, 18));
 
@@ -1561,7 +1562,7 @@ namespace PoeChatMacro
             }
 
             // ---- the three read-only panes
-            int paneTop = 422 + AnswerTopics.Length * 38 + 14;
+            int paneTop = 398 + AnswerTopics.Length * 34 + 14;
             pg.Controls.Add(Ui.Small("Waiting for a slot", 16, paneTop, 118, 18));
 
             var helpQueue = new HelpBadge
@@ -1569,23 +1570,23 @@ namespace PoeChatMacro
                 Location = new Point(136, paneTop - 2),
                 BubbleWidth = 430,
                 Help =
-                    "Buyers who asked after the party was already full.\r\n\r\n"
-                    + "They are kept in the order they wrote, and the next one is invited as "
-                    + "soon as a place opens - that is, when you press Start for a new round, "
-                    + "or when you raise the slot count.\r\n\r\n"
-                    + "Nobody here has been whispered to. They do not know they are queued."
+                    "Покупатели, которые написали, когда пачка уже была полной.\r\n\r\n"
+                    + "Стоят в том порядке, в котором писали. Следующего программа позовёт, "
+                    + "как только освободится место: когда ты нажмёшь Start на новый круг или "
+                    + "поднимешь Party slots.\r\n\r\n"
+                    + "Никому из них ничего не отправлено - они не знают, что стоят в очереди."
             };
             pg.Controls.Add(helpQueue);
             helpQueue.BringToFront();
             pg.Controls.Add(Ui.Small("Counters", 330, paneTop, 200, 18));
 
-            inpQueue = ReadOnlyPane(16, paneTop + 20, 300, 76);
+            inpQueue = ReadOnlyPane(16, paneTop + 20, 300, 72);
             pg.Controls.Add(inpQueue);
 
             var card = new ShadCard
             {
                 Location = new Point(330, paneTop + 20),
-                Size = new Size(Math.Max(200, w - 314), 76)
+                Size = new Size(Math.Max(200, w - 314), 72)
             };
             lblCounters = Ui.Text("invited 0, arrived 0", 14, 12, Math.Max(180, w - 342), false);
             card.Controls.Add(lblCounters);
@@ -1593,20 +1594,20 @@ namespace PoeChatMacro
                 14, 38, Math.Max(180, w - 342), 30));
             pg.Controls.Add(card);
 
-            int askTop = paneTop + 110;
+            int askTop = paneTop + 100;
             var helpPending = new HelpBadge
             {
                 Location = new Point(440, askTop - 2),
                 BubbleWidth = 450,
                 Help =
-                    "Whispers the program would not answer on its own: a question whose "
-                    + "subject it could not place, or one whose answer line you left empty.\r\n\r\n"
-                    + "Nothing was sent to these people - answer them yourself in the game.\r\n\r\n"
-                    + "If the same question keeps coming back, click the line, pick the subject "
-                    + "it belongs to on the right, and press Make a topic. The answer box for "
-                    + "that subject gets the focus; type your reply and from then on it is "
-                    + "answered automatically.\r\n\r\n"
-                    + "The six subjects are fixed - what they say is entirely yours."
+                    "Сообщения, на которые программа отвечать не стала: тему вопроса она не "
+                    + "распознала, либо ответ для этой темы ты оставил пустым.\r\n\r\n"
+                    + "Этим людям НИЧЕГО не отправлено - отвечай сам в игре.\r\n\r\n"
+                    + "Если один и тот же вопрос лезет постоянно: ткни строку, выбери справа "
+                    + "тему, к которой он относится, и нажми Make a topic. Курсор встанет в "
+                    + "поле ответа для этой темы - напиши фразу, и дальше она будет уходить "
+                    + "сама.\r\n\r\n"
+                    + "Шесть тем фиксированы, а что они говорят - целиком твоё."
             };
             pg.Controls.Add(helpPending);
             helpPending.BringToFront();
@@ -1614,7 +1615,7 @@ namespace PoeChatMacro
             pg.Controls.Add(Ui.Small("Needs an answer - click a line, pick its topic, make a topic",
                 16, askTop, 420, 18));
 
-            inpPending = ReadOnlyPane(16, askTop + 20, Math.Max(200, w - 224), 86);
+            inpPending = ReadOnlyPane(16, askTop + 20, Math.Max(200, w - 224), 78);
             pg.Controls.Add(inpPending);
 
             selTopic = new ShadSelect
@@ -1657,7 +1658,8 @@ namespace PoeChatMacro
         {
             var pane = new ShadInput(true) { Location = new Point(x, y), Size = new Size(w, h) };
             pane.Inner.ReadOnly = true;
-            pane.Inner.ScrollBars = ScrollBars.Vertical;
+            pane.Inner.ScrollBars = ScrollBars.None;   // ugly, off-theme; the wheel still works
+            pane.Inner.WordWrap = true;
             return pane;
         }
 
