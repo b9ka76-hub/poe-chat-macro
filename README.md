@@ -66,10 +66,22 @@ drop the invites still queued.
 
 Publishing a release:
 
+This project lives inside the `projects` monorepo and is mirrored to its own
+repository as a subtree, so publishing goes:
+
 ```
-git tag v1.2.0 && git push origin v1.2.0
-gh release create v1.2.0 PoEChatMacro.zip --repo b9ka76-hub/poe-chat-macro -t v1.2.0 -n "what changed"
+# from the monorepo root, after committing
+git branch -f poe-export $(git subtree split --prefix=poe-chat-macro)
+git push https://github.com/b9ka76-hub/poe-chat-macro.git poe-export:main
+git tag -f v1.2.0 poe-export
+git push -f https://github.com/b9ka76-hub/poe-chat-macro.git v1.2.0
+gh release create v1.2.0 <zip> --repo b9ka76-hub/poe-chat-macro -t v1.2.0 -F notes.md
 ```
+
+The zip holds the exe, `fonts/` and `READ-ME-FIRST.txt` and nothing else.
+Build it from a staging folder, never by zipping the working tree: the working
+tree holds `poe-chat-macro.json` with the gateway key, and shipping that in a
+release would publish the key and overwrite every user's settings.
 
 `Updater.Version` in `src/Updater.cs` must equal the tag, otherwise the new
 build keeps offering itself the same update.
