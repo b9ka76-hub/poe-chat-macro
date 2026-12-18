@@ -1360,7 +1360,7 @@ namespace PoeChatMacro
             inpLogPath = new ShadInput(false)
             {
                 Location = new Point(16, 78),
-                Size = new Size(Math.Max(200, w - 124), Theme.ControlHeight)
+                Size = new Size(Math.Max(200, w - 132), Theme.ControlHeight)
             };
             inpLogPath.Text = gameLogPath;
             inpLogPath.SetPlaceholder("C:\\...\\Path of Exile\\logs\\Client.txt");
@@ -1371,7 +1371,7 @@ namespace PoeChatMacro
             {
                 Variant = ShadVariant.Outline,
                 Text = "Browse",
-                Location = new Point(16 + Math.Max(200, w - 124) + 8, 78),
+                Location = new Point(16 + Math.Max(200, w - 132) + 8, 78),
                 Size = new Size(108, Theme.ControlHeight)
             };
             btnBrowse.Click += delegate { BrowseLog(); };
@@ -1588,6 +1588,10 @@ namespace PoeChatMacro
             // A theme switch rebuilds this page; the watcher is not restarted,
             // and it only starts at all for a log file that exists.
             if (inviteOn) StartWatcher();
+
+            pg.HorizontalScroll.Enabled = false;
+            pg.HorizontalScroll.Visible = false;
+            pg.AutoScroll = true;
         }
 
         private static string AnswerAt(string[] table, int index)
