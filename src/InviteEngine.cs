@@ -82,6 +82,9 @@ namespace PoeChatMacro
         // refusal stops it.
         public double FillSeconds = -1.0;
         private DateTime _roundStart = DateTime.MinValue;
+        // Where the clock stopped: Stop, or the moment the party filled. While
+        // it is MinValue the clock is still running and Elapsed(now) grows.
+        private DateTime _roundEnd = DateTime.MinValue;
         public int Arrived;
         public readonly List<string> Queue = new List<string>();
 
@@ -112,6 +115,7 @@ namespace PoeChatMacro
         public void NewRound(DateTime now)
         {
             _roundStart = now;
+            _roundEnd = DateTime.MinValue;
             FillSeconds = -1.0;
             InvitesSent = 0;
             Arrived = 0;
@@ -419,6 +423,33 @@ namespace PoeChatMacro
             if (_roundStart == DateTime.MinValue) return;   // nobody pressed Start with a clock
             double sec = (now - _roundStart).TotalSeconds;
             FillSeconds = sec < 0 ? 0 : sec;
+            StopRound(now);
+        }
+
+        // Pressing Stop. Freezes the clock where it stands, once: a second Stop,
+        // or anything that happens afterwards, must not move the number he is
+        // reading.
+        public void StopRound(DateTime now)
+        {
+            if (_roundStart == DateTime.MinValue) return;
+            if (_roundEnd != DateTime.MinValue) return;
+            _roundEnd = now < _roundStart ? _roundStart : now;
+        }
+
+        // True while the run clock is counting.
+        public bool ClockRunning
+        {
+            get { return _roundStart != DateTime.MinValue && _roundEnd == DateTime.MinValue; }
+        }
+
+        // Seconds since Start, or -1 if Start was pressed without a clock. Once
+        // the clock has stopped this is the frozen span, whatever `now` says.
+        public double Elapsed(DateTime now)
+        {
+            if (_roundStart == DateTime.MinValue) return -1.0;
+            DateTime at = _roundEnd != DateTime.MinValue ? _roundEnd : now;
+            double sec = (at - _roundStart).TotalSeconds;
+            return sec < 0 ? 0 : sec;
         }
 
         private void RemoveSaid(string name)

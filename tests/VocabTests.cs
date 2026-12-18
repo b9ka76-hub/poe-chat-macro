@@ -21,6 +21,7 @@ namespace PoeChatMacro
             CopySurvivesARawVocabulary();
             PartyFullStops();
             FillTimer();
+            RunClock();
         }
 
         private static Vocabulary Fresh()
@@ -396,10 +397,61 @@ namespace PoeChatMacro
             n.Feed(ChatLog.Parse("@From C: +"), t0.AddSeconds(2));
             TestKit.Eq(n.FillSeconds, -1.0, "with no start time there is no number to show");
 
-            TestKit.Eq(DecisionLog.Span(-1.0), "", "nothing to render before it is full");
-            TestKit.Eq(DecisionLog.Span(45.0), "party full in 45s", "under a minute reads in seconds");
-            TestKit.Eq(DecisionLog.Span(100.0), "party full in 1m 40s", "over a minute reads in both");
-            TestKit.Eq(DecisionLog.Span(3600.0), "party full in 60m 00s", "and keeps counting in minutes");
+        }
+
+        // The clock he reads under the feed: it starts with Start, ticks while
+        // the run is on, and freezes on Stop or when the party fills.
+        private static void RunClock()
+        {
+            TestKit.Suite("The run clock");
+
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 3;
+            cfg.Voc = v;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+            TestKit.Eq(e.Elapsed(t0), -1.0, "before Start there is nothing to show");
+            TestKit.Ok(!e.ClockRunning, "and the clock is not running");
+
+            e.NewRound(t0);
+            TestKit.Ok(e.ClockRunning, "Start starts it");
+            TestKit.Eq(e.Elapsed(t0.AddSeconds(7)), 7.0, "it counts from Start");
+            TestKit.Eq(e.Elapsed(t0.AddSeconds(42)), 42.0, "and keeps counting");
+
+            // Stop freezes it: the number he was looking at stays on screen.
+            e.StopRound(t0.AddSeconds(90));
+            TestKit.Ok(!e.ClockRunning, "Stop stops it");
+            TestKit.Eq(e.Elapsed(t0.AddSeconds(500)), 90.0, "and time after Stop does not move it");
+            e.StopRound(t0.AddSeconds(600));
+            TestKit.Eq(e.Elapsed(t0.AddSeconds(700)), 90.0, "a second Stop does not move it either");
+
+            // Start again and let the party fill: that freezes it as well.
+            e.NewRound(t0.AddMinutes(10));
+            DateTime t1 = t0.AddMinutes(10);
+            e.Feed(ChatLog.Parse("@From A: +"), t1.AddSeconds(5));
+            e.Feed(ChatLog.Parse("@From B: +"), t1.AddSeconds(10));
+            e.Feed(ChatLog.Parse("@From C: +"), t1.AddSeconds(30));
+            TestKit.Eq(e.FillSeconds, 30.0, "the party filled in 30s");
+            TestKit.Ok(!e.ClockRunning, "and that stops the clock");
+            TestKit.Eq(e.Elapsed(t1.AddSeconds(200)), 30.0, "which then stays put");
+
+            // A clockless round still answers honestly.
+            InviteEngine n = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            n.NewRound();
+            TestKit.Eq(n.Elapsed(t0), -1.0, "with no start time there is nothing to count");
+
+            // How it reads on screen.
+            TestKit.Eq(DecisionLog.Clock(-1.0, false, false), "", "nothing before Start");
+            TestKit.Eq(DecisionLog.Clock(7.0, false, true), "running 0:07", "while the run is on");
+            TestKit.Eq(DecisionLog.Clock(90.0, false, true), "running 1:30", "past a minute");
+            TestKit.Eq(DecisionLog.Clock(90.0, false, false), "stopped at 1:30", "after Stop");
+            TestKit.Eq(DecisionLog.Clock(45.0, true, false), "party full in 0:45", "when the party filled");
+            TestKit.Eq(DecisionLog.Clock(3600.0, false, false), "stopped at 60:00", "and it keeps counting in minutes");
         }
 
         private static void DeletedTopicsStayDeleted()

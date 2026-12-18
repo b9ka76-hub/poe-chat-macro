@@ -63,6 +63,7 @@ namespace PoeChatMacro
             AutoScrollSurvives();
             ClassificationSeam();
             ClassifyingDoesNotFreezeTheUi();
+            RunClockIsWired();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -648,6 +649,56 @@ namespace PoeChatMacro
 
         // A new control that CaptureSettings does not read is lost silently on
         // the next theme toggle, which rebuilds the whole form from it.
+        // The clock is only useful if Start sets it going and Stop freezes it.
+        // Engine-level tests cannot see that wiring: the form owns the ticker
+        // and the Stop path, and a clock nobody starts reads as a dead label.
+        private static void RunClockIsWired()
+        {
+            TestKit.Suite("The run clock is wired");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                System.Windows.Forms.Timer t =
+                    (System.Windows.Forms.Timer)F(f, "clockTimer");
+                TestKit.Ok(t != null, "the ticker exists");
+                TestKit.Ok(!t.Enabled, "and is not running before Start");
+
+                Label lbl = (Label)F(f, "lblFill");
+                TestKit.Ok(lbl != null, "the clock label exists");
+
+                // Put a started engine in place, the way Start leaves one, and
+                // let the form render it.
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 3;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string tx) { return Classifier.ByWords(v, h, tx); });
+                e.NewRound(DateTime.UtcNow.AddSeconds(-65));
+                SetF(f, "engine", e);
+
+                Call(f, "RefreshDecisionPane");
+                TestKit.Ok(lbl.Text.StartsWith("running 1:0"),
+                    "a started run reads as a running clock, got '" + lbl.Text + "'");
+
+                // Stop freezes it and puts the ticker away.
+                t.Start();
+                typeof(MainForm).GetMethod("StopMacro",
+                    BindingFlags.Instance | BindingFlags.NonPublic,
+                    null, new Type[] { typeof(string) }, null)
+                    .Invoke(f, new object[] { "Stopped." });
+                TestKit.Ok(!t.Enabled, "Stop stops the ticker");
+                TestKit.Ok(lbl.Text.StartsWith("stopped at 1:0"),
+                    "and the number freezes where it stood, got '" + lbl.Text + "'");
+
+                string frozen = lbl.Text;
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(lbl.Text, frozen, "a later redraw does not move it");
+            }
+            finally { f.Dispose(); }
+        }
+
         private static void AutoScrollSurvives()
         {
             TestKit.Suite("Auto-scroll switch");

@@ -572,6 +572,10 @@ namespace PoeChatMacro
         private ShadInput inpQueue, inpPending;
         private Label lblCounters;
         private Label lblFill;
+        // Ticks the run clock under the decision feed. Nothing else in the form
+        // needs a timer: everything else is redrawn when a log line arrives, and
+        // a clock has to move on its own.
+        private System.Windows.Forms.Timer clockTimer;
         private ShadCheck chkFollow;
         private bool followDecisions = true;
 
@@ -703,6 +707,11 @@ namespace PoeChatMacro
 
 
             BuildUi(cfg);
+
+            clockTimer = new System.Windows.Forms.Timer();
+            clockTimer.Interval = 500;   // half a second, so a whole second never looks skipped
+            clockTimer.Tick += delegate { RefreshDecisionPane(); };
+
             FormClosing += delegate { StopWatcher(null); StopMacro(); };
         }
 
@@ -2458,15 +2467,24 @@ namespace PoeChatMacro
                 }
             }
 
-            double fill;
-            lock (engineLock) { fill = engine == null ? -1.0 : engine.FillSeconds; }
+            double elapsed = -1.0;
+            bool clockFull = false, clockOn = false;
+            lock (engineLock)
+            {
+                if (engine != null)
+                {
+                    elapsed = engine.Elapsed(DateTime.UtcNow);
+                    clockFull = engine.FillSeconds >= 0;
+                    clockOn = engine.ClockRunning;
+                }
+            }
 
             string health = "Decisions - " + decisions.Health(apiOn);
             if (lblHealth.Text != health) lblHealth.Text = health;
 
             if (lblFill != null)
             {
-                string span = DecisionLog.Span(fill);
+                string span = DecisionLog.Clock(elapsed, clockFull, clockOn);
                 if (lblFill.Text != span) lblFill.Text = span;
             }
         }
@@ -3626,6 +3644,7 @@ namespace PoeChatMacro
             stopReason = "";
             lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
             DrainEngine();
+            if (clockTimer != null) clockTimer.Start();
             // Clear the last round's fill time straight away: without this it
             // stays on screen until the next log line arrives, and reads as
             // this round's.
@@ -3659,6 +3678,11 @@ namespace PoeChatMacro
         {
             workerRunning = false;
             running = false;
+            // Freeze the run clock where it stands, then redraw once and let the
+            // ticker go: a frozen number needs no timer behind it.
+            lock (engineLock) { if (engine != null) engine.StopRound(DateTime.UtcNow); }
+            if (clockTimer != null) clockTimer.Stop();
+            RefreshDecisionPane();
             RestoreClipboard();        // give the owner his clipboard back, once
             if (btnStart != null) btnStart.Enabled = true;
             if (btnStop != null) btnStop.Enabled = false;

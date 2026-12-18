@@ -137,13 +137,23 @@ namespace PoeChatMacro
         // How long the party took to fill, for the line above the feed.
         // Empty while it has not filled: an empty space says "not yet" more
         // honestly than a zero does.
-        public static string Span(double seconds)
+        // The run clock under the decision feed. It says three different things
+        // with one number: the run is on, the run is over, or the party filled -
+        // and it is the same clock in all three, started by Start.
+        public static string Clock(double seconds, bool partyFull, bool running)
         {
             if (seconds < 0) return "";
+            string t = Mmss(seconds);
+            if (partyFull) return "party full in " + t;
+            return running ? "running " + t : "stopped at " + t;
+        }
+
+        private static string Mmss(double seconds)
+        {
             int total = (int)Math.Round(seconds);
-            if (total < 60) return "party full in " + total + "s";
-            return "party full in " + (total / 60) + "m "
-                + (total % 60).ToString("00", CultureInfo.InvariantCulture) + "s";
+            if (total < 0) total = 0;
+            return (total / 60).ToString(CultureInfo.InvariantCulture) + ":"
+                + (total % 60).ToString("00", CultureInfo.InvariantCulture);
         }
 
         // Seconds while they still fit the column, minutes after that.
