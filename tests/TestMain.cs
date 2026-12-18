@@ -19,6 +19,7 @@ namespace PoeChatMacro
             WiringTests.RunAll();
             UpdaterTests.RunAll();
             VocabTests.RunAll();
+            TelegramTests.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0

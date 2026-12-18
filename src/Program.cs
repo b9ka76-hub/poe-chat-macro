@@ -228,6 +228,12 @@ namespace PoeChatMacro
         // False = the slot count decides a full party, which is how it has
         // always behaved, so an old profile deserialises to the old behaviour.
         [DataMember] public bool InviteOnlyGameFull;
+        // The Telegram notice. Off and empty on an old profile, which is what
+        // "not set up" means anyway. The token is a secret and lives only here,
+        // in poe-chat-macro.json - never in the repository or a release.
+        [DataMember] public bool TgOn;
+        [DataMember] public string TgToken = "";
+        [DataMember] public string TgChat = "";
 
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
@@ -239,6 +245,8 @@ namespace PoeChatMacro
             if (InviteSlots <= 0) InviteSlots = DefaultSlots;
             if (GameLogPath == null) GameLogPath = "";
             if (IgnoreList == null) IgnoreList = "";
+            if (TgToken == null) TgToken = "";
+            if (TgChat == null) TgChat = "";
             if (ApiKey == null) ApiKey = "";
             if (string.IsNullOrEmpty(ApiModel)) ApiModel = DefaultApiModel;
             if (AskPriceDiv <= 0) AskPriceDiv = Classifier.OwnerPriceDiv;
@@ -555,6 +563,9 @@ namespace PoeChatMacro
         private bool inviteOn;
         private int inviteSlots = Settings.DefaultSlots;
         private bool onlyGameFull;
+        private bool tgOn;
+        private string tgToken = "";
+        private string tgChat = "";
         private string gameLogPath = "";
         private string ignoreList = "";
         private string apiKey = "";
@@ -572,6 +583,9 @@ namespace PoeChatMacro
         private ShadInput inpLogPath, inpIgnore, inpApiKey, inpAskPrice;
         private ShadNumeric numSlots;
         private ShadCheck chkGameFull;
+        private ShadCheck chkTg;
+        private ShadInput inpTgToken;
+        private Label lblTg;
         private ShadSelect selModel, selTopic;
         private ShadButton btnVocab;
         private Label lblVocab;
@@ -808,7 +822,10 @@ namespace PoeChatMacro
                 Location = new Point(0, 104),
                 Size = new Size(ClientSize.Width, AdvancedHeight - 104),
                 BackColor = Color.Transparent,
-                Visible = false
+                Visible = false,
+                // The working area is 1032 px tall and this page is 976: it
+                // cannot grow any further, so new rows scroll instead.
+                AutoScroll = true
             };
             pageMacros = new Panel
             {
@@ -1340,6 +1357,66 @@ namespace PoeChatMacro
                     + "Пока макрос или авто-инвайт работают, кнопка ничего не "
                     + "делает: перезапуск в середине спама оборвал бы цикл."
             });
+
+            y += 44;
+
+            // ---- telegram notice ----
+            chkTg = new ShadCheck
+            {
+                Text = "Telegram when the party is full",
+                Location = new Point(16, y + 5),
+                Size = new Size(260, 22),
+                Checked = tgOn
+            };
+            chkTg.CheckedChanged += delegate { tgOn = chkTg.Checked; };
+            pg.Controls.Add(chkTg);
+
+            inpTgToken = new ShadInput(false)
+            {
+                Location = new Point(284, y),
+                Size = new Size(230, Theme.ControlHeight)
+            };
+            inpTgToken.Text = tgToken;
+            inpTgToken.SetPlaceholder("bot token");
+            inpTgToken.Inner.TextChanged += delegate { tgToken = inpTgToken.Text; };
+            pg.Controls.Add(inpTgToken);
+
+            var btnTgChat = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Найти мой чат",
+                Location = new Point(522, y),
+                Size = new Size(126, Theme.ControlHeight)
+            };
+            btnTgChat.Click += delegate { FindTgChat(); };
+            pg.Controls.Add(btnTgChat);
+
+            y += 32;
+            lblTg = Ui.Text(TgStatus(), 16, y, w - 32, true);
+            pg.Controls.Add(lblTg);
+
+            pg.Controls.Add(new HelpBadge
+            {
+                Location = new Point(w - 8, y - 2),
+                BubbleWidth = 480,
+                Help =
+                    "Пишет тебе в Telegram одну строку, когда пати собралась: "
+                    + "\"Пати собрана за 1:12\". Больше ничего и никогда - ни "
+                    + "вопросов, ни ников.\r\n\r\n"
+                    + "Как настроить, один раз:\r\n"
+                    + "1) в Telegram найди @BotFather, /newbot, он выдаст токен "
+                    + "вида 8123456789:AAH...;\r\n"
+                    + "2) вставь токен сюда;\r\n"
+                    + "3) напиши своему боту любое сообщение (иначе он не имеет "
+                    + "права тебе писать);\r\n"
+                    + "4) нажми \"Найти мой чат\" - программа сама подхватит "
+                    + "твой чат и пришлёт проверочное сообщение.\r\n\r\n"
+                    + "Телефон получит уведомление, даже если Telegram на компе "
+                    + "закрыт. Токен лежит в poe-chat-macro.json рядом с ключом "
+                    + "gateway и в обновлениях не передаётся."
+            });
+
+            y += 26;
 
             // keep the total honest as soon as anything feeding it changes
             foreach (ShadNumeric n in new[] { numCycle, numOpenDelay, numPreSend, numJitter,
@@ -3565,6 +3642,9 @@ namespace PoeChatMacro
                 case ActionKind.Say:
                     PostChatLine("@" + a.Name + " " + a.Text);
                     break;
+                case ActionKind.PartyFilled:
+                    AnnouncePartyFull(a.Text);
+                    break;
                 case ActionKind.StopCycle:
                     stopReason = a.Text;
                     stopPending = true;
@@ -3573,6 +3653,105 @@ namespace PoeChatMacro
                     if (!workerRunning) FlushStop();
                     break;
             }
+        }
+
+        // The party is full. Says so in the decision feed, and - if he set it
+        // up - on his phone. The send goes on its own thread: this runs on the
+        // watcher's path, and Telegram answering slowly must not hold up the
+        // log reader or the invite that is still being typed.
+        private void AnnouncePartyFull(string span)
+        {
+            double seconds = -1.0;
+            if (!string.IsNullOrEmpty(span))
+            {
+                int parsed;
+                if (int.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                    seconds = parsed;
+            }
+
+            if (!tgOn) return;
+
+            string token = tgToken, chat = tgChat;
+            string text = seconds >= 0 ? Tg.Filled(seconds) : "Пати собрана";
+
+            var t = new Thread(delegate()
+            {
+                string error;
+                if (Tg.Send(token, chat, text, Tg.TimeoutMs, out error))
+                    LogGameSaid("telegram", "sent: " + text);
+                else
+                    LogGameSaid("telegram", "NOT sent: " + error);
+                PostInviteRefresh();
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private string TgStatus()
+        {
+            if (tgToken.Trim().Length == 0) return "Telegram: токен не заполнен.";
+            if (tgChat.Trim().Length == 0) return "Telegram: чат не найден - напиши боту и нажми \"Найти мой чат\".";
+            return "Telegram: чат " + tgChat + ", готово.";
+        }
+
+        private void SayTg(string text)
+        {
+            if (lblTg == null || lblTg.IsDisposed) return;
+            try
+            {
+                if (lblTg.InvokeRequired)
+                {
+                    lblTg.BeginInvoke((MethodInvoker)delegate { SayTg(text); });
+                    return;
+                }
+                lblTg.Text = text;
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        // "Найти мой чат": asks the bot who wrote to it last - him, because he
+        // was just told to - and sends one test message, so he finds out here
+        // and not in the middle of a run that nothing works.
+        private void FindTgChat()
+        {
+            string token = inpTgToken != null ? inpTgToken.Text : tgToken;
+            tgToken = token;
+            if (token.Trim().Length == 0)
+            {
+                SayTg("Telegram: сначала вставь токен бота.");
+                return;
+            }
+
+            SayTg("Telegram: ищу чат...");
+            var t = new Thread(delegate()
+            {
+                string error;
+                if (!Tg.FindChat(token, Tg.TimeoutMs, out error))
+                {
+                    SayTg("Telegram: не нашёл - " + error);
+                    return;
+                }
+                string chat = Tg.Chat;
+                if (!Tg.Send(token, chat, "PoE Chat Macro на связи. Напишу, когда пати соберётся.",
+                        Tg.TimeoutMs, out error))
+                {
+                    SayTg("Telegram: чат " + chat + ", но сообщение не ушло - " + error);
+                    return;
+                }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        tgChat = chat;
+                        SayTg("Telegram: чат " + chat + ", проверочное сообщение ушло.");
+                    });
+                }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         // Settings -> live state, including the one value the classifier reads
@@ -3585,6 +3764,9 @@ namespace PoeChatMacro
             inviteOn = cfg.InviteOn;
             inviteSlots = cfg.InviteSlots;
             onlyGameFull = cfg.InviteOnlyGameFull;
+            tgOn = cfg.TgOn;
+            tgToken = cfg.TgToken;
+            tgChat = cfg.TgChat;
             gameLogPath = cfg.GameLogPath;
             ignoreList = cfg.IgnoreList;
             apiKey = cfg.ApiKey;
@@ -3868,6 +4050,9 @@ namespace PoeChatMacro
                 InviteOn = inviteOn,
                 InviteSlots = inviteSlots,
                 InviteOnlyGameFull = onlyGameFull,
+                TgOn = tgOn,
+                TgToken = inpTgToken != null ? inpTgToken.Text : tgToken,
+                TgChat = tgChat,
                 GameLogPath = gameLogPath,
                 IgnoreList = ignoreList,
                 ApiKey = apiKey,

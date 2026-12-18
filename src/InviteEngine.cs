@@ -1,11 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace PoeChatMacro
 {
     // What the engine asks the app to do. Invite and Say become one chat line
     // each on the existing sender thread; NeedsAnswer and StopCycle are UI-only.
-    internal enum ActionKind { Invite, Say, NeedsAnswer, StopCycle }
+    internal enum ActionKind { Invite, Say, NeedsAnswer, StopCycle, PartyFilled }
 
     internal struct InviteAction
     {
@@ -93,6 +94,9 @@ namespace PoeChatMacro
         // Where the clock stopped: Stop, or the moment the party filled. While
         // it is MinValue the clock is still running and Elapsed(now) grows.
         private DateTime _roundEnd = DateTime.MinValue;
+        // Said "party full" already this round. Both the slot count and the
+        // game's refusal can get there, and he must not be told twice.
+        private bool _announced;
         public int Arrived;
         public readonly List<string> Queue = new List<string>();
 
@@ -124,6 +128,7 @@ namespace PoeChatMacro
         {
             _roundStart = now;
             _roundEnd = DateTime.MinValue;
+            _announced = false;
             FillSeconds = -1.0;
             InvitesSent = 0;
             Arrived = 0;
@@ -198,7 +203,7 @@ namespace PoeChatMacro
                     if (!PartyFull)
                     {
                         PartyFull = true;
-                        StopClock(now);
+                        StopClock(now, acts);
                         acts.Add(new InviteAction(ActionKind.StopCycle, "",
                             "The game says the party is full."));
                     }
@@ -325,7 +330,7 @@ namespace PoeChatMacro
             // count stops nothing and only the game's refusal does.
             if (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots)
             {
-                StopClock(now);
+                StopClock(now, acts);
                 acts.Add(new InviteAction(ActionKind.StopCycle, name,
                     "Party full - " + InvitesSent + " invited."));
             }
@@ -427,13 +432,29 @@ namespace PoeChatMacro
         // Stops the fill clock, once. A second full-party line, or an invite
         // after the game already refused one, must not move the number he is
         // reading.
-        private void StopClock(DateTime now)
+        // Says, once per round, that the party is full - and how long it took,
+        // in seconds, or "" for a round nobody timed. The engine states the
+        // fact; what the form does with it (a line in the feed, a message on
+        // his phone) is the form's business.
+        private void StopClock(DateTime now, List<InviteAction> acts)
         {
-            if (FillSeconds >= 0) return;
-            if (_roundStart == DateTime.MinValue) return;   // nobody pressed Start with a clock
-            double sec = (now - _roundStart).TotalSeconds;
-            FillSeconds = sec < 0 ? 0 : sec;
-            StopRound(now);
+            if (_announced) return;
+            _announced = true;
+
+            string span = "";
+            if (FillSeconds < 0 && _roundStart != DateTime.MinValue)
+            {
+                double sec = (now - _roundStart).TotalSeconds;
+                FillSeconds = sec < 0 ? 0 : sec;
+                StopRound(now);
+                span = ((int)Math.Round(FillSeconds)).ToString(CultureInfo.InvariantCulture);
+            }
+            else if (FillSeconds >= 0)
+            {
+                span = ((int)Math.Round(FillSeconds)).ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (acts != null) acts.Add(new InviteAction(ActionKind.PartyFilled, "", span));
         }
 
         // Pressing Stop. Freezes the clock where it stands, once: a second Stop,

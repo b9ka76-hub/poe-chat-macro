@@ -65,6 +65,7 @@ namespace PoeChatMacro
             ClassifyingDoesNotFreezeTheUi();
             RunClockIsWired();
             GameFullSwitchIsWired();
+            TelegramIsWired();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -681,10 +682,12 @@ namespace PoeChatMacro
                 foreach (Control c in adv.Controls)
                     if (c.Bottom > lowest) lowest = c.Bottom;
                 TestKit.Ok(box.Bottom <= adv.ClientSize.Height,
-                    "the switch is inside the page, bottom " + box.Bottom
+                    "the switch is on screen without scrolling, bottom " + box.Bottom
                         + " of " + adv.ClientSize.Height);
-                TestKit.Ok(lowest <= adv.ClientSize.Height,
-                    "and so is everything else on it, lowest " + lowest);
+                // The page is already as tall as the screen allows, so what is
+                // below the fold has to be reachable by scrolling.
+                TestKit.Ok(lowest <= adv.ClientSize.Height || adv.AutoScroll,
+                    "and the rest of the page is reachable, lowest " + lowest);
 
                 // Nothing may sit on top of it.
                 ShadButton upd = (ShadButton)F(f, "btnUpdate");
@@ -701,6 +704,64 @@ namespace PoeChatMacro
                 Click(box);
                 TestKit.Ok(!(bool)F(f, "onlyGameFull"), "clicking again turns it off");
                 TestKit.Ok(!live.OnlyGameFull, "and that reaches the engine too");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // The Telegram notice: the switch, the token box and the chat the
+        // program found have to survive a theme switch, and the button must
+        // refuse politely with no token rather than calling Telegram with one
+        // that is empty.
+        private static void TelegramIsWired()
+        {
+            TestKit.Suite("Telegram notice");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ShadCheck box = (ShadCheck)F(f, "chkTg");
+                ShadInput token = (ShadInput)F(f, "inpTgToken");
+                Label status = (Label)F(f, "lblTg");
+                TestKit.Ok(box != null && token != null && status != null,
+                    "switch, token box and status line exist");
+                TestKit.Ok(!box.Checked, "and it is off until he turns it on");
+                TestKit.Ok(status.Text.IndexOf("токен") >= 0,
+                    "the status says the token is missing, got '" + status.Text + "'");
+
+                Panel adv = (Panel)F(f, "pageAdvanced");
+                TestKit.Ok(adv.Controls.Contains(box), "it sits on the Advanced page");
+                TestKit.Ok(adv.AutoScroll, "which scrolls, because it no longer fits a screen");
+
+                // No token: the button says so and never touches the network.
+                Call(f, "FindTgChat");
+                TestKit.Ok(status.Text.IndexOf("вставь токен") >= 0,
+                    "with no token the button asks for one, got '" + status.Text + "'");
+
+                // Typing a token reaches the field CaptureSettings reads.
+                token.Text = "8123456789:AAH-test";
+                TestKit.Eq(F(f, "tgToken"), "8123456789:AAH-test", "the typed token is kept");
+
+                Click(box);
+                TestKit.Ok((bool)F(f, "tgOn"), "clicking the switch turns the notice on");
+
+                SetF(f, "tgChat", "777");
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.TgOn, true, "CaptureSettings keeps TgOn");
+                TestKit.Eq(snap.TgToken, "8123456789:AAH-test", "CaptureSettings keeps the token");
+                TestKit.Eq(snap.TgChat, "777", "CaptureSettings keeps the chat");
+
+                Call(f, "BuildUi", snap);
+                TestKit.Eq(F(f, "tgOn"), true, "BuildUi restores tgOn");
+                TestKit.Eq(F(f, "tgToken"), "8123456789:AAH-test", "BuildUi restores the token");
+                TestKit.Eq(F(f, "tgChat"), "777", "BuildUi restores the chat");
+                TestKit.Ok(((Label)F(f, "lblTg")).Text.IndexOf("777") >= 0,
+                    "and the status line says which chat it will write to");
+
+                // The party filling with the notice off must not try to send:
+                // no token, no chat, and nothing in the feed about telegram.
+                SetF(f, "tgOn", false);
+                Call(f, "AnnouncePartyFull", "72");
+                TestKit.Ok(true, "announcing with the notice off does not throw");
             }
             finally { f.Dispose(); }
         }

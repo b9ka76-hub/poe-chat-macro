@@ -23,6 +23,7 @@ namespace PoeChatMacro
             FillTimer();
             RunClock();
             OnlyGameFullStops();
+            PartyFilledIsAnnounced();
         }
 
         private static Vocabulary Fresh()
@@ -246,7 +247,7 @@ namespace PoeChatMacro
                 "pressing Start forgets what was said in the last round");
         }
 
-        private static int Count(List<InviteAction> acts, ActionKind kind)
+        private static int Kinds(List<InviteAction> acts, ActionKind kind)
         {
             int n = 0;
             for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) n++;
@@ -279,7 +280,7 @@ namespace PoeChatMacro
             InviteEngine e2 = new InviteEngine(cfg,
                 delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
             List<InviteAction> first = e2.Feed(ChatLog.Parse("@From Cid: какой уровень нужен"), t0);
-            TestKit.Eq(Count(first, ActionKind.Say), 1, "the question is answered");
+            TestKit.Eq(Kinds(first, ActionKind.Say), 1, "the question is answered");
             e2.Feed(ChatLog.Parse("Generating level 68 area \"Hidden Grotto\""), t0.AddSeconds(5));
             List<InviteAction> again = e2.Feed(ChatLog.Parse("@From Cid: ага"), t0.AddSeconds(15));
             TestKit.Eq(Count(again, ActionKind.Say), 0, "a bare 'ага' does not replay the answer");
@@ -318,7 +319,7 @@ namespace PoeChatMacro
 
             // Nothing else gets invited, whatever anybody writes.
             List<InviteAction> after = e.Feed(ChatLog.Parse("@From C: +"), t0.AddSeconds(10));
-            TestKit.Eq(Count(after, ActionKind.Invite), 0, "no further invite goes out");
+            TestKit.Eq(Kinds(after, ActionKind.Invite), 0, "no further invite goes out");
             TestKit.Eq(e.InvitesSent, 2, "and the count does not move");
 
             // A name waiting for a slot must not be handed one either.
@@ -465,6 +466,70 @@ namespace PoeChatMacro
                 o.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(i + 1));
             TestKit.Eq(o.InvitesSent, 3, "off, it still stops at the slot count");
             TestKit.Eq(o.Queue.Count, 2, "and the rest wait for a slot");
+        }
+
+        // The engine has to say "the party filled" out loud, once, with the
+        // span in it - that is what the Telegram notice hangs on. It must not
+        // say it twice, and it must say it wherever the clock stops.
+        private static void PartyFilledIsAnnounced()
+        {
+            TestKit.Suite("The party-filled announcement");
+
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 2;
+            cfg.Voc = v;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            e.NewRound(t0);
+
+            List<InviteAction> first = e.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(10));
+            TestKit.Eq(Kinds(first, ActionKind.PartyFilled), 0, "one invite short, it says nothing");
+
+            List<InviteAction> full = e.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(72));
+            TestKit.Eq(Kinds(full, ActionKind.PartyFilled), 1, "the last invite announces it, once");
+            TestKit.Eq(Text(full, ActionKind.PartyFilled), "72", "with the span in seconds");
+
+            // Nothing afterwards repeats it.
+            List<InviteAction> after = e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(90));
+            TestKit.Eq(Kinds(after, ActionKind.PartyFilled), 0, "and the game's refusal does not repeat it");
+
+            // The other way round: the game gets there first.
+            InviteEngine g = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            g.NewRound(t0);
+            g.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(5));
+            List<InviteAction> said = g.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(45));
+            TestKit.Eq(Kinds(said, ActionKind.PartyFilled), 1, "the game's refusal announces it too");
+            TestKit.Eq(Text(said, ActionKind.PartyFilled), "45", "with its own span");
+
+            // A round nobody timed still announces, with nothing to say about time.
+            InviteEngine n = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            n.NewRound();
+            n.Feed(ChatLog.Parse("@From A: +"), t0);
+            List<InviteAction> blind = n.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(1));
+            TestKit.Eq(Kinds(blind, ActionKind.PartyFilled), 1, "it still announces a full party");
+            TestKit.Eq(Text(blind, ActionKind.PartyFilled), "", "with no span to report");
+        }
+
+        private static int Count(List<InviteAction> acts, ActionKind kind)
+        {
+            int n = 0;
+            for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) n++;
+            return n;
+        }
+
+        private static string Text(List<InviteAction> acts, ActionKind kind)
+        {
+            for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) return acts[i].Text;
+            return "(none)";
         }
 
         // The clock he reads under the feed: it starts with Start, ticks while

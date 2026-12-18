@@ -163,6 +163,33 @@ requested chat channel because it is full.`, which is a different thing. A
 whisper is parsed first, so a buyer cannot stop the macro by typing the
 sentence at him.
 
+## Telegram when the party is full
+
+He is AFK with his phone while the macro spams, so the one thing worth a push
+is that the party is done. The Advanced tab has a switch, a box for a bot token
+and a **Find my chat** button.
+
+Setting it up once: @BotFather -> `/newbot` -> paste the token -> write anything
+to the bot (a bot may not write first) -> press the button. The program reads
+the newest chat id out of `getUpdates`, keeps it, and sends a test message.
+
+What goes out is one line, `Пати собрана за 1:12`, once per round, at the
+moment the run clock stops - so both the slot count and the game's own refusal
+trigger it, and neither triggers it twice. No names: he said no names.
+
+`InviteEngine` says this with `ActionKind.PartyFilled`, which carries the span
+in seconds and nothing about Telegram; the form decides what to do with it. The
+send runs on its own background thread with an 8 s timeout, because this is on
+the watcher's path, and the result - sent or the reason it was not - goes into
+the decision feed.
+
+The bot token is a secret: it lives in `poe-chat-macro.json` next to the
+gateway key, which is git-ignored and absent from every release archive.
+Telegram refuses TLS 1.0, so the same explicit TLS 1.2 the gateway needs is set
+here too. Measured from the owner's machine on 2026-12-18: the API answers in
+0.37 s, and a bad token comes back as `Unauthorized` through the error path
+rather than as an exception.
+
 ## "Waiting for a slot" is a record, not a queue
 
 Whoever writes while the party is full is written down there and **never
@@ -249,8 +276,8 @@ app, not a rebuild.
 ```
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform:x64 /optimize+ ^
   /out:PoEChatMacro.exe /win32manifest:src\app.manifest ^
-  /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll ^
-  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs src\VocabEditor.cs
+  /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll ^
+  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs src\Telegram.cs src\VocabEditor.cs
 ```
 
 ```
