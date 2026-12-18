@@ -22,6 +22,7 @@ namespace PoeChatMacro
             PartyFullStops();
             FillTimer();
             RunClock();
+            OnlyGameFullStops();
         }
 
         private static Vocabulary Fresh()
@@ -397,6 +398,73 @@ namespace PoeChatMacro
             n.Feed(ChatLog.Parse("@From C: +"), t0.AddSeconds(2));
             TestKit.Eq(n.FillSeconds, -1.0, "with no start time there is no number to show");
 
+        }
+
+        // "Full party = only the game says so": five invites are not five
+        // players. Somebody declines, somebody never clicks, and the owner is
+        // left with a half-empty party and a macro that thinks it is done.
+        // With the switch on, only the game's own refusal stops anything.
+        private static void OnlyGameFullStops()
+        {
+            TestKit.Suite("Full party = only the game says so");
+
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 3;
+            cfg.OnlyGameFull = true;
+            cfg.Voc = v;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            e.NewRound(t0);
+
+            int invites = 0, stops = 0;
+            string[] who = new string[] { "A", "B", "C", "D", "E" };
+            for (int i = 0; i < who.Length; i++)
+            {
+                List<InviteAction> acts = e.Feed(
+                    ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(i + 1));
+                for (int k = 0; k < acts.Count; k++)
+                {
+                    if (acts[k].Kind == ActionKind.Invite) invites++;
+                    if (acts[k].Kind == ActionKind.StopCycle) stops++;
+                }
+            }
+
+            TestKit.Eq(invites, 5, "past the slot count the invites keep going out");
+            TestKit.Eq(stops, 0, "and nothing stops the cycle on our own count");
+            TestKit.Eq(e.Queue.Count, 0, "nobody is parked on the waiting list");
+            TestKit.Ok(!e.PartyFull, "the party is not full until the game says so");
+            TestKit.Eq(e.FillSeconds, -1.0, "and the clock is still running");
+
+            // The game's refusal is the one thing that stops it.
+            List<InviteAction> stop = e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(50));
+            bool stopped = false;
+            for (int k = 0; k < stop.Count; k++)
+                if (stop[k].Kind == ActionKind.StopCycle) stopped = true;
+            TestKit.Ok(stopped, "the game's refusal stops the cycle");
+            TestKit.Ok(e.PartyFull, "and sets the full-party state");
+            TestKit.Eq(e.FillSeconds, 50.0, "the clock stops there and nowhere else");
+
+            // From then on the switch changes nothing: whoever writes is a record.
+            e.Feed(ChatLog.Parse("@From F: +"), t0.AddSeconds(60));
+            TestKit.Eq(e.Queue.Count, 1, "after that a new '+' only gets written down");
+
+            // With the switch off the slot count still rules, as before.
+            InviteConfig off = new InviteConfig();
+            off.Slots = 3;
+            off.Voc = v;
+            TestKit.Ok(!off.OnlyGameFull, "the switch is off by default");
+            InviteEngine o = new InviteEngine(off,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            o.NewRound(t0);
+            for (int i = 0; i < who.Length; i++)
+                o.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(i + 1));
+            TestKit.Eq(o.InvitesSent, 3, "off, it still stops at the slot count");
+            TestKit.Eq(o.Queue.Count, 2, "and the rest wait for a slot");
         }
 
         // The clock he reads under the feed: it starts with Start, ticks while

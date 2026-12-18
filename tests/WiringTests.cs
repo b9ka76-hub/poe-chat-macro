@@ -64,6 +64,7 @@ namespace PoeChatMacro
             ClassificationSeam();
             ClassifyingDoesNotFreezeTheUi();
             RunClockIsWired();
+            GameFullSwitchIsWired();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -105,6 +106,7 @@ namespace PoeChatMacro
                 SetF(f, "apiOn", true);
                 SetF(f, "vocab", voc);
                 SetF(f, "askPriceDiv", 5.0);
+                SetF(f, "onlyGameFull", true);
 
                 Settings snap = (Settings)Call(f, "CaptureSettings");
 
@@ -124,6 +126,8 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.Words.Find("level").En, "en-level-answer",
                     "CaptureSettings keeps the English answer");
                 TestKit.Eq(snap.AskPriceDiv, 5.0, "CaptureSettings keeps AskPriceDiv");
+                TestKit.Eq(snap.InviteOnlyGameFull, true,
+                    "CaptureSettings keeps InviteOnlyGameFull");
 
                 // The second half of the theme switch: BuildUi(snapshot) must
                 // put every value back into the live fields, or the capture was
@@ -146,6 +150,7 @@ namespace PoeChatMacro
                 TestKit.Eq(((Vocabulary)F(f, "vocab")).Find("level").En, "en-level-answer",
                     "BuildUi restores the English answer");
                 TestKit.Eq(F(f, "askPriceDiv"), 5.0, "BuildUi restores askPriceDiv");
+                TestKit.Eq(F(f, "onlyGameFull"), true, "BuildUi restores onlyGameFull");
 
                 // Carry-over 1: the asking price is no longer hardcoded in the
                 // classifier. Adopting the settings must move it, or "за 4
@@ -649,6 +654,57 @@ namespace PoeChatMacro
 
         // A new control that CaptureSettings does not read is lost silently on
         // the next theme toggle, which rebuilds the whole form from it.
+        // The switch that says what counts as a full party. It is useless
+        // unless the click reaches the engine's config: the engine is built
+        // when the watcher starts, so the switch has to reach a live one too.
+        private static void GameFullSwitchIsWired()
+        {
+            TestKit.Suite("Full-party switch");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ShadCheck box = (ShadCheck)F(f, "chkGameFull");
+                TestKit.Ok(box != null, "the switch exists");
+                TestKit.Ok(!box.Checked, "and the game is not the only judge by default");
+
+                Panel adv = (Panel)F(f, "pageAdvanced");
+                TestKit.Ok(adv.Controls.Contains(box), "it sits on the Advanced page");
+
+                // It must fit the page it sits on: a control under the page's
+                // bottom edge is simply not there for the owner. The window
+                // grows to the tab's own height when the tab is picked, so
+                // measure the page the way he sees it.
+                foreach (Control c in f.Controls)
+                    if (c is ShadTabs) ((ShadTabs)c).SelectedIndex = 1;
+                int lowest = 0;
+                foreach (Control c in adv.Controls)
+                    if (c.Bottom > lowest) lowest = c.Bottom;
+                TestKit.Ok(box.Bottom <= adv.ClientSize.Height,
+                    "the switch is inside the page, bottom " + box.Bottom
+                        + " of " + adv.ClientSize.Height);
+                TestKit.Ok(lowest <= adv.ClientSize.Height,
+                    "and so is everything else on it, lowest " + lowest);
+
+                // Nothing may sit on top of it.
+                ShadButton upd = (ShadButton)F(f, "btnUpdate");
+                TestKit.Ok(!box.Bounds.IntersectsWith(upd.Bounds),
+                    "it does not overlap the update button");
+
+                // The click has to reach both the mirror field and a live engine.
+                InviteConfig live = new InviteConfig();
+                SetF(f, "engineCfg", live);
+                Click(box);
+                TestKit.Ok((bool)F(f, "onlyGameFull"), "clicking it sets the setting");
+                TestKit.Ok(live.OnlyGameFull, "and reaches the running engine's config");
+
+                Click(box);
+                TestKit.Ok(!(bool)F(f, "onlyGameFull"), "clicking again turns it off");
+                TestKit.Ok(!live.OnlyGameFull, "and that reaches the engine too");
+            }
+            finally { f.Dispose(); }
+        }
+
         // The clock is only useful if Start sets it going and Stop freezes it.
         // Engine-level tests cannot see that wiring: the form owns the ticker
         // and the Stop path, and a clock nobody starts reads as a dead label.

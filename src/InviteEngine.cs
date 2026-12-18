@@ -30,6 +30,14 @@ namespace PoeChatMacro
         public const int ReinviteCap = 2;            // at most twice in a row
 
         public int Slots = 5;
+
+        // What counts as a full party. Off (the default): the slot count above
+        // does - the Nth invite stops the round. On: only the game's own
+        // "your party is already full" does, and the invites keep going out
+        // until then. Five invites are not five players: somebody declines and
+        // somebody never clicks, and the owner is left with a half-empty party
+        // and a macro that thinks it is done.
+        public bool OnlyGameFull;
         public List<string> Ignore = new List<string>();
         public Vocabulary Voc = Vocabulary.Default();
 
@@ -272,7 +280,7 @@ namespace PoeChatMacro
                 return;
             }
 
-            if (PartyFull || InvitesSent >= _cfg.Slots) Remember(name);
+            if (PartyFull || (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots)) Remember(name);
             else SendInvite(name, acts, now);
         }
 
@@ -312,8 +320,10 @@ namespace PoeChatMacro
             acts.Add(new InviteAction(ActionKind.Invite, name, "/invite " + name));
 
             // The cap counts invites sent, not arrivals: the fifth one also
-            // stops the spam cycle and lets the owner take over.
-            if (InvitesSent >= _cfg.Slots)
+            // stops the spam cycle and lets the owner take over. Unless the
+            // owner said the game is the only judge of a full party - then this
+            // count stops nothing and only the game's refusal does.
+            if (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots)
             {
                 StopClock(now);
                 acts.Add(new InviteAction(ActionKind.StopCycle, name,

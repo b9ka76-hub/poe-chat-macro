@@ -136,6 +136,15 @@ invited first when the next round opens. Only pressing START clears it.
 
 The counters line says PARTY FULL while it holds.
 
+**Full party = only the game says so** (Advanced) hands the decision to the
+game entirely. Off, the default, the slot count on the Invites tab decides: the
+Nth invite stops the spam cycle and parks everyone after it on the waiting
+list. On, that count stops nothing - invites keep going out until the game
+itself refuses one. Five invites are not five players: somebody declines and
+somebody never clicks, and the round ends with a half-empty party and a macro
+that thinks it is done. Each name is still invited once, so the switch cannot
+spam one person; the run clock and PARTY FULL wait for the game as well.
+
 ## The run clock
 
 Right of the decision feed's caption, the Basic tab runs a clock. START starts

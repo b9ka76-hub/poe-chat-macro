@@ -225,6 +225,9 @@ namespace PoeChatMacro
         // false, and false must mean "follow the newest line", which is how
         // the pane has always behaved.
         [DataMember] public bool DecisionsNoFollow;
+        // False = the slot count decides a full party, which is how it has
+        // always behaved, so an old profile deserialises to the old behaviour.
+        [DataMember] public bool InviteOnlyGameFull;
 
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
@@ -285,6 +288,7 @@ namespace PoeChatMacro
         {
             var cfg = new InviteConfig();
             cfg.Slots = InviteSlots > 0 ? InviteSlots : DefaultSlots;
+            cfg.OnlyGameFull = InviteOnlyGameFull;
             cfg.Ignore = SplitLines(IgnoreList);
             cfg.Voc = (Words == null ? new Vocabulary() : Words).Repaired();
             return cfg;
@@ -521,7 +525,7 @@ namespace PoeChatMacro
         private const int DecisionPaneHeight = 132;
         private const int DecisionBlockHeight = 10 + 18 + 2 + DecisionPaneHeight;
         private const int BasicHeight = 570 + DecisionBlockHeight;
-        private const int AdvancedHeight = 940;
+        private const int AdvancedHeight = 976;
         private const int MacrosHeight = 520;
         // The Invites page is the tallest; it also scrolls, so a shorter screen
         // still reaches the panes at the bottom.
@@ -550,6 +554,7 @@ namespace PoeChatMacro
         // them alive across a theme switch.
         private bool inviteOn;
         private int inviteSlots = Settings.DefaultSlots;
+        private bool onlyGameFull;
         private string gameLogPath = "";
         private string ignoreList = "";
         private string apiKey = "";
@@ -566,6 +571,7 @@ namespace PoeChatMacro
         private ShadCheck chkInvite, chkApi;
         private ShadInput inpLogPath, inpIgnore, inpApiKey, inpAskPrice;
         private ShadNumeric numSlots;
+        private ShadCheck chkGameFull;
         private ShadSelect selModel, selTopic;
         private ShadButton btnVocab;
         private Label lblVocab;
@@ -1264,6 +1270,44 @@ namespace PoeChatMacro
             pg.Controls.Add(chkTop);
 
             y += 44;
+
+            // ---- what counts as a full party ----
+            chkGameFull = new ShadCheck
+            {
+                Text = "Full party = only the game says so",
+                Location = new Point(16, y + 5),
+                Size = new Size(320, 22),
+                Checked = onlyGameFull
+            };
+            chkGameFull.CheckedChanged += delegate
+            {
+                onlyGameFull = chkGameFull.Checked;
+                SyncEngineConfig();
+            };
+            pg.Controls.Add(chkGameFull);
+
+            pg.Controls.Add(new HelpBadge
+            {
+                Location = new Point(w - 8, y + 6),
+                BubbleWidth = 460,
+                Help =
+                    "Что считать полной пати.\r\n\r\n"
+                    + "Выключено (как было): программа считает свои инвайты и "
+                    + "на пятом (сколько стоит в Slots на вкладке Invites) "
+                    + "останавливает спам и инвайты.\r\n\r\n"
+                    + "Включено: счёт инвайтов больше ничего не останавливает. "
+                    + "Программа зовёт дальше, пока игра сама не ответит "
+                    + "\"your party is already full\" - только это и считается "
+                    + "полной пати.\r\n\r\n"
+                    + "Зачем: пять инвайтов - это не пять человек. Кто-то "
+                    + "отказался, кто-то не нажал, и ты остаёшься с неполной "
+                    + "пати и макросом, который считает, что всё готово.\r\n\r\n"
+                    + "Каждого зовёт по одному разу, так что лишних инвайтов "
+                    + "одному и тому же человеку не будет. Таймер и строка "
+                    + "PARTY FULL тоже ждут слова игры."
+            });
+
+            y += 36;
 
             // ---- update ----
             pg.Controls.Add(Ui.Small("Version " + Updater.Version, 16, y + 7, 150, 18));
@@ -2138,6 +2182,7 @@ namespace PoeChatMacro
 
                 if (engineCfg == null) return;
                 engineCfg.Slots = inviteSlots > 0 ? inviteSlots : Settings.DefaultSlots;
+                engineCfg.OnlyGameFull = onlyGameFull;
                 engineCfg.Ignore = Settings.SplitLines(ignoreList);
                 engineCfg.Voc = vocab;
             }
@@ -3539,6 +3584,7 @@ namespace PoeChatMacro
             cfg.NormaliseInvite();
             inviteOn = cfg.InviteOn;
             inviteSlots = cfg.InviteSlots;
+            onlyGameFull = cfg.InviteOnlyGameFull;
             gameLogPath = cfg.GameLogPath;
             ignoreList = cfg.IgnoreList;
             apiKey = cfg.ApiKey;
@@ -3821,6 +3867,7 @@ namespace PoeChatMacro
                 // switch - WiringTests asserts every one of these round-trips.
                 InviteOn = inviteOn,
                 InviteSlots = inviteSlots,
+                InviteOnlyGameFull = onlyGameFull,
                 GameLogPath = gameLogPath,
                 IgnoreList = ignoreList,
                 ApiKey = apiKey,
