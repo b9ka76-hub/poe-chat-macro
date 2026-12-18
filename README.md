@@ -60,7 +60,22 @@ button, and - after you confirm - downloads `PoEChatMacro.zip`, closes the
 program, unpacks the new build over the folder and starts it again.
 
 The release zip deliberately does **not** contain `poe-chat-macro.json`, so an
-update never overwrites settings, profiles or the gateway key. The button
+update never overwrites settings, profiles or the gateway key.
+
+**The unpacking happens inside the running program**, not in the script. It
+used to be a `powershell -Command Expand-Archive` line in a hidden console
+that ran after the program had already closed: on another machine that is one
+more thing which can be missing, blocked by policy or stopped by an antivirus,
+and when it failed there was no window to say so in, no log, and the script
+deleted itself. Reported on 2026-12-18: the program closed and never came
+back, and the folder still held the old build.
+
+Now the program unpacks the zip itself while it still has a window - a failure
+is a message he can read - checks the folder is writable before closing, and
+the script only waits, `xcopy`s and starts the exe, using nothing but cmd
+built-ins. It writes `update-log.txt` next to the program at every step, and
+if the new build does not come up it says so in a console window that stays
+open instead of disappearing. The button
 declines while the macro or the watcher is running: a restart mid-cycle would
 drop the invites still queued.
 
@@ -217,7 +232,7 @@ app, not a rebuild.
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform:x64 /optimize+ ^
   /out:PoEChatMacro.exe /win32manifest:src\app.manifest ^
   /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll ^
-  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs
+  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs src\VocabEditor.cs
 ```
 
 ```

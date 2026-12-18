@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -54,7 +55,7 @@ namespace PoeChatMacro
     internal static class Updater
     {
         // Bumped by hand with every release, and the tag must match it.
-        public const string Version = "1.4.1";
+        public const string Version = "1.4.2";
 
         public const string Repo = "b9ka76-hub/poe-chat-macro";
 
@@ -282,42 +283,111 @@ namespace PoeChatMacro
             return zip;
         }
 
+        // Unpacks the downloaded zip into its own empty folder, inside the
+        // running program. It used to be done by PowerShell from a hidden
+        // console after the program had already closed: when that failed
+        // there was nobody to tell, no window to show it in and no trace
+        // afterwards, and the owner saw a program that closed and never came
+        // back. Here a failure is a message he can read.
+        public static string Unpack(string zipPath, out string error)
+        {
+            error = null;
+            string dir = Path.Combine(Path.GetTempPath(), "poe-chat-macro-update");
+            string fresh = Path.Combine(dir, "new");
+            try
+            {
+                if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+                Directory.CreateDirectory(fresh);
+                ZipFile.ExtractToDirectory(zipPath, fresh);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return null;
+            }
+
+            if (!File.Exists(Path.Combine(fresh, "PoEChatMacro.exe")))
+            {
+                error = "в архиве нет PoEChatMacro.exe";
+                return null;
+            }
+            return fresh;
+        }
+
         // The swap cannot happen inside the running program: Windows holds
         // the exe open while it runs. So we write a script that waits for
         // this process to die, unpacks over the folder and starts the new
         // build. Plain ASCII on purpose - a .cmd is read in the console code
         // page, and Cyrillic in it turns into garbage.
-        public static string ScriptText(string zip, string appDir, string exePath, int pid)
+        // The swap itself cannot happen inside the running program: Windows
+        // holds the exe open while it runs. So this waits for the process to
+        // die, copies the already-unpacked files over the folder and starts
+        // the new build.
+        //
+        // Plain ASCII and nothing but cmd built-ins on purpose. The previous
+        // version called PowerShell from here, which is one more thing that
+        // can be missing, blocked by a policy or stopped by an antivirus on
+        // somebody else's machine - and it failed silently when it was.
+        public static string ScriptText(string newDir, string appDir, string exePath, int pid)
         {
+            string log = Path.Combine(appDir, "update-log.txt");
+            string exeName = Path.GetFileName(exePath);
+
             StringBuilder sb = new StringBuilder();
             sb.Append("@echo off\r\n");
             sb.Append("setlocal\r\n");
+            sb.Append("set LOG=\"" + log + "\"\r\n");
+            sb.Append("echo ---- %DATE% %TIME% updating to " + Version + ">>%LOG%\r\n");
+            sb.Append("echo into " + appDir + ">>%LOG%\r\n");
+            sb.Append("echo Updating PoE Chat Macro...\r\n");
+
             sb.Append(":wait\r\n");
             sb.Append("tasklist /FI \"PID eq " + pid + "\" 2>nul | find \"" + pid + "\" >nul\r\n");
             sb.Append("if not errorlevel 1 (\r\n");
             sb.Append("  ping -n 2 127.0.0.1 >nul\r\n");
             sb.Append("  goto wait\r\n");
             sb.Append(")\r\n");
-            sb.Append("powershell -NoProfile -ExecutionPolicy Bypass -Command " +
-                      "\"Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" +
-                      appDir + "' -Force\"\r\n");
+            sb.Append("echo the old build has exited>>%LOG%\r\n");
+
+            sb.Append("xcopy \"" + newDir + "\\*\" \"" + appDir + "\\\" /E /I /Y /R >>%LOG% 2>&1\r\n");
             sb.Append("if errorlevel 1 (\r\n");
-            sb.Append("  echo Update failed. The old build is untouched.\r\n");
+            sb.Append("  echo copy FAILED, nothing was replaced>>%LOG%\r\n");
+            sb.Append("  echo.\r\n");
+            sb.Append("  echo Update failed - the old version is untouched.\r\n");
+            sb.Append("  echo See update-log.txt next to the program.\r\n");
             sb.Append("  pause\r\n");
+            sb.Append("  del \"%~f0\"\r\n");
+            sb.Append("  exit /b 1\r\n");
             sb.Append(")\r\n");
+            sb.Append("echo copied ok>>%LOG%\r\n");
+
+            // start reports nothing useful when a launch is refused, so the
+            // proof is whether the process is there a moment later.
             sb.Append("start \"\" \"" + exePath + "\"\r\n");
+            sb.Append("ping -n 4 127.0.0.1 >nul\r\n");
+            sb.Append("tasklist /FI \"IMAGENAME eq " + exeName + "\" 2>nul | find /I \""
+                      + exeName + "\" >nul\r\n");
+            sb.Append("if errorlevel 1 (\r\n");
+            sb.Append("  echo restart FAILED>>%LOG%\r\n");
+            sb.Append("  echo.\r\n");
+            sb.Append("  echo The new version is installed, but it did not start again.\r\n");
+            sb.Append("  echo Start " + exeName + " yourself.\r\n");
+            sb.Append("  pause\r\n");
+            sb.Append(") else (\r\n");
+            sb.Append("  echo restarted ok>>%LOG%\r\n");
+            sb.Append(")\r\n");
             sb.Append("del \"%~f0\"\r\n");
             return sb.ToString();
         }
 
-        public static string WriteScript(string zip, string appDir, string exePath,
+        public static string WriteScript(string newDir, string appDir, string exePath,
             int pid, out string error)
         {
             error = null;
             try
             {
                 string path = Path.Combine(Path.GetTempPath(), "poe-chat-macro-update.cmd");
-                File.WriteAllText(path, ScriptText(zip, appDir, exePath, pid),
+                File.WriteAllText(path, ScriptText(newDir, appDir, exePath, pid),
                     Encoding.ASCII);
                 return path;
             }
@@ -335,7 +405,10 @@ namespace PoeChatMacro
             {
                 ProcessStartInfo psi = new ProcessStartInfo(script);
                 psi.UseShellExecute = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                // Not hidden any more. The script can need to say something,
+                // and a hidden console sitting at "press any key" is exactly
+                // how an update looks like a program that vanished.
+                psi.WindowStyle = ProcessWindowStyle.Minimized;
                 Process.Start(psi);
                 return true;
             }

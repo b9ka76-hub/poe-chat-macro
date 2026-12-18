@@ -1394,9 +1394,30 @@ namespace PoeChatMacro
                 return;
             }
 
+            // Unpacked here, while there is still a window to say so in. The
+            // script used to do it after the program had closed, and when it
+            // failed on somebody else's machine nobody ever found out.
+            SayUpdate("Распаковываю...");
+            string unpacked = Updater.Unpack(zip, out error);
+            if (unpacked == null)
+            {
+                EndUpdate("Не распаковалось: " + error);
+                return;
+            }
+
             string exe = Application.ExecutablePath;
             string dir = Path.GetDirectoryName(exe);
-            string script = Updater.WriteScript(zip, dir, exe,
+
+            // If the folder cannot be written to, the copy would fail after
+            // the program has already closed. Find that out now.
+            if (!CanWriteTo(dir))
+            {
+                EndUpdate("Папку " + dir + " нельзя изменить - запусти от администратора "
+                    + "или перенеси программу из Program Files.");
+                return;
+            }
+
+            string script = Updater.WriteScript(unpacked, dir, exe,
                 Process.GetCurrentProcess().Id, out error);
             if (script == null)
             {
@@ -1413,6 +1434,23 @@ namespace PoeChatMacro
             try { BeginInvoke((MethodInvoker)delegate { Close(); }); }
             catch (ObjectDisposedException) { }
             catch (InvalidOperationException) { }
+        }
+
+        // A folder the program cannot write to is the one failure that would
+        // otherwise happen after it has closed, with nobody watching.
+        private static bool CanWriteTo(string dir)
+        {
+            try
+            {
+                string probe = Path.Combine(dir, "update-write-test.tmp");
+                File.WriteAllText(probe, "x");
+                File.Delete(probe);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         // Asked from the worker thread, answered on the UI thread.
