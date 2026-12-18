@@ -49,6 +49,7 @@ namespace PoeChatMacro
             InboxBetweenSteps();
             PendingStopWaitsForTheInbox();
             StaleLinesAgeOut();
+            ClipboardSafety();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -522,6 +523,37 @@ namespace PoeChatMacro
                 back.NormalisePool();
                 return back;
             }
+
+        }
+
+        // A stuttering client reads the clipboard late. If we restore the old
+        // contents before that read, the game pastes whatever was there before -
+        // which once put a Path of Building code into public trade chat. The
+        // guard is: never press Ctrl+V unless our own text is verifiably there.
+        private static void ClipboardSafety()
+        {
+            TestKit.Suite("Clipboard safety");
+
+            Clipboard.SetText("someone else's private thing");
+            TestKit.Ok(!MainForm.ClipboardHolds("/trade 1 ru"),
+                "a foreign clipboard is not mistaken for ours");
+
+            TestKit.Ok(MainForm.TrySetClipboard("/trade 1 ru"),
+                "our text goes on the clipboard");
+            TestKit.Ok(MainForm.ClipboardHolds("/trade 1 ru"),
+                "and is verified by reading it back");
+
+            TestKit.Ok(MainForm.TrySetClipboard("$WTS Испытания схемы 4 этаж"),
+                "Cyrillic survives the round trip");
+            TestKit.Ok(MainForm.ClipboardHolds("$WTS Испытания схемы 4 этаж"),
+                "Cyrillic verified back");
+
+            TestKit.Ok(!MainForm.TrySetClipboard(null),
+                "a null line never pastes");
+            TestKit.Ok(!MainForm.ClipboardHolds(null),
+                "null never matches the clipboard");
+
+            try { Clipboard.Clear(); } catch { }
         }
     }
 }

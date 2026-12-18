@@ -2617,32 +2617,82 @@ namespace PoeChatMacro
 
             if (c.ClearFirst) PoeInput.CtrlTap(PoeInput.SC_A);
 
+            // Ctrl+V is asynchronous: the game reads the clipboard whenever it gets
+            // round to processing the keystroke. Restoring the old contents on a
+            // short timer races that read, and a stuttering client then pastes
+            // whatever was in the clipboard before - once a Path of Building code
+            // went out into trade chat that way. So: never press Ctrl+V unless the
+            // clipboard is verified to hold OUR text, and restore only after the
+            // line has been sent.
+            string saved = null;
+            bool pasted = false;
+
             if (c.UseClipboard)
             {
-                string saved = null;
                 try { if (Clipboard.ContainsText()) saved = Clipboard.GetText(); }
                 catch { /* clipboard owned by another process */ }
 
-                Clipboard.SetText(text);
-                Thread.Sleep(40);
-                PoeInput.CtrlTap(PoeInput.SC_V);
-                Thread.Sleep(120);   // PoE must read the clipboard inside this window
-                try { if (saved != null) Clipboard.SetText(saved); }
-                catch { /* best effort restore */ }
+                if (TrySetClipboard(text))
+                {
+                    PoeInput.CtrlTap(PoeInput.SC_V);
+                    pasted = true;
+                }
             }
-            else
+
+            if (!pasted)
             {
+                // Typing is slower but it can never publish someone else's clipboard.
                 PoeInput.TypeText(text, c.CharDelay);
             }
 
             Thread.Sleep(c.PreSend + Jitter(c));
             PoeInput.Tap(PoeInput.SC_ENTER);                   // send
 
+            if (pasted)
+            {
+                Thread.Sleep(ClipboardHoldMs);   // let a lagging client finish its read
+                try { if (saved != null) Clipboard.SetText(saved); }
+                catch { /* best effort restore */ }
+            }
+
             if (c.CloseAfter)
             {
                 Thread.Sleep(60);
                 PoeInput.Tap(PoeInput.SC_ESC);
             }
+        }
+
+        // How long our own text stays in the clipboard after Enter. The paste has
+        // already been consumed by then in the normal case; this only covers a
+        // client that is still catching up.
+        private const int ClipboardHoldMs = 250;
+
+        // Puts text on the clipboard and reads it back to be sure it took. The
+        // clipboard is a shared, lockable resource: another process can own it,
+        // and SetText can throw or quietly lose. Returns false when we cannot
+        // prove our own text is there, and the caller then types instead.
+        internal static bool TrySetClipboard(string text)
+        {
+            if (text == null) return false;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    Clipboard.SetText(text);
+                    Thread.Sleep(40);
+                    if (ClipboardHolds(text)) return true;
+                }
+                catch (ExternalException) { /* another process owns it; try again */ }
+                catch (ArgumentException) { return false; }
+                Thread.Sleep(60);
+            }
+            return false;
+        }
+
+        internal static bool ClipboardHolds(string text)
+        {
+            try { return Clipboard.ContainsText() && Clipboard.GetText() == text; }
+            catch { return false; }
         }
 
         private static bool GameFocused(RunCfg c)
