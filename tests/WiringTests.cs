@@ -553,6 +553,22 @@ namespace PoeChatMacro
             TestKit.Ok(!MainForm.ClipboardHolds(null),
                 "null never matches the clipboard");
 
+            // Borrowed for the run, not per line: the per-line restore used to add
+            // 250 ms to every message, and racing it was what leaked a clipboard.
+            Form form = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            Clipboard.SetText("the owner's own clipboard");
+            Call(form, "StashClipboard");
+            MainForm.TrySetClipboard("/trade 7 ru");
+            TestKit.Ok(MainForm.ClipboardHolds("/trade 7 ru"),
+                "during a run the clipboard holds our line");
+            Call(form, "RestoreClipboard");
+            TestKit.Ok(MainForm.ClipboardHolds("the owner's own clipboard"),
+                "stopping gives the owner's clipboard back");
+            Call(form, "RestoreClipboard");
+            TestKit.Ok(MainForm.ClipboardHolds("the owner's own clipboard"),
+                "a second restore is harmless");
+            form.Dispose();
+
             try { Clipboard.Clear(); } catch { }
         }
     }

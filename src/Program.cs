@@ -1991,6 +1991,7 @@ namespace PoeChatMacro
             }
 
             pendingMacro = st;
+            StashClipboard();
             workerRunning = true;
             running = true;
             btnStart.Enabled = false;
@@ -2618,42 +2619,31 @@ namespace PoeChatMacro
             if (c.ClearFirst) PoeInput.CtrlTap(PoeInput.SC_A);
 
             // Ctrl+V is asynchronous: the game reads the clipboard whenever it gets
-            // round to processing the keystroke. Restoring the old contents on a
-            // short timer races that read, and a stuttering client then pastes
-            // whatever was in the clipboard before - once a Path of Building code
-            // went out into trade chat that way. So: never press Ctrl+V unless the
-            // clipboard is verified to hold OUR text, and restore only after the
-            // line has been sent.
-            string saved = null;
+            // round to processing the keystroke. The old code restored the previous
+            // contents 120 ms later, which races that read - a stuttering client
+            // then pastes what was there before, and a Path of Building code once
+            // went into trade chat that way.
+            //
+            // So the clipboard is borrowed for the whole run, not per line: saved
+            // once in StashClipboard() at start, given back once in RestoreClipboard()
+            // at stop. Per line this costs nothing, and nothing can race it.
             bool pasted = false;
 
-            if (c.UseClipboard)
+            if (c.UseClipboard && TrySetClipboard(text))
             {
-                try { if (Clipboard.ContainsText()) saved = Clipboard.GetText(); }
-                catch { /* clipboard owned by another process */ }
-
-                if (TrySetClipboard(text))
-                {
-                    PoeInput.CtrlTap(PoeInput.SC_V);
-                    pasted = true;
-                }
+                PoeInput.CtrlTap(PoeInput.SC_V);
+                pasted = true;
             }
 
             if (!pasted)
             {
-                // Typing is slower but it can never publish someone else's clipboard.
+                // Only when the clipboard could not be proved to hold our own line.
+                // Slower, but it can never publish somebody else's clipboard.
                 PoeInput.TypeText(text, c.CharDelay);
             }
 
             Thread.Sleep(c.PreSend + Jitter(c));
             PoeInput.Tap(PoeInput.SC_ENTER);                   // send
-
-            if (pasted)
-            {
-                Thread.Sleep(ClipboardHoldMs);   // let a lagging client finish its read
-                try { if (saved != null) Clipboard.SetText(saved); }
-                catch { /* best effort restore */ }
-            }
 
             if (c.CloseAfter)
             {
@@ -2662,10 +2652,28 @@ namespace PoeChatMacro
             }
         }
 
-        // How long our own text stays in the clipboard after Enter. The paste has
-        // already been consumed by then in the normal case; this only covers a
-        // client that is still catching up.
-        private const int ClipboardHoldMs = 250;
+        // The owner's clipboard, borrowed for the duration of a run.
+        private string clipboardStash;
+        private bool clipboardBorrowed;
+
+        internal void StashClipboard()
+        {
+            if (clipboardBorrowed) return;
+            clipboardStash = null;
+            try { if (Clipboard.ContainsText()) clipboardStash = Clipboard.GetText(); }
+            catch { /* owned by another process; nothing to give back */ }
+            clipboardBorrowed = true;
+        }
+
+        internal void RestoreClipboard()
+        {
+            if (!clipboardBorrowed) return;
+            clipboardBorrowed = false;
+            if (clipboardStash == null) return;
+            try { Clipboard.SetText(clipboardStash); }
+            catch { /* best effort */ }
+            clipboardStash = null;
+        }
 
         // Puts text on the clipboard and reads it back to be sure it took. The
         // clipboard is a shared, lockable resource: another process can own it,
@@ -2936,6 +2944,7 @@ namespace PoeChatMacro
         {
             if (worker != null && worker.IsAlive) return;
 
+            StashClipboard();          // borrowed for the whole run, given back on stop
             workerRunning = true;
             running = true;
             btnStart.Enabled = false;
@@ -2992,6 +3001,7 @@ namespace PoeChatMacro
         {
             workerRunning = false;
             running = false;
+            RestoreClipboard();        // give the owner his clipboard back, once
             if (btnStart != null) btnStart.Enabled = true;
             if (btnStop != null) btnStop.Enabled = false;
             UpdateStatus(string.IsNullOrEmpty(reason) ? "Stopped." : reason);
