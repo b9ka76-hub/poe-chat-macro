@@ -1014,7 +1014,7 @@ namespace PoeChatMacro
             // exists so that a fallback to the word list stops being silent.
             int decTop = 414 + 66 + 10;
 
-            lblHealth = Ui.Small(decisions.Health(apiOn), 16, decTop, 320, 18);
+            lblHealth = Ui.Small("Decisions - " + decisions.Health(apiOn), 16, decTop, 420, 18);
             lblHealth.Font = Theme.FontMono;
             pg.Controls.Add(lblHealth);
 
@@ -2043,7 +2043,7 @@ namespace PoeChatMacro
                 inpDecisions.Inner.ScrollToCaret();
             }
 
-            string health = decisions.Health(apiOn);
+            string health = "Decisions - " + decisions.Health(apiOn);
             if (lblHealth.Text != health) lblHealth.Text = health;
         }
         private void RefreshInvitePanes()
