@@ -1,0 +1,28 @@
+using System;
+using System.Windows.Forms;
+
+namespace PoeChatMacro
+{
+    // Single entry point for the offline suites. STA because the wiring suite
+    // builds a real MainForm, which needs it for the clipboard send path.
+    internal static class TestMain
+    {
+        [STAThread]
+        private static int Main()
+        {
+            Application.EnableVisualStyles();
+
+            ChatLogTests.RunAll();
+            ClassifierTests.RunAll();
+            ModelClassifierTests.RunAll();
+            EngineTests.RunAll();
+            WiringTests.RunAll();
+
+            Console.WriteLine();
+            Console.WriteLine(TestKit.Fails == 0
+                ? "ALL TESTS PASSED"
+                : TestKit.Fails + " TEST(S) FAILED");
+            return TestKit.Fails == 0 ? 0 : 1;
+        }
+    }
+}

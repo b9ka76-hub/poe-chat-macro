@@ -586,7 +586,11 @@ namespace PoeChatMacro
         // Test seam. Null in the app, so every line goes through SendChatLine
         // and the real keyboard; the wiring suite sets it to record lines
         // instead, which is how the drain order is proven without typing.
+        // Set by the test suite through reflection to record what would be typed;
+        // null in the shipped build, so every line goes to the real keyboard.
+#pragma warning disable 649
         private Action<string> sendSink;
+#pragma warning restore 649
         private int activeMacro;
         private ShadButton[] macroChips;
         private ShadInput inpMacroName, inpMacroSteps;

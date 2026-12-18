@@ -1,0 +1,30 @@
+@echo off
+rem Builds and runs both suites. Neither needs the game running:
+rem   PoEChatMacro-macro-tests.exe   drives the real MainForm (macros, hotkeys),
+rem                                  pointed at a window title that does not exist
+rem                                  so it cannot type into whatever has focus.
+rem   PoEChatMacro-invite-tests.exe  offline suites: log parsing, classifier, engine, wiring.
+setlocal
+set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
+set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
+set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs"
+set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll
+
+set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
+"%CSC%" -nologo -target:exe -main:MacroTests -out:"%OUT1%" %REFS% %SRC% %NEW% "%~dp0MacroTests.cs"
+if errorlevel 1 exit /b 1
+
+set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
+"%CSC%" -nologo -target:exe -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% %SRC% %NEW% ^
+  "%~dp0TestKit.cs" "%~dp0TestMain.cs" "%~dp0ChatLogTests.cs" "%~dp0ClassifierTests.cs" ^
+  "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs"
+if errorlevel 1 exit /b 1
+
+echo --- macro suite
+"%OUT1%"
+set RC1=%errorlevel%
+echo --- invite suite
+"%OUT2%"
+set RC2=%errorlevel%
+if not "%RC1%"=="0" exit /b %RC1%
+exit /b %RC2%

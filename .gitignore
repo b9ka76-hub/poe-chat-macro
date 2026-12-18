@@ -1,0 +1,5 @@
+samples/*
+!samples/README.txt
+PoEChatMacro.exe
+profiles/
+poe-chat-macro.json
