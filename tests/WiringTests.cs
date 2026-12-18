@@ -50,6 +50,7 @@ namespace PoeChatMacro
             PendingStopWaitsForTheInbox();
             StaleLinesAgeOut();
             ClipboardSafety();
+            StopKeepsTheWatcherSwitch();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -570,6 +571,28 @@ namespace PoeChatMacro
             form.Dispose();
 
             try { Clipboard.Clear(); } catch { }
+        }
+
+        // Stop and F9 used to untick "Watch the game log", which read as the
+        // checkbox turning itself off while buyers were writing. Stop means
+        // "stop typing", not "forget what I set".
+        private static void StopKeepsTheWatcherSwitch()
+        {
+            TestKit.Suite("Stop keeps the watcher switch");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            FieldInfo fi = typeof(MainForm).GetField("inviteOn",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            fi.SetValue(f, true);
+
+            Call(f, "StopAll");
+
+            TestKit.Eq(fi.GetValue(f), true, "Stop leaves auto-invite armed");
+
+            Settings after = (Settings)Call(f, "CaptureSettings");
+            TestKit.Eq(after.InviteOn, true, "and the setting still says so");
+
+            f.Dispose();
         }
     }
 }

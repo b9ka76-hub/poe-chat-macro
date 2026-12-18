@@ -2980,19 +2980,17 @@ namespace PoeChatMacro
             StopMacro("Stopped.");
         }
 
-        // The visible Stop, and F9: everything stops, the watcher included, and
-        // the switch is left showing the truth. The engine's own stop on the
-        // last invite goes through StopMacro alone and leaves the watcher
-        // running, so questions still get answered while he finishes the party.
+        // The visible Stop, and F9. It stops the spam cycle and nothing else.
+        //
+        // It used to stop the watcher and untick the switch as well, which looked
+        // like the checkbox turning itself off while buyers were writing. That
+        // bought no safety: an invite or an answer only ever reaches the game
+        // through the send inbox, and the inbox is drained by the cycle worker.
+        // With the cycle stopped nothing can be typed at all, so the watcher may
+        // keep reading the log, and the switch keeps meaning what the owner set
+        // it to. Anything queued meanwhile ages out on its own.
         private void StopAll()
         {
-            StopWatcher(null);
-            if (chkInvite != null && chkInvite.Checked)
-            {
-                chkInvite.Checked = false;
-                chkInvite.Invalidate();
-            }
-            inviteOn = false;
             StopMacro();
         }
 
