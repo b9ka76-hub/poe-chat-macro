@@ -23,6 +23,12 @@ namespace PoeChatMacro
         // nothing in the program ever writes to it.
         public static string Api = "https://api.telegram.org/bot";
         public const int TimeoutMs = 8000;
+        // Nobody is waiting on the round message, and a timeout costs him the
+        // state of it - measured on his own evening: three "Время ожидания
+        // операции истекло" in a row, on a link that answered in 0.18 s a
+        // minute later. So the background writes wait longer and try twice.
+        public const int SlowMs = 20000;
+        public const int RetryMs = 2000;
 
         // The memo behind the "Как настроить" button. It lives here, next to
         // the code it describes, so the steps and the calls cannot drift

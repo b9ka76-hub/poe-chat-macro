@@ -125,6 +125,14 @@ move onto the matching topics.
 
 ## When the game says the party is full
 
+**Do not rely on this line.** A seller's own `Client.txt` from 2026-12-18
+(PoE2 1.0.0c) contains no invite refusal anywhere, and a second seller reported
+the macro inviting a sixth and a seventh player into a party that was already
+full without ever stopping. The detection below stays, because when the line
+does arrive it is the truth - but the signal the program actually runs on is
+arrivals (above).
+
+
 `Failed to send invitation because your party is already full.` is written to
 `Client.txt` like any other client message, so the macro reads it and takes it
 as the truth about the party - above its own invite count, which cannot know

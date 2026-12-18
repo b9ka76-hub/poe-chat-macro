@@ -74,6 +74,7 @@ namespace PoeChatMacro
             NeverASecondRoundMessage();
             APushFromAFinishedRoundIsTakenAway();
             ProfileIdsDoNotClobberLiveOnes();
+            AFailedEditIsTriedAgain();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -1235,6 +1236,108 @@ namespace PoeChatMacro
                 TestKit.Eq(F(f, "tgStatusId"), 0, "and a chat with no messages starts clean");
             }
             finally { f.Dispose(); }
+        }
+
+        // Measured on the owner's own evening: three "edit failed: Время
+        // ожидания операции истекло" in a row in the decision feed. A timeout
+        // is transient - the same link answers in 0.18 s a minute later - so
+        // one must not cost him the state of the message. Two things were
+        // wrong: nothing retried, and the throttle compared against the text
+        // it WANTED to send, so a failed edit latched and the same text was
+        // never attempted again.
+        private static void AFailedEditIsTriedAgain()
+        {
+            TestKit.Suite("Telegram: a failed edit is tried again");
+
+            string prefix = "http://127.0.0.1:8787/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var seen = new List<string>();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    int n;
+                    using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                    {
+                        lock (seen) { seen.Add(Uri.UnescapeDataString(r.ReadToEnd())); n = seen.Count; }
+                    }
+                    // The first attempt fails the way his did.
+                    string answer = n == 1
+                        ? "{\"ok\":false,\"error_code\":502,\"description\":\"Bad Gateway\"}"
+                        : "{\"ok\":true,\"result\":{\"message_id\":41}}";
+                    byte[] data = Encoding.UTF8.GetBytes(answer);
+                    try
+                    {
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgOn", true);
+                SetF(f, "tgToken", "123:ABC");
+                SetF(f, "tgChat", "424242");
+                SetF(f, "tgStatusId", 41);
+
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 5;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                e.NewRound(DateTime.UtcNow.AddSeconds(-30));
+                SetF(f, "engine", e);
+
+                Call(f, "TgPushRound", true);
+
+                int tries = 0;
+                for (int i = 0; i < 80; i++)
+                {
+                    lock (seen) tries = seen.Count;
+                    if (tries >= 2) break;
+                    Thread.Sleep(100);
+                }
+                TestKit.Ok(tries >= 2, "a failed edit is attempted again, tries=" + tries);
+
+                // And the same text must not be latched out afterwards.
+                lock (seen) seen.Clear();
+                Call(f, "TgPushRound", true);
+                int more = 0;
+                for (int i = 0; i < 40; i++)
+                {
+                    lock (seen) more = seen.Count;
+                    if (more > 0) break;
+                    Thread.Sleep(100);
+                }
+                TestKit.Ok(more > 0, "and a later push is not swallowed by the failed one");
+            }
+            finally
+            {
+                Tg.Api = was;
+                f.Dispose();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
         }
 
         private static Panel adv0(Form f) { return (Panel)F(f, "pageAdvanced"); }

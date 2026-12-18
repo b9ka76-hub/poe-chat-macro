@@ -3794,8 +3794,10 @@ namespace PoeChatMacro
             {
                 if (!force)
                 {
-                    // Nothing new to say, or said too recently.
-                    if (text == tgWanted || text == tgShown) return;
+                    // Compared against what is ON SCREEN, never against what
+                    // was merely wanted: an attempt that failed would latch
+                    // its own text out and the message would stop updating.
+                    if (text == tgShown) return;
                     if ((DateTime.UtcNow - tgLastEdit).TotalMilliseconds < TgEditEveryMs) return;
                 }
                 tgWanted = text;
@@ -3831,15 +3833,24 @@ namespace PoeChatMacro
                     // yet, and reading 0 again would send a SECOND round message
                     // that nothing could ever edit or delete.
                     int id = created > 0 ? created : tgStatusId;
-                    string error;
+                    string error = "";
                     bool done = false;
+                    bool gone = false;
 
                     if (id > 0)
                     {
-                        if (Tg.Edit(token, chat, id, text, Tg.TimeoutMs, out error)) done = true;
-                        else if (Tg.Unchanged(error)) done = true;
-                        else if (!Tg.Gone(error))
+                        // Twice, because a timeout is a moment's trouble and
+                        // losing the state of the message is not.
+                        for (int attempt = 0; attempt < 2 && !done && !gone; attempt++)
                         {
+                            if (attempt > 0) Thread.Sleep(Tg.RetryMs);
+                            if (Tg.Edit(token, chat, id, text, Tg.SlowMs, out error)) done = true;
+                            else if (Tg.Unchanged(error)) done = true;
+                            else if (Tg.Gone(error)) gone = true;
+                        }
+                        if (!done && !gone)
+                        {
+                            // Leave tgShown alone: the next tick tries again.
                             LogGameSaid("telegram", "edit failed: " + error);
                             return;
                         }
@@ -3851,7 +3862,7 @@ namespace PoeChatMacro
                         int fresh;
                         // silent: the round message must never buzz, not even
                         // on the round it is created.
-                        if (Tg.Send(token, chat, text, Tg.TimeoutMs, true, out fresh, out error))
+                        if (Tg.Send(token, chat, text, Tg.SlowMs, true, out fresh, out error))
                         {
                             created = fresh;
                             KeepTgId(true, fresh);

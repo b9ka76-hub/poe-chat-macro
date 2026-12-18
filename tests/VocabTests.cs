@@ -25,6 +25,7 @@ namespace PoeChatMacro
             OnlyGameFullStops();
             PartyFilledIsAnnounced();
             ArrivalsFillTheParty();
+            ARealEveningFromTheLog();
         }
 
         private static Vocabulary Fresh()
@@ -601,6 +602,81 @@ namespace PoeChatMacro
                     + i + " has joined the area."), t0.AddSeconds(10));
             TestKit.Eq(n.Arrived, 0, "strangers do not fill his party");
             TestKit.Ok(!n.PartyFull, "and it stays open for buyers");
+        }
+
+        // Real lines from a seller's own Client.txt (PoE2 1.0.0c, 2026-12-18,
+        // 21:43-21:45), copied byte for byte: five buyers write, five join,
+        // one asks a question, one leaves and one comes back after the zone
+        // change. Nothing invented - this is the shape the game actually
+        // writes, Cyrillic names and all.
+        //
+        // The same log is the evidence for the rule: it contains no invite
+        // refusal at all. The only "full" the client wrote was about a chat
+        // channel.
+        private static void ARealEveningFromTheLog()
+        {
+            TestKit.Suite("A real evening, from the log");
+
+            string[] log = new string[]
+            {
+                "2026/12/18 21:43:31 135087687 3ef23181 [INFO Client 11084] @From Аллисель: +",
+                "2026/12/18 21:43:39 135095328 3ef23181 [INFO Client 11084] : Аллисель has joined the area.",
+                "2026/12/18 21:43:49 135105671 3ef23181 [INFO Client 11084] @From QwEEZED: +",
+                "2026/12/18 21:43:58 135114156 3ef23181 [INFO Client 11084] : QwEEZED has joined the area.",
+                "2026/12/18 21:44:07 135122968 3ef23181 [INFO Client 11084] @From GELLK: пати",
+                "2026/12/18 21:44:17 135132875 3ef23181 [INFO Client 11084] : GELLK has joined the area.",
+                "2026/12/18 21:44:29 135145140 3ef23181 [INFO Client 11084] @From Zeoxi: +",
+                "2026/12/18 21:44:31 135147250 3ef23181 [INFO Client 11084] @From ХаотичныйЛеденец: +",
+                "2026/12/18 21:44:33 135149359 3ef23181 [INFO Client 11084] @From ShadoWxSLASH: оплата выхами возмеш?",
+                "2026/12/18 21:44:41 135157671 3ef23181 [INFO Client 11084] : ХаотичныйЛеденец has joined the area.",
+                "2026/12/18 21:44:42 135158187 3ef23181 [INFO Client 11084] : Zeoxi has joined the area.",
+                "2026/12/18 21:45:20 135196578 3ef23181 [INFO Client 11084] : GELLK has left the area.",
+                "2026/12/18 21:45:33 135208750 3ef23181 [INFO Client 11084] : QwEEZED has joined the area.",
+            };
+
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 5;
+            cfg.OnlyGameFull = true;          // the setting he was running
+            cfg.Voc = v;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+
+            DateTime t0 = new DateTime(2026, 12, 18, 21, 43, 0, DateTimeKind.Utc);
+            e.NewRound(t0);
+
+            int invites = 0, questions = 0, filled = 0, stops = 0;
+            string span = "";
+            for (int i = 0; i < log.Length; i++)
+            {
+                List<InviteAction> acts = e.Feed(ChatLog.Parse(log[i]), t0.AddSeconds(i * 8));
+                for (int k = 0; k < acts.Count; k++)
+                {
+                    if (acts[k].Kind == ActionKind.Invite) invites++;
+                    if (acts[k].Kind == ActionKind.NeedsAnswer) questions++;
+                    if (acts[k].Kind == ActionKind.StopCycle) stops++;
+                    if (acts[k].Kind == ActionKind.PartyFilled) { filled++; span = acts[k].Text; }
+                }
+            }
+
+            TestKit.Eq(invites, 5, "five buyers were invited");
+            TestKit.Eq(questions, 1, "the one real question went to him, not to the party");
+            TestKit.Eq(e.Arrived, 5, "and five of them turned up");
+            TestKit.Eq(filled, 1, "the party is announced full, once");
+            TestKit.Eq(stops, 1, "and the spam stops");
+            TestKit.Eq(span, "80", "timed from START to the fifth arrival");
+            TestKit.Ok(e.PartyFull, "the round is over");
+
+            // "пати" is a request to be invited, like "+". It is in the log
+            // because a real buyer wrote it.
+            TestKit.Eq(Classifier.ByWords(v, null, "пати").Label, ChatLabel.Buy,
+                "\"пати\" is somebody asking to be let in");
+
+            // Leaving the hideout for the trial is not leaving the party: the
+            // client writes "has left the area" for the zone change, and the
+            // round must not re-open on it.
+            TestKit.Ok(e.PartyFull, "somebody walking out of the hideout does not re-open it");
+            TestKit.Eq(e.Arrived, 5, "nor change the count");
         }
 
         // The clock he reads under the feed: it starts with Start, ticks while
