@@ -221,6 +221,10 @@ namespace PoeChatMacro
         [DataMember] public string[] AnswerEn;
         [DataMember] public Vocabulary Words;
         [DataMember] public double AskPriceDiv = Classifier.OwnerPriceDiv;
+        // Inverted on purpose: an old profile deserializes every bool as
+        // false, and false must mean "follow the newest line", which is how
+        // the pane has always behaved.
+        [DataMember] public bool DecisionsNoFollow;
 
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
@@ -568,6 +572,8 @@ namespace PoeChatMacro
         private ShadInput inpQueue, inpPending;
         private Label lblCounters;
         private Label lblFill;
+        private ShadCheck chkFollow;
+        private bool followDecisions = true;
 
         // ---- the decision log, on the Basic tab. The log survives a theme switch
         // because it hangs off the form, not off a control, and it is not a setting:
@@ -995,7 +1001,9 @@ namespace PoeChatMacro
                 counter = numCounter.Value;
                 cyclesDone = 0;
                 sentTotal = 0;
-                UpdateStatus("Counters reset.");
+                lock (engineLock) { if (engine != null) engine.ClearQueue(); }
+                RefreshInvitePanes();
+                UpdateStatus("Counters reset, 'Waiting for a slot' cleared.");
             };
             pg.Controls.Add(btnReset);
 
@@ -1039,9 +1047,25 @@ namespace PoeChatMacro
             lblHealth.Font = Theme.FontMono;
             pg.Controls.Add(lblHealth);
 
+            chkFollow = new ShadCheck
+            {
+                Text = "Auto-scroll",
+                Location = new Point(372, decTop - 2),
+                Size = new Size(110, 22),
+                Checked = followDecisions
+            };
+            chkFollow.CheckedChanged += delegate
+            {
+                followDecisions = chkFollow.Checked;
+                // Ticking it again should take him to the newest line at once,
+                // not at whatever moment the next whisper happens to arrive.
+                if (followDecisions) ScrollDecisionsToEnd();
+            };
+            pg.Controls.Add(chkFollow);
+
             // How long the party took to fill, to the right of the help badge
             // so neither can run over the other.
-            lblFill = Ui.Small("", 372, decTop, Math.Max(120, w - 372), 18);
+            lblFill = Ui.Small("", 494, decTop, Math.Max(120, w - 494), 18);
             lblFill.Font = Theme.FontMono;
             lblFill.TextAlign = ContentAlignment.TopRight;
             pg.Controls.Add(lblFill);
@@ -1832,10 +1856,14 @@ namespace PoeChatMacro
                 BubbleWidth = 430,
                 Help =
                     "Покупатели, которые написали, когда пачка уже была полной.\r\n\r\n"
-                    + "Стоят в том порядке, в котором писали. Следующего программа позовёт, "
-                    + "как только освободится место: когда ты нажмёшь Start на новый круг или "
-                    + "поднимешь Party slots.\r\n\r\n"
-                    + "Никому из них ничего не отправлено - они не знают, что стоят в очереди."
+                    + "Это просто запись, а не очередь на инвайт: на новом круге "
+                    + "программа их НЕ зовёт. Круг достаётся тем, кто пишет сейчас, "
+                    + "а не тем, кто спрашивал полчаса назад и давно ушёл с другим.\r\n\r\n"
+                    + "Если кто-то из них всё ещё хочет - он напишет ещё раз и будет "
+                    + "позван как все, и тогда же пропадёт из этого списка. Позвать "
+                    + "любого из них руками тебе никто не мешает.\r\n\r\n"
+                    + "Никому из них ничего не отправлено - они не знают, что записаны. "
+                    + "Список хранит последние 60 ников и чистится кнопкой Reset counters."
             };
             pg.Controls.Add(helpQueue);
             helpQueue.BringToFront();
@@ -2299,6 +2327,37 @@ namespace PoeChatMacro
             DecisionLog.Append(DecisionLogDir, when, rendered);
         }
 
+        private const int EM_LINESCROLL = 0x00B6;
+        private const int EM_GETFIRSTVISIBLELINE = 0x00CE;
+
+        private static int FirstVisibleLine(TextBox box)
+        {
+            if (box == null || !box.IsHandleCreated) return 0;
+            return SendMessage(box.Handle, EM_GETFIRSTVISIBLELINE, 0, 0).ToInt32();
+        }
+
+        private static void ScrollLines(TextBox box, int lines)
+        {
+            if (box == null || !box.IsHandleCreated || lines == 0) return;
+            SendMessage(box.Handle, EM_LINESCROLL, 0, lines);
+        }
+
+        private bool FollowingDecisions()
+        {
+            return chkFollow != null && !chkFollow.IsDisposed
+                ? chkFollow.Checked : followDecisions;
+        }
+
+        // Newest line last, and no scrollbar to drag: park the caret at the end
+        // so the pane shows the bottom of the log.
+        private void ScrollDecisionsToEnd()
+        {
+            if (inpDecisions == null) return;
+            inpDecisions.Inner.SelectionStart = inpDecisions.Inner.TextLength;
+            inpDecisions.Inner.SelectionLength = 0;
+            inpDecisions.Inner.ScrollToCaret();
+        }
+
         private void RefreshDecisionPane()
         {
             if (inpDecisions == null || lblHealth == null) return;
@@ -2306,12 +2365,26 @@ namespace PoeChatMacro
             string text = decisions.Text;
             if (inpDecisions.Inner.Text != text)
             {
-                inpDecisions.Inner.Text = text;
-                // Newest line last, and no scrollbar to drag: park the caret at the
-                // end so the pane shows the bottom of the log.
-                inpDecisions.Inner.SelectionStart = inpDecisions.Inner.TextLength;
-                inpDecisions.Inner.SelectionLength = 0;
-                inpDecisions.Inner.ScrollToCaret();
+                if (FollowingDecisions())
+                {
+                    inpDecisions.Inner.Text = text;
+                    ScrollDecisionsToEnd();
+                }
+                else
+                {
+                    // Assigning Text scrolls the box back to the top, which
+                    // would throw him off the line he is reading. Remember
+                    // which line was at the top and put it back there.
+                    //
+                    // ScrollToCaret is no good here: it scrolls the minimum
+                    // needed, so if the caret is already on screen it does
+                    // nothing and the view stays at the top. EM_LINESCROLL
+                    // moves the view itself, by lines, which is exactly the
+                    // thing being restored.
+                    int first = FirstVisibleLine(inpDecisions.Inner);
+                    inpDecisions.Inner.Text = text;
+                    if (first > 0) ScrollLines(inpDecisions.Inner, first);
+                }
             }
 
             double fill;
@@ -2674,8 +2747,21 @@ namespace PoeChatMacro
 
             if (lblHealth != null)
             {
-                lblHealth.SetBounds(16, y, Math.Max(120, w - 40), 18);
-                if (helpDecisions != null) helpDecisions.Location = new Point(16 + w - 22, y);
+                // One row, four things, and the window is resizable: the badge
+                // is pinned right, the fill time sits to its left, the switch
+                // to the left of that, and the health line takes what is left.
+                int badgeX = 16 + w - 22;
+                if (helpDecisions != null) helpDecisions.Location = new Point(badgeX, y);
+
+                int fillRight = badgeX - 10;
+                int fillW = 170;
+                int chkW = 110;
+                if (lblFill != null) lblFill.SetBounds(fillRight - fillW, y, fillW, 18);
+                if (chkFollow != null)
+                    chkFollow.SetBounds(fillRight - fillW - 8 - chkW, y - 2, chkW, 22);
+
+                int healthW = (chkFollow != null ? chkFollow.Left : fillRight) - 16 - 10;
+                lblHealth.SetBounds(16, y, Math.Max(120, healthW), 18);
                 y += 20;
             }
             if (inpDecisions != null)
@@ -3371,6 +3457,7 @@ namespace PoeChatMacro
             apiOn = cfg.ApiOn;
             vocab = (cfg.Words == null ? new Vocabulary() : cfg.Words).Repaired();
             askPriceDiv = cfg.AskPriceDiv;
+            followDecisions = !cfg.DecisionsNoFollow;
 
             // Loading a profile used to set the live vocabulary but leave the
             // running engine holding the previous one, so a whisper was
@@ -3645,6 +3732,7 @@ namespace PoeChatMacro
                 ApiModel = apiModel,
                 ApiOn = apiOn,
                 Words = vocab,
+                DecisionsNoFollow = !FollowingDecisions(),
                 AskPriceDiv = askPriceDiv
             };
         }

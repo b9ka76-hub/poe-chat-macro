@@ -148,6 +148,9 @@ namespace PoeChatMacro
             // to join, not a question. Both spellings: he gets asked with the
             // typo as often as not.
             "актуал", "октуал", "в силе",
+            // Plain agreement to come along. "давай" was measured being read
+            // as junk and ignored.
+            "давай", "погнали", "поехали",
                 "готов", "ready", "запиши", "собираеш", "хочу",
                 // His advert asks buyers to link currency, so the link is the request.
                 "orb", "divine", "exalt", "annul", "дивайн"
@@ -782,6 +785,7 @@ namespace PoeChatMacro
             "место", "BUY",
             "есть ещё месть?", "BUY",
             "привет.ещё октуально?", "BUY",
+            "давай", "BUY",
             "на сехем", "BUY",
             "+ на сахем", "BUY",
             "хочу купить", "BUY",

@@ -130,6 +130,29 @@ requested chat channel because it is full.`, which is a different thing. A
 whisper is parsed first, so a buyer cannot stop the macro by typing the
 sentence at him.
 
+## "Waiting for a slot" is a record, not a queue
+
+Whoever writes while the party is full is written down there and **never
+invited automatically** - not when the next round opens, not when the slot
+count goes up. A round belongs to whoever is asking now; inviting somebody who
+asked half an hour ago would spend a slot on a player who has long since gone
+with somebody else.
+
+If one of them still wants in he writes again and is invited like anybody
+else, and comes off the list at that moment. The list holds the last 60 names
+and is cleared by **Reset counters**.
+
+## Following the decision feed
+
+The feed scrolls to the newest line by default. Untick **Auto-scroll** beside
+its caption to read something further up without being pulled back down on
+every whisper; ticking it again jumps to the newest line at once. The position
+is restored with `EM_LINESCROLL` rather than `ScrollToCaret`, which scrolls the
+minimum needed and therefore does nothing when the caret is already on screen.
+The switch travels in the profile, inverted (`DecisionsNoFollow`), because a
+profile written before it deserializes every bool as false and false has to
+mean "follow".
+
 ## Context window
 
 A whisper is classified together with what the same person wrote in the last

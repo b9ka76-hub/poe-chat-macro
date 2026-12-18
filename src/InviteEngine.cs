@@ -84,6 +84,10 @@ namespace PoeChatMacro
         private DateTime _roundStart = DateTime.MinValue;
         public int Arrived;
         public readonly List<string> Queue = new List<string>();
+
+        // The record is bounded: an evening of a full party must not turn
+        // into an ever-growing list on a thread nobody is watching.
+        public const int QueueCap = 60;
         // Raw whispers the owner has to deal with himself, as "name: text".
         public readonly List<string> Pending = new List<string>();
 
@@ -191,15 +195,14 @@ namespace PoeChatMacro
             return acts;
         }
 
+        // Deliberately empty. "Waiting for a slot" is a record of who asked
+        // while the party was full, not a plan: inviting those names when the
+        // next round opens would spend his five slots on people who asked
+        // half an hour ago and have long since gone with somebody else. If
+        // one of them still wants in, he writes again and is invited like
+        // anybody else - and then he comes off the list.
         private void DrainInto(List<InviteAction> acts, DateTime now)
         {
-            while (!PartyFull && Queue.Count > 0 && InvitesSent < _cfg.Slots)
-            {
-                string name = Queue[0];
-                Queue.RemoveAt(0);
-                if (Has(_invited, name)) continue;
-                SendInvite(name, acts, now);
-            }
         }
 
         private void OnWhisper(ChatLine line, DateTime now, List<InviteAction> acts)
@@ -223,10 +226,11 @@ namespace PoeChatMacro
             if (v.Label != ChatLabel.Buy) return;        // haggle, thanks, junk: silence
 
             // Review Focus 4: the same person writing '+' twenty times is one
-            // invite, and the repeats never enter the queue, so they cannot
-            // eat the five slots.
+            // invite. Remember() keeps the list free of duplicates, so the
+            // repeats cost nothing - and being on that list must NOT silence
+            // him: it is a record of an old request, and asking again in a
+            // round with room is a new one.
             if (Has(_invited, name)) return;
-            if (Has(Queue, name)) return;
 
             // Re-invite at most twice in a row; after that the owner decides.
             if (Same(_lastInvited, name) && _streak >= InviteConfig.ReinviteCap)
@@ -235,13 +239,30 @@ namespace PoeChatMacro
                 return;
             }
 
-            if (PartyFull) Queue.Add(name);          // he is kept for the next round
-            else if (InvitesSent < _cfg.Slots) SendInvite(name, acts, now);
-            else Queue.Add(name);
+            if (PartyFull || InvitesSent >= _cfg.Slots) Remember(name);
+            else SendInvite(name, acts, now);
+        }
+
+        // Writes a name onto "Waiting for a slot", newest last, without
+        // duplicates and without growing for ever.
+        private void Remember(string name)
+        {
+            Remove(Queue, name);
+            Queue.Add(name);
+            if (Queue.Count > QueueCap) Queue.RemoveRange(0, Queue.Count - QueueCap);
+        }
+
+        public void ClearQueue()
+        {
+            Queue.Clear();
         }
 
         private void SendInvite(string name, List<InviteAction> acts, DateTime now)
         {
+            // Somebody who was written down and asked again is being dealt
+            // with now, so he leaves the list.
+            Remove(Queue, name);
+
             if (Same(_lastInvited, name)) _streak++;
             else { _lastInvited = name; _streak = 1; }
 

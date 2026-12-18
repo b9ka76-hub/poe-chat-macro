@@ -112,19 +112,44 @@ namespace PoeChatMacro
             TestKit.Eq(e.InvitesSent, 5, "and the counter stays at the cap");
         }
 
+        // "Waiting for a slot" is a record, not a plan. Whoever wrote while
+        // the party was full is written down and never invited behind his
+        // back - the next round is for whoever is asking NOW, and he decides
+        // himself whether to go back to anybody on that list.
         private static void QueueAndNewRound()
         {
             InviteEngine e = New(Cfg());
             for (int i = 0; i < 7; i++) Say(e, "@From Nick" + i + ": +");
             TestKit.Eq(e.InvitesSent, 5, "five invited");
-            TestKit.Eq(e.Queue.Count, 2, "two waiting");
+            TestKit.Eq(e.Queue.Count, 2, "two written down");
 
             e.NewRound();
             TestKit.Eq(e.InvitesSent, 0, "NewRound clears the invite counter");
+            TestKit.Eq(e.Queue.Count, 2, "the names stay on the list");
+
             List<InviteAction> drained = e.Drain(T0);
-            TestKit.Eq(Count(drained, ActionKind.Invite), 2, "and the queue drains into the new round");
-            TestKit.Eq(e.Queue.Count, 0, "leaving the queue empty");
-            TestKit.Eq(e.InvitesSent, 2, "the drained invites are counted");
+            TestKit.Eq(Count(drained, ActionKind.Invite), 0, "and nobody is invited from it");
+            TestKit.Eq(e.InvitesSent, 0, "so the new round starts empty");
+
+            // The first person to write in the new round is invited normally,
+            // and somebody already on the list is invited if he asks again.
+            TestKit.Eq(Count(Say(e, "@From Fresh: +"), ActionKind.Invite), 1,
+                "a new request is invited as usual");
+            TestKit.Eq(Count(Say(e, "@From Nick5: +"), ActionKind.Invite), 1,
+                "and so is somebody from the list who asks again");
+            TestKit.Eq(e.Queue.Count, 1, "who then comes off the list");
+
+            // The list does not grow without end.
+            InviteEngine big = New(Cfg());
+            for (int i = 0; i < InviteEngine.QueueCap + 20; i++)
+                Say(big, "@From Guy" + i + ": +");
+            TestKit.Eq(big.Queue.Count, InviteEngine.QueueCap, "the list is capped");
+            TestKit.Eq(big.Queue[big.Queue.Count - 1], "Guy" + (InviteEngine.QueueCap + 19),
+                "and keeps the most recent");
+
+            // He can wipe it himself.
+            e.ClearQueue();
+            TestKit.Eq(e.Queue.Count, 0, "and he can clear it");
         }
 
         private static void ArrivalsGateNothing()

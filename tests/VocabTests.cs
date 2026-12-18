@@ -338,11 +338,13 @@ namespace PoeChatMacro
             // Pressing Start is what re-arms it.
             e.NewRound();
             TestKit.Ok(!e.PartyFull, "a new round clears it");
-            // C wrote while the party was full, so he kept his place in the
-            // queue and is invited first when the next round opens.
+            // C wrote while the party was full. He is on the list, but the
+            // new round does not invite him behind his back - only whoever
+            // asks now.
             List<InviteAction> reopened = e.Feed(ChatLog.Parse("@From E: +"), t0.AddMinutes(10));
-            TestKit.Eq(Count(reopened, ActionKind.Invite), 2, "inviting works again");
-            TestKit.Eq(reopened[0].Name, "C", "and the one who waited goes first");
+            TestKit.Eq(Count(reopened, ActionKind.Invite), 1, "only the one who asked now is invited");
+            TestKit.Eq(reopened[0].Name, "E", "and it is him");
+            TestKit.Ok(e.Queue.Contains("C"), "C stays on the list for him to decide about");
         }
 
         private static void FillTimer()

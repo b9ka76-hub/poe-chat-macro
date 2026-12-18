@@ -58,6 +58,7 @@ namespace PoeChatMacro
             DecisionFileSurvivesABadFolder();
             DecisionActionText();
             UpdateButtonIsWired();
+            AutoScrollSurvives();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -639,6 +640,42 @@ namespace PoeChatMacro
                 "the build carries a real version");
 
             f.Dispose();
+        }
+
+        // A new control that CaptureSettings does not read is lost silently on
+        // the next theme toggle, which rebuilds the whole form from it.
+        private static void AutoScrollSurvives()
+        {
+            TestKit.Suite("Auto-scroll switch");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ShadCheck box = (ShadCheck)F(f, "chkFollow");
+                TestKit.Ok(box != null, "the switch exists");
+                TestKit.Ok(box.Checked, "and follows the newest line by default");
+
+                box.Checked = false;
+
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.DecisionsNoFollow, true, "CaptureSettings carries it");
+
+                Call(f, "BuildUi", snap);
+                TestKit.Eq(F(f, "followDecisions"), false, "a rebuilt form keeps it off");
+                TestKit.Eq(((ShadCheck)F(f, "chkFollow")).Checked, false, "and the box shows it");
+
+                // Through the profile file, where an old profile has no such
+                // member at all and must come back following.
+                Settings back = Reserialize(snap);
+                back.NormaliseInvite();
+                TestKit.Eq(back.DecisionsNoFollow, true, "the profile keeps it off");
+
+                Settings old = Reserialize(new Settings());
+                old.NormaliseInvite();
+                TestKit.Eq(old.DecisionsNoFollow, false,
+                    "a profile that predates the switch follows, as it always did");
+            }
+            finally { f.Dispose(); }
         }
 
         private static void StopKeepsTheWatcherSwitch()

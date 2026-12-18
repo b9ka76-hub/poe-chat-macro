@@ -57,6 +57,13 @@ namespace PoeChatMacro
             Buy("привет.ещё октуально?");
             Buy("актуально");
             Buy("предложение ещё в силе?");
+            // Measured misread: "давай" was labelled JUNK and ignored. It is
+            // the plainest yes there is.
+            Buy("давай");
+            Buy("ну давай");
+            Buy("давайте");
+            Buy("погнали");
+            Buy("поехали");
 
             // --- QUESTION: answered from the owner's own text, never invited -
             Question("44 уровнем можно идти?", "level");
