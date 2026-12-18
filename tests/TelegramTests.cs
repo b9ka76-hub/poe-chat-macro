@@ -1,4 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Threading;
 
 namespace PoeChatMacro
 {
@@ -14,6 +19,104 @@ namespace PoeChatMacro
             ChatIdOutOfUpdates();
             Refusals();
             Memo();
+            OverTheWire();
+        }
+
+        // The real sockets, minus Telegram's authorization: a local listener
+        // answers exactly as Telegram does, and the program's own Send and
+        // FindChat talk to it. Everything between the button and the wire is
+        // under test here - the POST, the form body, the UTF-8, the JSON
+        // coming back - which is everything the owner's token cannot be used
+        // to check for him in advance.
+        private static void OverTheWire()
+        {
+            TestKit.Suite("Telegram: over the wire");
+
+            string prefix = "http://127.0.0.1:8781/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var seen = new List<string>();
+            var stop = new ManualResetEvent(false);
+            var serve = new Thread(delegate()
+            {
+                while (!stop.WaitOne(0))
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+
+                    string path = ctx.Request.Url.AbsolutePath;
+                    string body = "";
+                    if (ctx.Request.HasEntityBody)
+                        using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                            body = r.ReadToEnd();
+                    lock (seen) seen.Add(path + "|" + body);
+
+                    string answer;
+                    if (path.EndsWith("/getUpdates"))
+                        answer = "{\"ok\":true,\"result\":[{\"update_id\":9,\"message\":{"
+                            + "\"chat\":{\"id\":424242,\"type\":\"private\"},\"text\":\"привет\"}}]}";
+                    else if (path.EndsWith("/badtoken/sendMessage"))
+                    {
+                        ctx.Response.StatusCode = 401;
+                        answer = "{\"ok\":false,\"error_code\":401,\"description\":\"Unauthorized\"}";
+                    }
+                    else
+                        answer = "{\"ok\":true,\"result\":{\"message_id\":5}}";
+
+                    byte[] data = Encoding.UTF8.GetBytes(answer);
+                    ctx.Response.ContentType = "application/json";
+                    ctx.Response.ContentLength64 = data.Length;
+                    ctx.Response.OutputStream.Write(data, 0, data.Length);
+                    ctx.Response.OutputStream.Close();
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            try
+            {
+                string err;
+
+                // The whole send path, for real.
+                bool ok = Tg.Send("123:ABC", "424242", Tg.Filled(72.0), 5000, out err);
+                TestKit.Ok(ok, "a message goes out and comes back accepted, error='" + err + "'");
+
+                string last;
+                lock (seen) last = seen[seen.Count - 1];
+                TestKit.Ok(last.StartsWith("/123:ABC/sendMessage"),
+                    "it posted to sendMessage with the token in the path, got " + last);
+                TestKit.Ok(last.IndexOf("chat_id=424242") >= 0, "with the chat id in the body");
+                TestKit.Ok(last.IndexOf(Uri.EscapeDataString("Пати собрана за 1:12")) >= 0,
+                    "and the Cyrillic line intact over the wire");
+
+                // The button's path: ask who wrote, then write back.
+                Tg.Chat = "";
+                TestKit.Ok(Tg.FindChat("123:ABC", 5000, out err),
+                    "Find my chat reaches getUpdates, error='" + err + "'");
+                TestKit.Eq(Tg.Chat, "424242", "and keeps the chat it found");
+
+                // A refused token, over the same wire: an error, not a throw.
+                ok = Tg.Send("badtoken", "424242", "hi", 5000, out err);
+                TestKit.Ok(!ok, "a 401 is a failure");
+                TestKit.Eq(err, "Unauthorized", "and the reason is Telegram's own word for it");
+            }
+            finally
+            {
+                Tg.Api = was;
+                stop.Set();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
         }
 
         private static void Wording()

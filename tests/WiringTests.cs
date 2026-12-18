@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections;
+using System.Net;
+using System.Text;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -66,6 +68,7 @@ namespace PoeChatMacro
             RunClockIsWired();
             GameFullSwitchIsWired();
             TelegramIsWired();
+            PartyFullReachesTelegram();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -712,6 +715,97 @@ namespace PoeChatMacro
         // program found have to survive a theme switch, and the button must
         // refuse politely with no token rather than calling Telegram with one
         // that is empty.
+        // The whole chain, for real: a buyer writes "+", the party fills, the
+        // engine announces it, the form sends - and a socket on this machine
+        // receives the line that would have gone to his phone. The only link
+        // this cannot cover is Telegram's own authorization, which his token
+        // exercises the first time he presses the button.
+        private static void PartyFullReachesTelegram()
+        {
+            TestKit.Suite("A full party reaches Telegram");
+
+            string prefix = "http://127.0.0.1:8782/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            string got = null;
+            var arrived = new ManualResetEvent(false);
+            var serve = new Thread(delegate()
+            {
+                HttpListenerContext ctx;
+                try { ctx = listener.GetContext(); }
+                catch (Exception) { return; }
+                using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                    got = ctx.Request.Url.AbsolutePath + "|" + r.ReadToEnd();
+                byte[] data = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":1}}");
+                ctx.Response.ContentLength64 = data.Length;
+                ctx.Response.OutputStream.Write(data, 0, data.Length);
+                ctx.Response.OutputStream.Close();
+                arrived.Set();
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgOn", true);
+                SetF(f, "tgToken", "123:ABC");
+                SetF(f, "tgChat", "424242");
+
+                // The engine decides the party is full, exactly as it does in a run.
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 2;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+                e.NewRound(t0);
+                e.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(5));
+                List<InviteAction> acts = e.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(72));
+
+                bool announced = false;
+                for (int i = 0; i < acts.Count; i++)
+                {
+                    if (acts[i].Kind != ActionKind.PartyFilled) continue;
+                    announced = true;
+                    Call(f, "AnnouncePartyFull", acts[i].Text);
+                }
+                TestKit.Ok(announced, "the engine announced the full party");
+
+                TestKit.Ok(arrived.WaitOne(8000), "and a message reached the wire");
+                TestKit.Ok(got != null && got.StartsWith("/123:ABC/sendMessage"),
+                    "addressed with his token, got " + got);
+                TestKit.Ok(got != null && got.IndexOf("chat_id=424242") >= 0,
+                    "to the chat the button found");
+                TestKit.Ok(got != null
+                        && got.IndexOf(Uri.EscapeDataString("Пати собрана за 1:12")) >= 0,
+                    "saying how long it took, got " + got);
+                // He said no names: the two buyers who filled the party are A
+                // and B, and neither may appear in what went out.
+                string sent = got == null ? "" : got.Substring(got.IndexOf("text=") + 5);
+                TestKit.Ok(sent.IndexOf("%40") < 0, "no @ in the message");
+                TestKit.Eq(Uri.UnescapeDataString(sent.Replace("&disable_notification=false", "")),
+                    "Пати собрана за 1:12", "and the message is that line and nothing else");
+            }
+            finally
+            {
+                Tg.Api = was;
+                f.Dispose();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
+        }
+
         private static Panel adv0(Form f) { return (Panel)F(f, "pageAdvanced"); }
 
         private static void TelegramIsWired()

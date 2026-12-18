@@ -18,7 +18,10 @@ namespace PoeChatMacro
     // request the gateway already makes.
     internal static class Tg
     {
-        public const string Api = "https://api.telegram.org/bot";
+        // Telegram's own address. A field, not a const, so the suite can point
+        // the whole path at a local listener and exercise the real sockets;
+        // nothing in the program ever writes to it.
+        public static string Api = "https://api.telegram.org/bot";
         public const int TimeoutMs = 8000;
 
         // The memo behind the "Как настроить" button. It lives here, next to
