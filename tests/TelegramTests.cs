@@ -20,6 +20,8 @@ namespace PoeChatMacro
             Refusals();
             Memo();
             OverTheWire();
+            StatusText();
+            EditAndDelete();
         }
 
         // The real sockets, minus Telegram's authorization: a local listener
@@ -119,6 +121,64 @@ namespace PoeChatMacro
             }
         }
 
+        // The round message he actually reads. The trap is the slot count: with
+        // "full party = only the game says so" on, invites legitimately go past
+        // it, and "Позвано: 6 из 5" reads as a bug.
+        private static void StatusText()
+        {
+            TestKit.Suite("Telegram: the round message");
+
+            string s = Tg.Status(252.0, true, false, 3, 5, 2, false);
+            TestKit.Eq(s, "Круг идёт 4:12\r\nПозвано: 3 из 5, в пати: 2",
+                "a running round reads as time and counts");
+
+            TestKit.Eq(Tg.Status(252.0, true, false, 6, 5, 4, true),
+                "Круг идёт 4:12\r\nПозвано: 6, в пати: 4",
+                "with the game deciding, the slot count is left out");
+
+            TestKit.Eq(Tg.Status(72.0, false, true, 5, 5, 5, false),
+                "Пати собрана за 1:12\r\nПозвано: 5 из 5, в пати: 5",
+                "a full party reads as the result");
+
+            TestKit.Eq(Tg.Status(252.0, false, false, 3, 5, 1, false),
+                "Круг остановлен, шёл 4:12\r\nПозвано: 3 из 5, в пати: 1",
+                "a stopped round says it stopped");
+
+            TestKit.Eq(Tg.Status(-1.0, false, false, 0, 5, 0, false),
+                "Круг не начат",
+                "and before the first START there is nothing to report");
+
+            TestKit.Ok(Tg.Status(252.0, true, false, 3, 5, 2, false).IndexOf("@") < 0,
+                "still no names anywhere in it");
+        }
+
+        // Editing and deleting, including the two answers that are not errors
+        // worth bothering him with: a message he deleted by hand, and one too
+        // old for a bot to delete.
+        private static void EditAndDelete()
+        {
+            TestKit.Suite("Telegram: editing and deleting");
+
+            string err;
+            TestKit.Ok(!Tg.Edit("", "55", 7, "x", 1000, out err), "no token, no edit");
+            TestKit.Ok(!Tg.Edit("123:ABC", "55", 0, "x", 1000, out err),
+                "and nothing to edit without a message id");
+            TestKit.Ok(!Tg.Delete("123:ABC", "55", 0, 1000, out err),
+                "nor anything to delete");
+
+            TestKit.Eq(Tg.IdFrom("{\"ok\":true,\"result\":{\"message_id\":4242,\"date\":1}}"), 4242,
+                "a sent message reports its id");
+            TestKit.Eq(Tg.IdFrom("{\"ok\":true,\"result\":true}"), 0,
+                "a reply with no id reports none");
+            TestKit.Eq(Tg.IdFrom(null), 0, "and so does no reply at all");
+
+            TestKit.Ok(Tg.Gone("Bad Request: message to edit not found"),
+                "a message he deleted by hand is gone, not broken");
+            TestKit.Ok(Tg.Gone("Bad Request: message to delete not found"),
+                "and so is one already deleted");
+            TestKit.Ok(!Tg.Gone("Unauthorized"), "a bad token is not that");
+        }
+
         private static void Wording()
         {
             TestKit.Suite("Telegram: the message");
@@ -142,8 +202,18 @@ namespace PoeChatMacro
 
             // The body is form-encoded, so a message with spaces and Cyrillic
             // has to survive the trip.
-            string body = Tg.SendBody("55", "Пати собрана за 1:12");
+            string body = Tg.SendBody("55", "Пати собрана за 1:12", false);
             TestKit.Ok(body.IndexOf("chat_id=55") >= 0, "the chat id is in the body");
+            TestKit.Ok(body.IndexOf("disable_notification=false") >= 0,
+                "the full-party push is the one that buzzes");
+
+            // The round message is supposed to be silent. Editing never
+            // notifies, but CREATING it does unless this says otherwise - and
+            // it is created on the first round and again whenever he deletes
+            // it by hand.
+            TestKit.Ok(Tg.SendBody("55", "Круг идёт 0:30", true)
+                    .IndexOf("disable_notification=true") >= 0,
+                "and the round message asks for no notification at all");
             TestKit.Ok(body.IndexOf(" ") < 0, "and nothing is left unescaped");
             TestKit.Ok(body.IndexOf("%D0%9F") >= 0, "Cyrillic is percent-encoded, not mangled");
         }

@@ -53,6 +53,10 @@ namespace PoeChatMacro
             + "- \"напиши боту любое сообщение\" - пропущен шаг 3;\r\n"
             + "- сообщение не ушло во время забега - причина будет в ленте "
             + "решений на вкладке Basic.\r\n\r\n"
+            + "В чате бота всегда не больше двух сообщений: одно про круг, "
+            + "оно правится на месте и молчит, и одно про собранную пати - "
+            + "вот оно и приходит уведомлением, а на следующем START "
+            + "удаляется.\r\n\r\n"
             + "Токен лежит в poe-chat-macro.json рядом с ключом gateway. "
             + "Обновление этот файл не трогает, так что настраивать заново "
             + "после апдейта не нужно.";
@@ -61,10 +65,40 @@ namespace PoeChatMacro
         // nicknames - so this is deliberately one line.
         public static string Filled(double seconds)
         {
+            return "Пати собрана за " + Mmss(seconds);
+        }
+
+        // The round message: one line on where the round stands, one on the
+        // counts. Built here, next to everything else that goes over the wire,
+        // so the suite can hold it to its wording.
+        //
+        // onlyGameFull leaves the slot count out, because in that mode it
+        // stops nothing and "Позвано: 6 из 5" reads as a bug rather than as
+        // the owner's own setting.
+        public static string Status(double seconds, bool running, bool partyFull,
+                                    int invited, int slots, int arrived, bool onlyGameFull)
+        {
+            if (seconds < 0 && !running) return "Круг не начат";
+
+            string head;
+            if (partyFull) head = Filled(seconds);
+            else if (running) head = "Круг идёт " + Mmss(seconds);
+            else head = "Круг остановлен, шёл " + Mmss(seconds);
+
+            string count = onlyGameFull
+                ? "Позвано: " + invited.ToString(CultureInfo.InvariantCulture)
+                : "Позвано: " + invited.ToString(CultureInfo.InvariantCulture)
+                    + " из " + slots.ToString(CultureInfo.InvariantCulture);
+
+            return head + "\r\n" + count
+                + ", в пати: " + arrived.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static string Mmss(double seconds)
+        {
             int total = (int)Math.Round(seconds);
             if (total < 0) total = 0;
-            return "Пати собрана за "
-                + (total / 60).ToString(CultureInfo.InvariantCulture) + ":"
+            return (total / 60).ToString(CultureInfo.InvariantCulture) + ":"
                 + (total % 60).ToString("00", CultureInfo.InvariantCulture);
         }
 
@@ -78,31 +112,143 @@ namespace PoeChatMacro
             return Api + Trim(token) + "/getUpdates";
         }
 
-        public static string SendBody(string chat, string text)
+        public static string EditUrl(string token)
+        {
+            return Api + Trim(token) + "/editMessageText";
+        }
+
+        public static string DeleteUrl(string token)
+        {
+            return Api + Trim(token) + "/deleteMessage";
+        }
+
+        // silent is for the round message: an edit never notifies, but
+        // CREATING it does, and it is created on the first round and again
+        // whenever he deletes it by hand. Only the full-party push is meant to
+        // reach his phone.
+        public static string SendBody(string chat, string text, bool silent)
         {
             return "chat_id=" + Uri.EscapeDataString(Trim(chat))
                 + "&text=" + Uri.EscapeDataString(text == null ? "" : text)
-                + "&disable_notification=false";
+                + "&disable_notification=" + (silent ? "true" : "false");
         }
 
         // Sends one message. False means it did not go out, and error says why
         // in the owner's own language.
         public static bool Send(string token, string chat, string text, int timeoutMs, out string error)
         {
+            int ignored;
+            return Send(token, chat, text, timeoutMs, false, out ignored, out error);
+        }
+
+        public static bool Send(string token, string chat, string text, int timeoutMs,
+                                out int messageId, out string error)
+        {
+            return Send(token, chat, text, timeoutMs, false, out messageId, out error);
+        }
+
+        // id comes back through the caller's own variable, never through a
+        // shared field: two sends can be in the air at once (the round message
+        // and the full-party push), and a static would let them swap ids - the
+        // round edits would then rewrite the push and the next round would
+        // delete the wrong message.
+        public static bool Send(string token, string chat, string text, int timeoutMs,
+                                bool silent, out int messageId, out string error)
+        {
+            messageId = 0;
             error = "";
             if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
             if (Trim(chat).Length == 0) { error = "не найден чат - нажми \"Найти мой чат\""; return false; }
             if (text == null || text.Trim().Length == 0) { error = "пустое сообщение"; return false; }
 
-            string answer = Post(SendUrl(token), SendBody(chat, text), timeoutMs, out error);
+            string answer = Post(SendUrl(token), SendBody(chat, text, silent), timeoutMs, out error);
             if (answer == null) return false;
             if (!Ok(answer))
             {
                 error = Description(answer);
                 return false;
             }
+            messageId = IdFrom(answer);
             return true;
         }
+
+        // Rewrites the round message in place. Silent for the owner: an edit
+        // raises no notification, which is the whole reason it is an edit.
+        public static bool Edit(string token, string chat, int messageId, string text,
+                                int timeoutMs, out string error)
+        {
+            error = "";
+            if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
+            if (Trim(chat).Length == 0) { error = "не найден чат"; return false; }
+            if (messageId <= 0) { error = "нечего править"; return false; }
+            if (text == null || text.Trim().Length == 0) { error = "пустое сообщение"; return false; }
+
+            string body = "chat_id=" + Uri.EscapeDataString(Trim(chat))
+                + "&message_id=" + messageId.ToString(CultureInfo.InvariantCulture)
+                + "&text=" + Uri.EscapeDataString(text);
+            string answer = Post(EditUrl(token), body, timeoutMs, out error);
+            if (answer == null) return false;
+            if (!Ok(answer)) { error = Description(answer); return false; }
+            return true;
+        }
+
+        // Takes the full-party message away when the next round starts. A bot
+        // may only delete its own message for 48 hours, so a round two days
+        // later simply leaves it - see Gone().
+        public static bool Delete(string token, string chat, int messageId,
+                                  int timeoutMs, out string error)
+        {
+            error = "";
+            if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
+            if (Trim(chat).Length == 0) { error = "не найден чат"; return false; }
+            if (messageId <= 0) { error = "нечего удалять"; return false; }
+
+            string body = "chat_id=" + Uri.EscapeDataString(Trim(chat))
+                + "&message_id=" + messageId.ToString(CultureInfo.InvariantCulture);
+            string answer = Post(DeleteUrl(token), body, timeoutMs, out error);
+            if (answer == null) return false;
+            if (!Ok(answer)) { error = Description(answer); return false; }
+            return true;
+        }
+
+        // The message is not there any more - he deleted it by hand, or it is
+        // older than the 48 hours a bot may reach back. Not worth telling him
+        // about: the program just starts a new one.
+        public static bool Gone(string error)
+        {
+            if (string.IsNullOrEmpty(error)) return false;
+            return error.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0
+                || error.IndexOf("message to delete", StringComparison.OrdinalIgnoreCase) >= 0
+                || error.IndexOf("message can't be deleted", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // Telegram refuses an edit that would change nothing. After a restart
+        // the program does not remember what it last wrote, so it will ask for
+        // exactly that - and being told "no change" means the message already
+        // says the right thing.
+        public static bool Unchanged(string error)
+        {
+            if (string.IsNullOrEmpty(error)) return false;
+            return error.IndexOf("not modified", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // The id Telegram reports for a message it just accepted.
+        public static int IdFrom(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return 0;
+            const string key = "\"message_id\":";
+            string flat = json.Replace(" ", "");
+            int at = flat.IndexOf(key, StringComparison.Ordinal);
+            if (at < 0) return 0;
+            int i = at + key.Length;
+            var sb = new StringBuilder();
+            while (i < flat.Length && flat[i] >= '0' && flat[i] <= '9') { sb.Append(flat[i]); i++; }
+            int id;
+            if (!int.TryParse(sb.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out id))
+                return 0;
+            return id;
+        }
+
 
         // Finds the chat to write to: whoever wrote to the bot last. That is
         // him, because he was just told to write to it - which is cheaper than

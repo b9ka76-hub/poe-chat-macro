@@ -69,6 +69,11 @@ namespace PoeChatMacro
             GameFullSwitchIsWired();
             TelegramIsWired();
             PartyFullReachesTelegram();
+            TwoMessagesAtMost();
+            TheLastWordWins();
+            NeverASecondRoundMessage();
+            APushFromAFinishedRoundIsTakenAway();
+            ProfileIdsDoNotClobberLiveOnes();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -734,20 +739,31 @@ namespace PoeChatMacro
                 return;
             }
 
+            // The round message is rewritten first and the push follows, so
+            // the listener has to take more than one request and the test
+            // looks for the one that matters.
             string got = null;
             var arrived = new ManualResetEvent(false);
             var serve = new Thread(delegate()
             {
-                HttpListenerContext ctx;
-                try { ctx = listener.GetContext(); }
-                catch (Exception) { return; }
-                using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
-                    got = ctx.Request.Url.AbsolutePath + "|" + r.ReadToEnd();
-                byte[] data = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":1}}");
-                ctx.Response.ContentLength64 = data.Length;
-                ctx.Response.OutputStream.Write(data, 0, data.Length);
-                ctx.Response.OutputStream.Close();
-                arrived.Set();
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    string one;
+                    using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                        one = ctx.Request.Url.AbsolutePath + "|" + r.ReadToEnd();
+                    byte[] data = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":1}}");
+                    ctx.Response.ContentLength64 = data.Length;
+                    ctx.Response.OutputStream.Write(data, 0, data.Length);
+                    ctx.Response.OutputStream.Close();
+                    if (one.IndexOf(Uri.EscapeDataString("Пати собрана за")) >= 0)
+                    {
+                        got = one;
+                        arrived.Set();
+                    }
+                }
             });
             serve.IsBackground = true;
             serve.Start();
@@ -804,6 +820,421 @@ namespace PoeChatMacro
                 try { listener.Stop(); } catch (Exception) { }
                 try { listener.Close(); } catch (Exception) { }
             }
+        }
+
+        // The whole point of the scheme: never more than two messages in that
+        // chat. A new round takes the last push away and rewrites the round
+        // message in place - it must not send a third.
+        private static void TwoMessagesAtMost()
+        {
+            TestKit.Suite("Telegram: two messages at most");
+
+            string prefix = "http://127.0.0.1:8783/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var seen = new List<string>();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    string one;
+                    using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                        one = ctx.Request.Url.AbsolutePath + "|" + r.ReadToEnd();
+                    lock (seen) seen.Add(one);
+                    byte[] data = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":77}}");
+                    try
+                    {
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgOn", true);
+                SetF(f, "tgToken", "123:ABC");
+                SetF(f, "tgChat", "424242");
+                SetF(f, "tgStatusId", 10);
+                SetF(f, "tgFullId", 20);
+
+                Call(f, "TgNewRound");
+
+                // Both calls are made on their own threads; wait for them to
+                // show up rather than for a fixed time.
+                bool deleted = false, edited = false;
+                for (int i = 0; i < 80 && !(deleted && edited); i++)
+                {
+                    lock (seen)
+                        for (int k = 0; k < seen.Count; k++)
+                        {
+                            if (seen[k].StartsWith("/123:ABC/deleteMessage")
+                                && seen[k].IndexOf("message_id=20") >= 0) deleted = true;
+                            if (seen[k].StartsWith("/123:ABC/editMessageText")
+                                && seen[k].IndexOf("message_id=10") >= 0) edited = true;
+                        }
+                    if (!(deleted && edited)) Thread.Sleep(100);
+                }
+
+                TestKit.Ok(deleted, "the last round's push is deleted");
+                TestKit.Ok(edited, "and the round message is rewritten, not re-sent");
+
+                int sends = 0;
+                lock (seen)
+                    for (int k = 0; k < seen.Count; k++)
+                        if (seen[k].StartsWith("/123:ABC/sendMessage")) sends++;
+                TestKit.Eq(sends, 0, "nothing new is sent, so the chat still holds two");
+                TestKit.Eq(F(f, "tgFullId"), 0, "and the push is forgotten once taken away");
+            }
+            finally
+            {
+                Tg.Api = was;
+                f.Dispose();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
+        }
+
+        // The round message must end up saying the last thing that happened,
+        // whatever the network was doing at the time. The dangerous moment is
+        // the party filling while an edit from the ticker is still in flight:
+        // if that push is simply dropped, the message he reads is frozen on
+        // "Круг идёт" until the next round and the whole feature lies to him.
+        private static void TheLastWordWins()
+        {
+            TestKit.Suite("Telegram: the last word wins");
+
+            string prefix = "http://127.0.0.1:8784/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var seen = new List<string>();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    string one;
+                    using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                        one = Uri.UnescapeDataString(r.ReadToEnd());
+                    lock (seen) seen.Add(one);
+                    // Slow, like a phone network on a bad evening.
+                    Thread.Sleep(700);
+                    byte[] data = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":31}}");
+                    try
+                    {
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgOn", true);
+                SetF(f, "tgToken", "123:ABC");
+                SetF(f, "tgChat", "424242");
+                SetF(f, "tgStatusId", 31);
+
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 2;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                e.NewRound(DateTime.UtcNow.AddSeconds(-30));
+                SetF(f, "engine", e);
+
+                // The ticker rewrites the round message; the request is now in
+                // flight and the listener is sitting on it.
+                Call(f, "TgPushRound", false);
+                Thread.Sleep(150);
+
+                // The party fills right then.
+                e.Feed(ChatLog.Parse("@From A: +"), DateTime.UtcNow);
+                e.Feed(ChatLog.Parse("@From B: +"), DateTime.UtcNow);
+                Call(f, "TgPushRound", true);
+
+                // Whatever the order, the last thing on the wire must be the
+                // full party.
+                string last = "";
+                for (int i = 0; i < 60; i++)
+                {
+                    lock (seen) if (seen.Count > 0) last = seen[seen.Count - 1];
+                    if (last.IndexOf("Пати собрана") >= 0) break;
+                    Thread.Sleep(100);
+                }
+                TestKit.Ok(last.IndexOf("Пати собрана") >= 0,
+                    "the full party is what the message ends up saying, got '" + last + "'");
+            }
+            finally
+            {
+                Tg.Api = was;
+                f.Dispose();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
+        }
+
+        // Review finding: the id of a round message the program has just
+        // created only reaches tgStatusId through BeginInvoke. If the sender
+        // needs to write again before the UI thread has run, it reads 0 and
+        // sends a SECOND round message - which nothing can ever edit or
+        // delete, and the chat is three messages deep for good.
+        private static void NeverASecondRoundMessage()
+        {
+            TestKit.Suite("Telegram: never a second round message");
+
+            string prefix = "http://127.0.0.1:8785/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var seen = new List<string>();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    string one;
+                    using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                        one = ctx.Request.Url.AbsolutePath + "|" + Uri.UnescapeDataString(r.ReadToEnd());
+                    lock (seen) seen.Add(one);
+                    Thread.Sleep(300);
+                    byte[] data = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":55}}");
+                    // The client can go away while the answer is being written
+                    // - a disposed form, a timeout - and that is not a failure
+                    // of what is under test.
+                    try
+                    {
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            // No handle, so BeginInvoke cannot run - which is exactly the state
+            // the race leaves the program in for a moment.
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgOn", true);
+                SetF(f, "tgToken", "123:ABC");
+                SetF(f, "tgChat", "424242");
+                SetF(f, "tgStatusId", 0);
+
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 2;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                e.NewRound(DateTime.UtcNow.AddSeconds(-20));
+                SetF(f, "engine", e);
+
+                Call(f, "TgPushRound", true);         // creates it
+                Thread.Sleep(120);
+                e.Feed(ChatLog.Parse("@From A: +"), DateTime.UtcNow);
+                e.Feed(ChatLog.Parse("@From B: +"), DateTime.UtcNow);
+                Call(f, "TgPushRound", true);         // must EDIT, not send again
+
+                int sends = 0, edits = 0;
+                for (int i = 0; i < 60; i++)
+                {
+                    sends = 0; edits = 0;
+                    lock (seen)
+                        for (int k = 0; k < seen.Count; k++)
+                        {
+                            if (seen[k].StartsWith("/123:ABC/sendMessage")) sends++;
+                            if (seen[k].StartsWith("/123:ABC/editMessageText")) edits++;
+                        }
+                    if (edits > 0) break;
+                    Thread.Sleep(100);
+                }
+
+                TestKit.Eq(sends, 1, "the round message is created exactly once");
+                TestKit.Ok(edits >= 1, "and everything after it is an edit, edits=" + edits);
+            }
+            finally
+            {
+                Tg.Api = was;
+                f.Dispose();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
+        }
+
+        // Review finding: a push that was still in flight when the next round
+        // started used to be remembered as THIS round's push, so the previous
+        // "Пати собрана" stayed in the chat and the next full party made three.
+        private static void APushFromAFinishedRoundIsTakenAway()
+        {
+            TestKit.Suite("Telegram: a push from a finished round");
+
+            string prefix = "http://127.0.0.1:8786/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var seen = new List<string>();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    string one;
+                    using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                        one = ctx.Request.Url.AbsolutePath + "|" + Uri.UnescapeDataString(r.ReadToEnd());
+                    lock (seen) seen.Add(one);
+                    // Slow enough that the owner can press START meanwhile.
+                    if (one.IndexOf("Пати собрана") >= 0) Thread.Sleep(900);
+                    byte[] data = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":91}}");
+                    try
+                    {
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgOn", true);
+                SetF(f, "tgToken", "123:ABC");
+                SetF(f, "tgChat", "424242");
+                SetF(f, "tgStatusId", 31);
+                SetF(f, "tgFullId", 0);
+
+                Call(f, "AnnouncePartyFull", "72");   // the push starts, and stalls
+                Thread.Sleep(200);
+                Call(f, "TgNewRound");                // he starts the next round
+
+                bool deleted = false;
+                for (int i = 0; i < 60 && !deleted; i++)
+                {
+                    lock (seen)
+                        for (int k = 0; k < seen.Count; k++)
+                            if (seen[k].StartsWith("/123:ABC/deleteMessage")
+                                && seen[k].IndexOf("message_id=91") >= 0) deleted = true;
+                    if (!deleted) Thread.Sleep(100);
+                }
+                TestKit.Ok(deleted,
+                    "the push that landed after the round ended is taken away anyway");
+            }
+            finally
+            {
+                Tg.Api = was;
+                f.Dispose();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
+        }
+
+        // Review finding: the two message ids are saved with the settings, so
+        // loading a profile used to hand the program ids from another evening
+        // - or another chat - and it would then edit a message that is not
+        // there, or somebody else's.
+        private static void ProfileIdsDoNotClobberLiveOnes()
+        {
+            TestKit.Suite("Telegram: profile ids");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgToken", "123:ABC");
+                SetF(f, "tgChat", "424242");
+                SetF(f, "tgStatusId", 55);
+                SetF(f, "tgFullId", 66);
+
+                // Same bot, same chat: the live ids are the fresher truth.
+                Settings same = new Settings();
+                same.TgOn = true;
+                same.TgToken = "123:ABC";
+                same.TgChat = "424242";
+                same.TgStatusId = 1;
+                same.TgFullId = 2;
+                Call(f, "AdoptInviteSettings", same);
+                TestKit.Eq(F(f, "tgStatusId"), 55, "a stale profile does not move the round message");
+                TestKit.Eq(F(f, "tgFullId"), 66, "nor the push");
+
+                // Another chat: those ids mean nothing here, the profile's do.
+                Settings other = new Settings();
+                other.TgOn = true;
+                other.TgToken = "999:XYZ";
+                other.TgChat = "777";
+                other.TgStatusId = 11;
+                other.TgFullId = 12;
+                Call(f, "AdoptInviteSettings", other);
+                TestKit.Eq(F(f, "tgStatusId"), 11, "a different chat brings its own ids");
+                TestKit.Eq(F(f, "tgFullId"), 12, "both of them");
+
+                // A fresh profile with no ids at all leaves nothing to edit.
+                Settings fresh = new Settings();
+                fresh.TgToken = "555:QQQ";
+                fresh.TgChat = "888";
+                Call(f, "AdoptInviteSettings", fresh);
+                TestKit.Eq(F(f, "tgStatusId"), 0, "and a chat with no messages starts clean");
+            }
+            finally { f.Dispose(); }
         }
 
         private static Panel adv0(Form f) { return (Panel)F(f, "pageAdvanced"); }

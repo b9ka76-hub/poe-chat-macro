@@ -176,9 +176,27 @@ A **Как настроить** button next to it prints those steps in full, in
 what `Unauthorized` means; the text is `Tg.Howto`, so it sits next to the code
 it describes and a test holds it to naming every step.
 
-What goes out is one line, `Пати собрана за 1:12`, once per round, at the
-moment the run clock stops - so both the slot count and the game's own refusal
-trigger it, and neither triggers it twice. No names: he said no names.
+The chat holds **at most two messages**, by design:
+
+- **The round.** One message, created once and edited in place for ever. It
+  reads `Круг идёт 4:12` / `Позвано: 3 из 5, в пати: 2`, resets to the new
+  round on START and freezes on the result. Editing raises no notification,
+  which is the point: he pressed START himself and does not need telling. With
+  "Full party = only the game says so" on, the slot count stops nothing, so the
+  line drops it and reads `Позвано: 6, в пати: 4` instead of looking broken.
+- **The party.** `Пати собрана за 1:12`, once per round, at the moment the run
+  clock stops - so both the slot count and the game's own refusal trigger it,
+  and neither triggers it twice. This is the one push. It is deleted when the
+  next round starts. No names: he said no names.
+
+The two message ids live in `poe-chat-macro.json`, so a restart mid-evening
+edits the same message instead of starting a third. The round message is
+rewritten at most once every 15 s and only when the text changed: Telegram
+tolerates about one request a second per chat and documents no limit for edits
+at all. Two answers are not errors and are handled as facts - a message that is
+gone (deleted by hand, or older than the 48 h a bot may reach back), which
+starts a new one, and an edit Telegram refuses because nothing changed, which
+means the message already says the right thing.
 
 `InviteEngine` says this with `ActionKind.PartyFilled`, which carries the span
 in seconds and nothing about Telegram; the form decides what to do with it. The

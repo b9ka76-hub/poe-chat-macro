@@ -234,6 +234,13 @@ namespace PoeChatMacro
         [DataMember] public bool TgOn;
         [DataMember] public string TgToken = "";
         [DataMember] public string TgChat = "";
+        // The two messages the bot keeps in that chat: the round, which is
+        // edited in place for ever, and the full-party push, which is deleted
+        // when the next round starts. 0 = not sent yet. Saved, or a restart
+        // mid-evening would start a second round message and there would be
+        // three.
+        [DataMember] public int TgStatusId;
+        [DataMember] public int TgFullId;
 
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
@@ -566,6 +573,26 @@ namespace PoeChatMacro
         private bool tgOn;
         private string tgToken = "";
         private string tgChat = "";
+        private int tgStatusId;
+        private int tgFullId;
+        // What the round message should say, and what it is believed to say
+        // now. One edit is in flight at a time; the worker keeps going until
+        // the two agree, so the LAST thing that happened is always what ends
+        // up on his screen - even if the party filled while a slower edit from
+        // the ticker was still in the air.
+        private readonly object tgLock = new object();
+        // Which round the program is in. A push that only lands after the
+        // owner has started the next round belongs to a round that is over,
+        // and is taken away at once instead of being remembered as this one.
+        private int tgRound;
+        private string tgWanted;
+        private string tgShown = "";
+        private bool tgBusy;
+        private DateTime tgLastEdit = DateTime.MinValue;
+        // Telegram tolerates about one request a second per chat and there is
+        // no documented limit for edits, so the round message is rewritten at
+        // most this often - and only when it actually says something new.
+        private const int TgEditEveryMs = 15000;
         private string gameLogPath = "";
         private string ignoreList = "";
         private string apiKey = "";
@@ -730,7 +757,7 @@ namespace PoeChatMacro
 
             clockTimer = new System.Windows.Forms.Timer();
             clockTimer.Interval = 500;   // half a second, so a whole second never looks skipped
-            clockTimer.Tick += delegate { RefreshDecisionPane(); };
+            clockTimer.Tick += delegate { RefreshDecisionPane(); TgPushRound(false); };
 
             FormClosing += delegate { StopWatcher(null); StopMacro(); };
         }
@@ -3687,20 +3714,220 @@ namespace PoeChatMacro
 
             if (!tgOn) return;
 
+            // The round message freezes on the result; the push below is the
+            // one notification he gets.
+            TgPushRound(true);
+
             string token = tgToken, chat = tgChat;
             string text = seconds >= 0 ? Tg.Filled(seconds) : "Пати собрана";
 
+            int round = tgRound;
             var t = new Thread(delegate()
             {
                 string error;
-                if (Tg.Send(token, chat, text, Tg.TimeoutMs, out error))
-                    LogGameSaid("telegram", "sent: " + text);
+                int id;
+                if (Tg.Send(token, chat, text, Tg.TimeoutMs, out id, out error))
+                {
+                    if (round != tgRound)
+                    {
+                        // The owner started the next round while this was in
+                        // the air. It is last round's news: take it away now,
+                        // or it stays in the chat and the next full party
+                        // makes three messages.
+                        string gone;
+                        if (!Tg.Delete(token, chat, id, Tg.TimeoutMs, out gone) && !Tg.Gone(gone))
+                            LogGameSaid("telegram", "stale push, delete failed: " + gone);
+                    }
+                    else
+                    {
+                        // Kept so the next round can take it away again.
+                        KeepTgId(false, id);
+                        LogGameSaid("telegram", "sent: " + text);
+                    }
+                }
                 else
                     LogGameSaid("telegram", "NOT sent: " + error);
                 PostInviteRefresh();
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        // What the round message says right now, read off the engine.
+        private string TgRoundText()
+        {
+            double sec = -1.0;
+            bool run = false, full = false;
+            int invited = 0, slots = 0, arrived = 0;
+            lock (engineLock)
+            {
+                if (engine != null)
+                {
+                    sec = engine.Elapsed(DateTime.UtcNow);
+                    run = engine.ClockRunning;
+                    full = engine.FillSeconds >= 0;
+                    invited = engine.InvitesSent;
+                    slots = engine.Config.Slots;
+                    arrived = engine.Arrived;
+                }
+            }
+            return Tg.Status(sec, run, full, invited, slots, arrived, onlyGameFull);
+        }
+
+        private bool TgReady()
+        {
+            return tgOn && tgToken.Trim().Length > 0 && tgChat.Trim().Length > 0;
+        }
+
+        // Rewrites the round message. Silent on purpose: an edit raises no
+        // notification, and he said he does not need telling that he pressed
+        // START himself. force skips the throttle, for the moments that matter
+        // - the round starting, the party filling, the owner stopping.
+        private void TgPushRound(bool force)
+        {
+            if (!TgReady()) return;
+
+            string text = TgRoundText();
+            string token = tgToken, chat = tgChat;
+
+            lock (tgLock)
+            {
+                if (!force)
+                {
+                    // Nothing new to say, or said too recently.
+                    if (text == tgWanted || text == tgShown) return;
+                    if ((DateTime.UtcNow - tgLastEdit).TotalMilliseconds < TgEditEveryMs) return;
+                }
+                tgWanted = text;
+                // An edit is already on its way; it will pick this up when it
+                // lands, so the newest text is never simply dropped.
+                if (tgBusy) return;
+                tgBusy = true;
+            }
+
+            var t = new Thread(delegate() { TgWorker(token, chat); });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // Keeps writing until the message says what it should. Runs on its own
+        // thread; the only shared state it touches is guarded by tgLock.
+        private void TgWorker(string token, string chat)
+        {
+            int created = 0;
+            try
+            {
+                while (true)
+                {
+                    string text;
+                    lock (tgLock)
+                    {
+                        if (tgWanted == null || tgWanted == tgShown) return;
+                        text = tgWanted;
+                    }
+
+                    // The id of a message this worker created itself: it reaches
+                    // tgStatusId only through BeginInvoke, which cannot have run
+                    // yet, and reading 0 again would send a SECOND round message
+                    // that nothing could ever edit or delete.
+                    int id = created > 0 ? created : tgStatusId;
+                    string error;
+                    bool done = false;
+
+                    if (id > 0)
+                    {
+                        if (Tg.Edit(token, chat, id, text, Tg.TimeoutMs, out error)) done = true;
+                        else if (Tg.Unchanged(error)) done = true;
+                        else if (!Tg.Gone(error))
+                        {
+                            LogGameSaid("telegram", "edit failed: " + error);
+                            return;
+                        }
+                        // Gone: he deleted it by hand, or it aged out - start a new one.
+                    }
+
+                    if (!done)
+                    {
+                        int fresh;
+                        // silent: the round message must never buzz, not even
+                        // on the round it is created.
+                        if (Tg.Send(token, chat, text, Tg.TimeoutMs, true, out fresh, out error))
+                        {
+                            created = fresh;
+                            KeepTgId(true, fresh);
+                            done = true;
+                        }
+                        else
+                        {
+                            LogGameSaid("telegram", "NOT sent: " + error);
+                            return;
+                        }
+                    }
+
+                    lock (tgLock)
+                    {
+                        tgShown = text;
+                        tgLastEdit = DateTime.UtcNow;
+                    }
+                }
+            }
+            finally
+            {
+                lock (tgLock) { tgBusy = false; }
+            }
+        }
+
+        // Stores one of the two message ids, from whichever thread found it,
+        // and writes it to disk: a restart must edit the same message rather
+        // than start a third.
+        private void KeepTgId(bool status, int id)
+        {
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (status) tgStatusId = id; else tgFullId = id;
+                    SaveQuietly();
+                });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void SaveQuietly()
+        {
+            try { CaptureSettings().Save(); }
+            catch (Exception) { }
+        }
+
+        // A new round: the full-party push from the last one goes away, and the
+        // round message is rewritten from zero.
+        private void TgNewRound()
+        {
+            tgRound++;
+            lock (tgLock)
+            {
+                tgWanted = null;
+                tgShown = "";
+                tgLastEdit = DateTime.MinValue;
+            }
+            if (!TgReady()) return;
+
+            int old = tgFullId;
+            tgFullId = 0;
+            if (old > 0)
+            {
+                string token = tgToken, chat = tgChat;
+                var t = new Thread(delegate()
+                {
+                    string error;
+                    if (!Tg.Delete(token, chat, old, Tg.TimeoutMs, out error) && !Tg.Gone(error))
+                        LogGameSaid("telegram", "delete failed: " + error);
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+            TgPushRound(true);
         }
 
         private string TgStatus()
@@ -3759,6 +3986,13 @@ namespace PoeChatMacro
                 {
                     BeginInvoke((MethodInvoker)delegate
                     {
+                        if (!string.Equals(tgChat ?? "", chat, StringComparison.Ordinal))
+                        {
+                            // Another chat: the ids from the old one point at
+                            // messages this one has never seen.
+                            tgStatusId = 0;
+                            tgFullId = 0;
+                        }
                         tgChat = chat;
                         SayTg("Telegram: чат " + chat + ", проверочное сообщение ушло.");
                     });
@@ -3780,9 +4014,21 @@ namespace PoeChatMacro
             inviteOn = cfg.InviteOn;
             inviteSlots = cfg.InviteSlots;
             onlyGameFull = cfg.InviteOnlyGameFull;
+            // The two message ids belong to one bot and one chat. A profile
+            // saved on another evening carries ids that may point at nothing,
+            // or at somebody else's chat - so they are only adopted when the
+            // bot or the chat actually changes, or when there is nothing live
+            // to keep.
+            bool sameChat = string.Equals(tgToken ?? "", cfg.TgToken ?? "", StringComparison.Ordinal)
+                         && string.Equals(tgChat ?? "", cfg.TgChat ?? "", StringComparison.Ordinal);
             tgOn = cfg.TgOn;
             tgToken = cfg.TgToken;
             tgChat = cfg.TgChat;
+            if (!sameChat || (tgStatusId == 0 && tgFullId == 0))
+            {
+                tgStatusId = cfg.TgStatusId;
+                tgFullId = cfg.TgFullId;
+            }
             gameLogPath = cfg.GameLogPath;
             ignoreList = cfg.IgnoreList;
             apiKey = cfg.ApiKey;
@@ -3889,6 +4135,7 @@ namespace PoeChatMacro
             lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
             DrainEngine();
             if (clockTimer != null) clockTimer.Start();
+            TgNewRound();
             // Clear the last round's fill time straight away: without this it
             // stays on screen until the next log line arrives, and reads as
             // this round's.
@@ -3927,6 +4174,7 @@ namespace PoeChatMacro
             lock (engineLock) { if (engine != null) engine.StopRound(DateTime.UtcNow); }
             if (clockTimer != null) clockTimer.Stop();
             RefreshDecisionPane();
+            TgPushRound(true);
             RestoreClipboard();        // give the owner his clipboard back, once
             if (btnStart != null) btnStart.Enabled = true;
             if (btnStop != null) btnStop.Enabled = false;
@@ -4069,6 +4317,8 @@ namespace PoeChatMacro
                 TgOn = tgOn,
                 TgToken = inpTgToken != null ? inpTgToken.Text : tgToken,
                 TgChat = tgChat,
+                TgStatusId = tgStatusId,
+                TgFullId = tgFullId,
                 GameLogPath = gameLogPath,
                 IgnoreList = ignoreList,
                 ApiKey = apiKey,
