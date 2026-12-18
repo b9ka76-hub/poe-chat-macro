@@ -86,6 +86,37 @@ release would publish the key and overwrite every user's settings.
 `Updater.Version` in `src/Updater.cs` must equal the tag, otherwise the new
 build keeps offering itself the same update.
 
+## Topics and words
+
+Everything the program decides by is data in the profile, edited from
+**Invites -> Edit topics and words**, not compiled in:
+
+- **Question topics.** Each has an id, its keywords, and a Russian and an
+  English answer. Add, rename and delete them freely. The id travels into the
+  model prompt, so it is reduced to letters, digits and dashes.
+- **Word lists.** Buy, junk, thanks and "somebody is selling to me", plus the
+  two whole-word lists. Entries are substrings, so `мест` matches `место`,
+  `места` and `есть ещё место`. The weak words (`я`, `да`, `me`) stay compiled
+  in: they only count in a whisper of two words or fewer, and one careless
+  entry there would read every long question as a request to join.
+
+An edit takes effect on the next whisper - the system prompt is rebuilt per
+call, so the watcher does not have to be restarted. A list emptied entirely
+keeps its words rather than matching nothing, and a vocabulary that fails to
+load falls back to the shipped one.
+
+A profile written before this feature is migrated on load: its six answers
+move onto the matching topics.
+
+## Context window
+
+A whisper is classified together with what the same person wrote in the last
+few minutes - at most 4 messages, forgotten after 3 minutes and on every
+Start. The model gets them as a short transcript; the word list re-reads them
+only when the message on its own matched nothing, so context can turn silence
+into an action but never the other way round. `[+2 ctx]` in the decision log
+marks a decision that used it.
+
 ## Invites tab
 
 Reads the game's own `logs\Client.txt` - never the screen - and sorts each incoming

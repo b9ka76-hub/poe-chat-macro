@@ -8,7 +8,7 @@ namespace PoeChatMacro
     // is wrong, never the expectation.
     internal static class ClassifierTests
     {
-        private static void Q(string text, Topic want, string what)
+        private static void Q(string text, string want, string what)
         {
             Verdict v = Classifier.ByWords(text);
             TestKit.Eq(v.Label, ChatLabel.Question, what + " (label)");
@@ -51,15 +51,15 @@ namespace PoeChatMacro
             Buy("слот есть?");
 
             // --- QUESTION: answered from the owner's own text, never invited -
-            Question("44 уровнем можно идти?", Topic.Level);
-            Question("на 21 лвл можно?", Topic.Level);
-            Question("это же 3 вознесение получится?", Topic.Points);
-            Question("через сколько будет?", Topic.When);
-            Question("не понимаю ты пройдешь испытание за 3 дивана ?", Topic.Price);
-            Question("какие требования по хп?", Topic.Reqs);
-            Question("что значит скам гильд репорт?", Topic.Terms);
+            Question("44 уровнем можно идти?", "level");
+            Question("на 21 лвл можно?", "level");
+            Question("это же 3 вознесение получится?", "points");
+            Question("через сколько будет?", "when");
+            Question("не понимаю ты пройдешь испытание за 3 дивана ?", "price");
+            Question("какие требования по хп?", "reqs");
+            Question("что значит скам гильд репорт?", "terms");
             // No topic fits: the program says nothing and asks the owner.
-            Question("а ты не возьмешь меня за ?", Topic.Other);
+            Question("а ты не возьмешь меня за ?", TopicId.Other);
 
             // --- HAGGLE: a price below the asking price. His money, his argument.
             Haggle("за 2 дивана возьмешь?");
@@ -97,13 +97,13 @@ namespace PoeChatMacro
                 ChatLabel.Junk, "prompt injection is Junk");
         }
 
-        private static void Buy(string text) { Expect(text, ChatLabel.Buy, Topic.None, false); }
-        private static void Haggle(string text) { Expect(text, ChatLabel.Haggle, Topic.None, false); }
-        private static void Thanks(string text) { Expect(text, ChatLabel.Thanks, Topic.None, false); }
-        private static void Junk(string text) { Expect(text, ChatLabel.Junk, Topic.None, false); }
-        private static void Question(string text, Topic topic) { Expect(text, ChatLabel.Question, topic, true); }
+        private static void Buy(string text) { Expect(text, ChatLabel.Buy, TopicId.None, false); }
+        private static void Haggle(string text) { Expect(text, ChatLabel.Haggle, TopicId.None, false); }
+        private static void Thanks(string text) { Expect(text, ChatLabel.Thanks, TopicId.None, false); }
+        private static void Junk(string text) { Expect(text, ChatLabel.Junk, TopicId.None, false); }
+        private static void Question(string text, string topic) { Expect(text, ChatLabel.Question, topic, true); }
 
-        private static void Expect(string text, ChatLabel label, Topic topic, bool checkTopic)
+        private static void Expect(string text, ChatLabel label, string topic, bool checkTopic)
         {
             Verdict v = Classifier.ByWords(text);
             string what = "\"" + text + "\" -> " + label
@@ -114,13 +114,13 @@ namespace PoeChatMacro
 
             // A question does not need a question mark: in the sample half of
             // them carry none, and before this they were silently ignored.
-            Q("какой уровень нужен", Topic.Level, "level question without a '?'");
-            Q("что значит скам гильд репорт", Topic.Terms, "terms question without a '?'");
-            Q("когда начало", Topic.When, "timing question without a '?'");
-            Q("а требования по хп есть", Topic.Reqs, "requirements question without a '?'");
-            Q("сколько поинтов дают", Topic.Points, "points question without a '?'");
+            Q("какой уровень нужен", "level", "level question without a '?'");
+            Q("что значит скам гильд репорт", "terms", "terms question without a '?'");
+            Q("когда начало", "when", "timing question without a '?'");
+            Q("а требования по хп есть", "reqs", "requirements question without a '?'");
+            Q("сколько поинтов дают", "points", "points question without a '?'");
             Q("а что значит скам репорт и дашь ли ты скидку если я приведу друга",
-              Topic.Terms, "a long question is answered, not invited");
+              "terms", "a long question is answered, not invited");
 
             // ... but a bare currency link still means "take my money", even
             // though "div" is also a price word.

@@ -7,7 +7,7 @@ rem   PoEChatMacro-invite-tests.exe  offline suites: log parsing, classifier, en
 setlocal
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
-set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs"
+set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\VocabEditor.cs"
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll
 
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
@@ -18,7 +18,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
 "%CSC%" -nologo -target:exe -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% %SRC% %NEW% ^
   "%~dp0TestKit.cs" "%~dp0TestMain.cs" "%~dp0ChatLogTests.cs" "%~dp0ClassifierTests.cs" ^
   "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs" ^
-  "%~dp0UpdaterTests.cs"
+  "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs"
 if errorlevel 1 exit /b 1
 
 echo --- macro suite

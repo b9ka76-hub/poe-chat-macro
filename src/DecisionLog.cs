@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -125,11 +125,12 @@ namespace PoeChatMacro
                  + "-> " + Clean(action);
         }
 
-        public static string LabelText(ChatLabel label, Topic topic)
+        public static string LabelText(ChatLabel label, string topic)
         {
             string s = label.ToString().ToUpperInvariant();
-            if (label == ChatLabel.Question && topic != Topic.None)
-                s += ":" + topic.ToString().ToUpperInvariant();
+            string id = TopicId.Norm(topic);
+            if (label == ChatLabel.Question && id.Length > 0)
+                s += ":" + id.ToUpperInvariant();
             return s;
         }
 

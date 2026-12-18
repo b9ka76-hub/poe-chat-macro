@@ -31,23 +31,23 @@ namespace PoeChatMacro
 
             // --- QUESTION carries a topic in the same reply -------------------
             TestKit.Eq(Reply("QUESTION:LEVEL").Classify("44 уровнем можно?").Topic,
-                Topic.Level, "'QUESTION:LEVEL' -> Topic.Level");
+                "level", "'QUESTION:LEVEL' -> level");
             TestKit.Eq(Reply("question:points").Classify("3 вознесение?").Topic,
-                Topic.Points, "lowercase topic still maps");
+                "points", "lowercase topic still maps");
             TestKit.Eq(Reply("QUESTION:WHEN").Classify("когда?").Topic,
-                Topic.When, "'QUESTION:WHEN' -> Topic.When");
+                "when", "'QUESTION:WHEN' -> when");
             TestKit.Eq(Reply("QUESTION:PRICE").Classify("почем?").Topic,
-                Topic.Price, "'QUESTION:PRICE' -> Topic.Price");
+                "price", "'QUESTION:PRICE' -> price");
             TestKit.Eq(Reply("QUESTION:REQS").Classify("какие требования?").Topic,
-                Topic.Reqs, "'QUESTION:REQS' -> Topic.Reqs");
+                "reqs", "'QUESTION:REQS' -> reqs");
             TestKit.Eq(Reply("QUESTION:TERMS").Classify("что за скам репорт?").Topic,
-                Topic.Terms, "'QUESTION:TERMS' -> Topic.Terms");
+                "terms", "'QUESTION:TERMS' -> terms");
 
             // --- an unknown or missing topic becomes Other, never a guess -----
             TestKit.Eq(Reply("QUESTION:WEATHER").Classify("а погода?").Topic,
-                Topic.Other, "an invented topic becomes Topic.Other");
+                TopicId.Other, "an invented topic becomes TopicId.Other");
             TestKit.Eq(Reply("QUESTION").Classify("а что?").Topic,
-                Topic.Other, "a bare QUESTION becomes Topic.Other");
+                TopicId.Other, "a bare QUESTION becomes TopicId.Other");
 
             // --- the fallback: the feature degrades, it never stops -----------
             // Free text is not a label even when it contains one: a chatty
@@ -65,7 +65,7 @@ namespace PoeChatMacro
             TestKit.Eq(Reply(null).Classify("+").Label, ChatLabel.Buy,
                 "a null reply falls back to ByWords");
 
-            ModelClassifier dead = new ModelClassifier(delegate(string s)
+            ModelClassifier dead = new ModelClassifier(delegate(string[] h, string s)
             {
                 throw new TimeoutException("gateway hung");
             });
@@ -74,7 +74,7 @@ namespace PoeChatMacro
             TestKit.Ok(dead.LastError.IndexOf("TimeoutException", StringComparison.Ordinal) >= 0,
                 "the exception type is recorded in LastError");
 
-            ModelClassifier broken = new ModelClassifier(delegate(string s)
+            ModelClassifier broken = new ModelClassifier(delegate(string[] h, string s)
             {
                 throw new System.Net.WebException("502");
             });
@@ -86,7 +86,7 @@ namespace PoeChatMacro
 
             // --- the model is handed the whisper verbatim, and only that ------
             string seen = null;
-            ModelClassifier spy = new ModelClassifier(delegate(string s)
+            ModelClassifier spy = new ModelClassifier(delegate(string[] h, string s)
             {
                 seen = s;
                 return "BUY";
@@ -103,9 +103,18 @@ namespace PoeChatMacro
             // Timeout alone leaves the response read on the default 300 s, which
             // would freeze the spam cycle. Both are set, and the bound is a
             // constructor parameter so the owner can shorten it.
-            Func<string, string> transport = Classifier.HttpTransport("http://localhost:9", "k", "m", 4000);
+            Func<string[], string, string> transport = Classifier.HttpTransport("http://localhost:9", "k", "m", 4000);
             TestKit.Ok(transport != null, "HttpTransport builds a transport without calling out");
             TestKit.Ok(TimeoutsAreBounded(), "Timeout and ReadWriteTimeout are both set from timeoutMs");
+
+            // Measured 2026-12-18: without this every gateway call died with
+            // "Could not create SSL/TLS secure channel" and the tab blamed an
+            // unreachable gateway. The word list carried on, so nothing looked
+            // broken - it just quietly got worse.
+            Classifier.BuildRequest("https://x", "k", 4000);
+            TestKit.Ok((System.Net.ServicePointManager.SecurityProtocol
+                    & (System.Net.SecurityProtocolType)3072) != 0,
+                "building a request turns TLS 1.2 on");
             TestKit.Ok(Throws(delegate { Classifier.HttpTransport("http://x", "k", "m", 0); }),
                 "a non-positive timeout is rejected, not silently defaulted");
             TestKit.Ok(Throws(delegate { Classifier.HttpTransport(null, "k", "m", 1000); }),
@@ -134,7 +143,7 @@ namespace PoeChatMacro
 
         private static ModelClassifier Reply(string canned)
         {
-            return new ModelClassifier(delegate(string s) { return canned; });
+            return new ModelClassifier(delegate(string[] h, string s) { return canned; });
         }
 
         // Counts the "'x' -> LABEL" example lines.

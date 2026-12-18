@@ -1,0 +1,483 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Windows.Forms;
+
+namespace PoeChatMacro
+{
+    // The vocabulary as data, and the per-person context window.
+    internal static class VocabTests
+    {
+        public static void RunAll()
+        {
+            Repair();
+            CustomTopics();
+            CustomWords();
+            Context();
+            Prompt();
+            Editor();
+            ContextLifetime();
+            DeletedTopicsStayDeleted();
+            CopySurvivesARawVocabulary();
+        }
+
+        private static Vocabulary Fresh()
+        {
+            return Vocabulary.Default().Copy();
+        }
+
+        // ---- a vocabulary that arrived from a file is not trusted
+
+        private static void Repair()
+        {
+            TestKit.Suite("Vocabulary: repair");
+
+            // Everything null is what a profile written before this feature
+            // deserializes to - field initialisers do not run.
+            Vocabulary empty = new Vocabulary().Repaired();
+            TestKit.Ok(empty.BuyParts.Length > 0, "an empty vocabulary falls back to the shipped buy words");
+            TestKit.Ok(empty.Topics.Count > 0, "and to the shipped topics");
+            TestKit.Ok(empty.Find("level") != null, "including level");
+
+            Vocabulary v = new Vocabulary();
+            v.BuyParts = new string[] { "  ПАТИ  ", "", null, "пати" };
+            Vocabulary r = v.Repaired();
+            TestKit.Eq(r.BuyParts.Length, 1, "blank, null and duplicate entries are dropped");
+            TestKit.Eq(r.BuyParts[0], "пати", "and what is left is trimmed and lowercased");
+
+            // A blank entry would match every message ever written.
+            Vocabulary blank = new Vocabulary();
+            blank.BuyParts = new string[] { "   " };
+            TestKit.Ok(blank.Repaired().BuyParts.Length > 1,
+                "a list of nothing but blanks falls back rather than matching everything");
+
+            Vocabulary dup = new Vocabulary();
+            dup.Topics = new List<TopicDef>();
+            dup.Topics.Add(new TopicDef("price", new string[] { "цена" }, "a", "b"));
+            dup.Topics.Add(new TopicDef("PRICE", new string[] { "почем" }, "c", "d"));
+            dup.Topics.Add(new TopicDef("", new string[] { "x" }, "e", "f"));
+            Vocabulary dr = dup.Repaired();
+            TestKit.Eq(dr.Topics.Count, 1, "a duplicate id and a nameless topic are dropped");
+            TestKit.Eq(dr.Topics[0].Ru, "a", "the first one wins");
+
+            TestKit.Eq(TopicId.CleanId("Free Carry?"), "free-carry",
+                "an id is reduced to what can travel in the prompt");
+            TestKit.Eq(TopicId.CleanId("???"), "", "an id of nothing usable is empty");
+            TestKit.Eq(TopicId.Norm("  LEVEL "), "level", "ids compare case- and space-blind");
+        }
+
+        // ---- a topic he invented behaves exactly like a shipped one
+
+        private static void CustomTopics()
+        {
+            TestKit.Suite("Vocabulary: his own topics");
+
+            Vocabulary v = Fresh();
+            v.Topics.Add(new TopicDef("discount",
+                new string[] { "скидк", "дешевл" }, "скидок нет", "no discounts"));
+
+            Verdict q = Classifier.ByWords(v, null, "а скидка будет?");
+            TestKit.Eq(q.Label, ChatLabel.Question, "his own topic is recognised");
+            TestKit.Eq(q.Topic, "discount", "and named");
+
+            InviteConfig cfg = new InviteConfig();
+            cfg.Voc = v;
+            TestKit.Eq(cfg.Answer("discount", true), "скидок нет", "his answer comes back");
+            TestKit.Eq(cfg.Answer("discount", false), "no discounts", "in both languages");
+
+            // The engine must say it, not just know it.
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            List<InviteAction> acts = e.Feed(ChatLog.Parse("@From Ivan: а скидка будет?"), Now());
+            TestKit.Eq(acts.Count, 1, "one action");
+            TestKit.Eq(acts[0].Kind, ActionKind.Say, "and it is an answer");
+            TestKit.Eq(acts[0].Text, "скидок нет", "in his own words");
+
+            // Deleting a topic must not answer from a ghost.
+            Vocabulary gone = Fresh();
+            gone.Topics.Remove(gone.Find("price"));
+            Verdict p = Classifier.ByWords(gone, null, "сколько стоит?");
+            TestKit.Ok(p.Topic != "price", "a deleted topic is never named again");
+
+            // A topic with no keywords cannot match, and must not throw.
+            Vocabulary bare = Fresh();
+            bare.Topics.Add(new TopicDef("empty", new string[0], "x", "y"));
+            TestKit.Eq(Classifier.ByWords(bare, null, "+").Label, ChatLabel.Buy,
+                "a keyword-less topic changes nothing");
+
+            // Order is his: the first topic that matches wins, so he can break
+            // a tie by moving one up.
+            Vocabulary order = Fresh();
+            order.Topics.Insert(0, new TopicDef("vip",
+                new string[] { "цена" }, "вип цена", "vip price"));
+            TestKit.Eq(Classifier.ByWords(order, null, "какая цена?").Topic, "vip",
+                "the topic he put first wins the tie");
+        }
+
+        // ---- the word lists
+
+        private static void CustomWords()
+        {
+            TestKit.Suite("Vocabulary: his own words");
+
+            Vocabulary v = Fresh();
+            TestKit.Eq(Classifier.ByWords(v, null, "подвезешь?").Label, ChatLabel.Question,
+                "before: an unknown word is not a request");
+
+            List<string> buy = new List<string>(v.BuyParts);
+            buy.Add("подвез");
+            v.BuyParts = buy.ToArray();
+            TestKit.Eq(Classifier.ByWords(v, null, "подвезешь?").Label, ChatLabel.Buy,
+                "after: the word he added invites");
+
+            // A root, not a whole word - the thing the measured miss was about.
+            TestKit.Eq(Classifier.ByWords(v, null, "подвезете меня").Label, ChatLabel.Buy,
+                "a root matches every case form");
+
+            // Junk he added wins over a buy word, because silence is the safe side.
+            Vocabulary j = Fresh();
+            List<string> junk = new List<string>(j.JunkParts);
+            junk.Add("продам");
+            j.JunkParts = junk.ToArray();
+            TestKit.Eq(Classifier.ByWords(j, null, "продам инв в лабу").Label, ChatLabel.Junk,
+                "his junk word beats a buy word in the same message");
+
+            // Removing a word must actually stop matching it.
+            Vocabulary noPlus = Fresh();
+            List<string> parts = new List<string>(noPlus.BuyParts);
+            parts.Remove("+");
+            noPlus.BuyParts = parts.ToArray();
+            List<string> words = new List<string>(noPlus.BuyWords);
+            words.Remove("+");
+            noPlus.BuyWords = words.ToArray();
+            TestKit.Eq(Classifier.ByWords(noPlus, null, "+").Label, ChatLabel.Junk,
+                "a word he deleted stops inviting");
+        }
+
+        // ---- the per-person context window
+
+        private static DateTime Now()
+        {
+            return new DateTime(2026, 12, 18, 20, 0, 0, DateTimeKind.Utc);
+        }
+
+        private static void Context()
+        {
+            TestKit.Suite("Context: one person, several messages");
+
+            Vocabulary v = Fresh();
+
+            // The case he described: a thought split across messages. The last
+            // one alone says nothing.
+            TestKit.Eq(Classifier.ByWords(v, null, "ещё").Label, ChatLabel.Junk,
+                "'ещё' on its own is nothing");
+            TestKit.Eq(Classifier.ByWords(v, new string[] { "есть" }, "ещё").Label,
+                ChatLabel.Junk, "and two fragments that still say nothing stay nothing");
+            TestKit.Eq(Classifier.ByWords(v, new string[] { "есть", "ещё" }, "место?").Label,
+                ChatLabel.Buy, "read together they are a request");
+
+            // Context can only turn silence into an action.
+            TestKit.Eq(Classifier.ByWords(v, new string[] { "+" }, "иди спать сучара").Label,
+                ChatLabel.Junk, "an insult stays junk however it is framed");
+            TestKit.Eq(Classifier.ByWords(v, new string[] { "+", "инв" }, "спс").Label,
+                ChatLabel.Thanks, "a message that matched on its own is not re-read");
+
+            // No history behaves exactly as before.
+            TestKit.Eq(Classifier.ByWords(v, new string[0], "место").Label,
+                Classifier.ByWords(v, null, "место").Label, "an empty history changes nothing");
+
+            // The engine is what remembers who said what.
+            InviteConfig cfg = new InviteConfig();
+            cfg.Voc = v;
+            List<string[]> seen = new List<string[]>();
+            InviteEngine e = new InviteEngine(cfg, delegate(string[] h, string t)
+            {
+                seen.Add(h);
+                return Classifier.ByWords(v, h, t);
+            });
+
+            DateTime t0 = Now();
+            e.Feed(ChatLog.Parse("@From Ivan: есть"), t0);
+            e.Feed(ChatLog.Parse("@From Ivan: ещё"), t0.AddSeconds(5));
+            List<InviteAction> acts = e.Feed(ChatLog.Parse("@From Ivan: место?"), t0.AddSeconds(9));
+
+            TestKit.Eq(seen[2].Length, 2, "the third whisper is judged with the first two");
+            TestKit.Eq(seen[2][0], "есть", "oldest first");
+            TestKit.Eq(Count(acts, ActionKind.Invite), 1, "and he gets invited");
+
+            // Somebody else's messages are not his context.
+            InviteEngine e2 = new InviteEngine(cfg, delegate(string[] h, string t)
+            {
+                seen.Add(h);
+                return Classifier.ByWords(v, h, t);
+            });
+            seen.Clear();
+            e2.Feed(ChatLog.Parse("@From Ivan: есть"), t0);
+            e2.Feed(ChatLog.Parse("@From Petr: место?"), t0.AddSeconds(2));
+            TestKit.Eq(seen[1].Length, 0, "a stranger's message carries no context of its own");
+
+            // An old conversation says nothing about now.
+            InviteEngine e3 = new InviteEngine(cfg, delegate(string[] h, string t)
+            {
+                return Classifier.ByWords(v, h, t);
+            });
+            e3.Feed(ChatLog.Parse("@From Ivan: есть"), t0);
+            TestKit.Eq(e3.ContextSize("Ivan", t0.AddSeconds(30)), 1, "a minute later he is still in context");
+            TestKit.Eq(e3.ContextSize("Ivan", t0.AddMinutes(Classifier.ContextMinutes + 1)), 0,
+                "past the window he is forgotten");
+
+            // Only the last few messages travel, however talkative he is.
+            InviteEngine e4 = new InviteEngine(cfg, delegate(string[] h, string t)
+            {
+                return Classifier.ByWords(v, h, t);
+            });
+            for (int i = 0; i < 12; i++)
+                e4.Feed(ChatLog.Parse("@From Ivan: бла" + i), t0.AddSeconds(i));
+            TestKit.Eq(e4.ContextSize("Ivan", t0.AddSeconds(13)), Classifier.ContextMessages,
+                "the window is bounded");
+
+            // A new party is a new conversation.
+            e4.NewRound();
+            TestKit.Eq(e4.ContextSize("Ivan", t0.AddSeconds(13)), 0,
+                "pressing Start forgets what was said in the last round");
+        }
+
+        private static int Count(List<InviteAction> acts, ActionKind kind)
+        {
+            int n = 0;
+            for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) n++;
+            return n;
+        }
+
+        // Found by an adversarial review of this change, each reproduced
+        // before it was fixed.
+        private static void ContextLifetime()
+        {
+            TestKit.Suite("Context: what it must not outlive");
+
+            Vocabulary v = Fresh();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Voc = v;
+
+            // 1. A player who leaves the area and then says anything neutral
+            //    must not be re-read together with the "+" he already spent.
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            DateTime t0 = Now();
+            e.Feed(ChatLog.Parse("@From Bob: +"), t0);
+            TestKit.Eq(e.InvitesSent, 1, "the '+' invites once");
+            e.Feed(ChatLog.Parse(": Bob has left the area."), t0.AddSeconds(5));
+            e.Feed(ChatLog.Parse("@From Bob: ок"), t0.AddSeconds(25));
+            TestKit.Eq(e.InvitesSent, 1, "a neutral word after leaving does not invite him again");
+
+            // 2. A zone load clears the answered-topic memory, so the context
+            //    behind it has to go too, or the same answer is sent twice.
+            InviteEngine e2 = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            List<InviteAction> first = e2.Feed(ChatLog.Parse("@From Cid: какой уровень нужен"), t0);
+            TestKit.Eq(Count(first, ActionKind.Say), 1, "the question is answered");
+            e2.Feed(ChatLog.Parse("Generating level 68 area \"Hidden Grotto\""), t0.AddSeconds(5));
+            List<InviteAction> again = e2.Feed(ChatLog.Parse("@From Cid: ага"), t0.AddSeconds(15));
+            TestKit.Eq(Count(again, ActionKind.Say), 0, "a bare 'ага' does not replay the answer");
+
+            // 3. The invite itself spends the context, even without a Left.
+            InviteEngine e3 = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            e3.Feed(ChatLog.Parse("@From Dan: +"), t0);
+            TestKit.Eq(e3.ContextSize("Dan", t0.AddSeconds(1)), 0,
+                "an invited player starts a fresh conversation");
+        }
+
+        private static void DeletedTopicsStayDeleted()
+        {
+            TestKit.Suite("Vocabulary: deleting is a decision");
+
+            // A vocabulary he saved with no topics at all means "answer
+            // nothing automatically". Bringing the six factory answers back
+            // would put words in his mouth that he removed on purpose.
+            Vocabulary emptied = Vocabulary.Default().Copy();
+            emptied.Topics.Clear();
+            Vocabulary r = emptied.Repaired();
+            TestKit.Eq(r.Topics.Count, 0, "a saved vocabulary with no topics keeps none");
+            TestKit.Ok(r.BuyParts.Length > 0, "its word lists are untouched");
+
+            Settings s = new Settings();
+            s.Words = emptied;
+            s.NormaliseInvite();
+            TestKit.Eq(s.Words.Topics.Count, 0, "and a profile load does not resurrect them");
+            TestKit.Eq(s.ToInviteConfig().Voc.Topics.Count, 0, "nor does the engine config");
+
+            // A profile that never had a vocabulary still gets the shipped one.
+            TestKit.Ok(new Vocabulary().Repaired().Topics.Count > 0,
+                "an absent vocabulary still falls back");
+
+            // And nothing is answered once they are gone.
+            Verdict q = Classifier.ByWords(r, null, "какой уровень нужен?");
+            TestKit.Ok(q.Topic != "level", "no topic is named");
+            InviteConfig cfg = new InviteConfig();
+            cfg.Voc = r;
+            TestKit.Eq(cfg.Answer("level", true), "", "and no answer exists to send");
+        }
+
+        private static void CopySurvivesARawVocabulary()
+        {
+            TestKit.Suite("Vocabulary: copying what came off disk");
+
+            // Straight from the serializer, before Repaired(): every member null.
+            Vocabulary raw = new Vocabulary();
+            raw.Topics = null;
+            Vocabulary c = raw.Copy();
+            TestKit.Ok(c != null, "copying a raw vocabulary does not throw");
+            TestKit.Eq(c.Topics.Count, 0, "and gives an empty topic list, not null");
+            TestKit.Ok(c.Repaired().Topics.Count > 0, "which then repairs to the shipped topics");
+        }
+
+        // ---- what the model is told
+
+        private static void Prompt()
+        {
+            TestKit.Suite("Context: the prompt the model sees");
+
+            Vocabulary v = Fresh();
+            v.Topics.Add(new TopicDef("discount", new string[] { "скидк" }, "нет", "no"));
+            string p = Classifier.BuildPrompt(v);
+
+            TestKit.Ok(p.IndexOf("DISCOUNT") >= 0, "his own topic is offered to the model");
+            TestKit.Ok(p.IndexOf("скидк") >= 0, "with the words that name it");
+            TestKit.Ok(p.IndexOf("LEVEL") >= 0, "and the shipped ones are still there");
+
+            // An example naming a topic he deleted would teach a label the
+            // program can no longer answer.
+            Vocabulary gone = Fresh();
+            gone.Topics.Remove(gone.Find("terms"));
+            string g = Classifier.BuildPrompt(gone);
+            TestKit.Ok(g.IndexOf("QUESTION:TERMS") < 0,
+                "examples for a deleted topic are dropped from the prompt");
+            TestKit.Ok(g.IndexOf("QUESTION:LEVEL") >= 0, "the others stay");
+
+            string u = ClassifierPrompt.UserContent(new string[] { "есть", "ещё" }, "место?");
+            TestKit.Ok(u.IndexOf("- есть") >= 0, "earlier messages are listed");
+            TestKit.Ok(u.IndexOf("Now: место?") >= 0, "and the one being judged is marked");
+            TestKit.Eq(ClassifierPrompt.UserContent(null, "+"), "+",
+                "with no history the model sees exactly the whisper");
+
+            // A model answering with a topic he has since deleted must land in
+            // the bucket that asks him, never in a stale answer.
+            Vocabulary before = Classifier.Active;
+            try
+            {
+                Classifier.Active = gone;
+                Verdict verdict;
+                TestKit.Ok(ModelClassifier.TryMap("QUESTION:TERMS", out verdict),
+                    "the reply still maps");
+                TestKit.Eq(verdict.Topic, TopicId.Other,
+                    "but a deleted topic becomes Other, not an answer");
+            }
+            finally { Classifier.Active = before; }
+        }
+
+        // ---- the editor window
+
+        private static object Call(object o, string name, params object[] args)
+        {
+            MethodInfo mi = o.GetType().GetMethod(name,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (mi == null) throw new Exception("no method " + name);
+            return mi.Invoke(o, args);
+        }
+
+        private static ShadInput Box(object o, string name)
+        {
+            FieldInfo fi = o.GetType().GetField(name,
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            return (ShadInput)fi.GetValue(o);
+        }
+
+        private static void Editor()
+        {
+            TestKit.Suite("Vocabulary: the editor");
+
+            Vocabulary source = Fresh();
+            using (VocabEditor dlg = new VocabEditor(source, "level"))
+            {
+                // It edits a copy: cancelling must not have changed anything.
+                Box(dlg, "inpRu").Text = "не трогай оригинал";
+                Call(dlg, "Keep");
+                TestKit.Eq(source.Find("level").Ru, Vocabulary.Default().Find("level").Ru,
+                    "the editor works on a copy, so Cancel really cancels");
+                TestKit.Eq(dlg.Result.Find("level").Ru, "не трогай оригинал",
+                    "and the copy has the edit");
+
+                // A topic he invents on the spot. "New" first - typing an id
+                // over a topic that is on screen is a rename, which is what
+                // the next block checks.
+                Call(dlg, "ShowTopic", new object[] { "" });
+                Box(dlg, "inpId").Text = "discount";
+                Box(dlg, "inpWords").Text = "скидк\r\n\r\n  дешевл  ";
+                Box(dlg, "inpRu").Text = "скидок нет";
+                Box(dlg, "inpEn").Text = "no discounts";
+                Call(dlg, "Keep");
+
+                TopicDef made = dlg.Result.Find("discount");
+                TestKit.Ok(made != null, "a new topic is created from the id he typed");
+                TestKit.Eq(made.Words.Length, 2, "blank lines in the keywords are dropped");
+                TestKit.Eq(made.Words[1], "дешевл", "and the rest trimmed");
+                TestKit.Eq(made.Ru, "скидок нет", "with his answer");
+                TestKit.Ok(dlg.Result.Find("level") != null,
+                    "and the topic that was on screen before is still there");
+
+                // Renaming: an id typed over an existing topic moves it.
+                Call(dlg, "ShowTopic", new object[] { "reqs" });
+                Box(dlg, "inpId").Text = "gear";
+                Call(dlg, "Keep");
+                TestKit.Ok(dlg.Result.Find("gear") != null, "a topic can be renamed");
+                TestKit.Ok(dlg.Result.Find("reqs") == null, "and the old id is gone");
+                TestKit.Eq(dlg.Result.Find("gear").Ru, Vocabulary.Default().Find("reqs").Ru,
+                    "the rename keeps its answers");
+
+                // A nameless topic is not kept: it could never be matched.
+                int before = dlg.Result.Topics.Count;
+                Call(dlg, "ShowTopic", new object[] { "" });
+                Box(dlg, "inpId").Text = "   ";
+                Box(dlg, "inpRu").Text = "ответ в никуда";
+                Call(dlg, "Keep");
+                TestKit.Eq(dlg.Result.Topics.Count, before, "a topic with no id is not kept");
+
+                // Clearing the id box to retype it must not throw away the
+                // answers typed in the same sitting.
+                Call(dlg, "ShowTopic", new object[] { "price" });
+                Box(dlg, "inpRu").Text = "3 дива, после босса";
+                Box(dlg, "inpId").Text = "";
+                Call(dlg, "Keep");
+                TestKit.Ok(dlg.Result.Find("price") != null, "the topic keeps its id");
+                TestKit.Eq(dlg.Result.Find("price").Ru, "3 дива, после босса",
+                    "and the edit made beside the blank id survives");
+
+                // Renaming onto an id that already exists must not write this
+                // screen's answers onto that other topic.
+                Call(dlg, "ShowTopic", new object[] { "price" });
+                Box(dlg, "inpId").Text = "level";
+                Box(dlg, "inpRu").Text = "это ответ про цену";
+                Call(dlg, "Keep");
+                TestKit.Ok(dlg.Result.Find("level").Ru != "это ответ про цену",
+                    "a clashing rename does not clobber the other topic");
+                TestKit.Eq(dlg.Result.Find("price").Ru, "это ответ про цену",
+                    "the edit stays on the topic being edited");
+
+                // The word lists round-trip through the one box.
+                Call(dlg, "ShowList", new object[] { 0 });
+                Box(dlg, "inpList").Text = "пати\r\nподвез";
+                Call(dlg, "KeepList");
+                TestKit.Eq(dlg.Result.BuyParts.Length, 2, "the buy list is what he typed");
+                TestKit.Eq(Classifier.ByWords(dlg.Result, null, "подвезешь?").Label,
+                    ChatLabel.Buy, "and it classifies by it");
+
+                // Emptying a list entirely would silence the program.
+                Box(dlg, "inpList").Text = "";
+                Call(dlg, "KeepList");
+                TestKit.Ok(dlg.Result.BuyParts.Length > 0,
+                    "an emptied list keeps its words rather than matching nothing");
+            }
+        }
+    }
+}

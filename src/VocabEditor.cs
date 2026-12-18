@@ -1,0 +1,374 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace PoeChatMacro
+{
+    // Everything the program decides by, in one window: the question topics
+    // with their keywords and answers, and the word lists behind the labels.
+    //
+    // One topic and one list are on screen at a time, picked from a dropdown.
+    // That is on purpose: a table of all of them would need a scrollbar, and
+    // the native one renders as a white strip on these dark cards. It also
+    // means the number of topics is unlimited without any layout arithmetic.
+    internal sealed class VocabEditor : Form
+    {
+        private const string NewItem = "(new topic)";
+
+        private static readonly string[] ListNames = new string[]
+        { "Buy", "Buy - whole words", "Junk", "Thanks", "Thanks - whole words", "Selling to me" };
+
+        private readonly Vocabulary work;
+
+        private ShadSelect selTopic, selList;
+        private ShadInput inpId, inpWords, inpRu, inpEn, inpList;
+        private Label lblHint, lblListHint;
+
+        private string current = "";      // the topic id on screen, "" for a new one
+        private int listIndex;
+        private bool loading;
+
+        public Vocabulary Result { get { return work; } }
+
+        public VocabEditor(Vocabulary source, string focusTopic)
+        {
+            work = (source == null ? Vocabulary.Default() : source).Copy();
+
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent;
+            Text = "Topics and words";
+            ClientSize = new Size(620, 600);
+            BackColor = Theme.P.Background;
+            ForeColor = Theme.P.Foreground;
+            Font = Theme.FontSm;
+
+            Build();
+
+            string first = TopicId.Norm(focusTopic);
+            if (first.Length == 0 || work.Find(first) == null)
+                first = work.Topics.Count > 0 ? work.Topics[0].Id : "";
+            ShowTopic(first);
+            ShowList(0);
+        }
+
+        private void Build()
+        {
+            Controls.Add(Ui.Text("Question topics", 16, 14, 300, false));
+
+            selTopic = new ShadSelect
+            {
+                Location = new Point(16, 38),
+                Width = 240,
+                Placeholder = "topic"
+            };
+            selTopic.SelectedChanged += delegate
+            {
+                if (loading) return;
+                Keep();
+                string pick = selTopic.SelectedItem;
+                ShowTopic(pick == NewItem ? "" : pick);
+            };
+            Controls.Add(selTopic);
+
+            var add = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "New",
+                Location = new Point(264, 38),
+                Size = new Size(70, Theme.ControlHeight)
+            };
+            add.Click += delegate { Keep(); ShowTopic(""); };
+            Controls.Add(add);
+
+            var del = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Delete",
+                Location = new Point(342, 38),
+                Size = new Size(86, Theme.ControlHeight)
+            };
+            del.Click += delegate { DeleteTopic(); };
+            Controls.Add(del);
+
+            lblHint = Ui.Small("", 436, 46, 170, 18);
+            Controls.Add(lblHint);
+
+            Controls.Add(Ui.Small("id", 16, 86, 150, 18));
+            inpId = new ShadInput(false) { Location = new Point(16, 106), Size = new Size(170, Theme.ControlHeight) };
+            Controls.Add(inpId);
+
+            Controls.Add(Ui.Small("keywords - one per line, roots not whole words", 200, 86, 400, 18));
+            inpWords = new ShadInput(true) { Location = new Point(200, 106), Size = new Size(404, 96) };
+            Controls.Add(inpWords);
+
+            Controls.Add(Ui.Small("Russian answer", 16, 212, 200, 18));
+            inpRu = new ShadInput(false) { Location = new Point(16, 232), Size = new Size(588, Theme.ControlHeight) };
+            Controls.Add(inpRu);
+
+            Controls.Add(Ui.Small("English answer", 16, 272, 200, 18));
+            inpEn = new ShadInput(false) { Location = new Point(16, 292), Size = new Size(588, Theme.ControlHeight) };
+            Controls.Add(inpEn);
+
+            Controls.Add(Ui.Text("Word lists", 16, 344, 300, false));
+
+            selList = new ShadSelect
+            {
+                Location = new Point(16, 368),
+                Width = 240,
+                Placeholder = "list"
+            };
+            selList.SelectedChanged += delegate
+            {
+                if (loading) return;
+                KeepList();
+                ShowList(selList.SelectedIndex);
+            };
+            selList.SetItems(ListNames);
+            Controls.Add(selList);
+
+            lblListHint = Ui.Small("", 264, 376, 340, 18);
+            Controls.Add(lblListHint);
+
+            inpList = new ShadInput(true) { Location = new Point(16, 404), Size = new Size(588, 120) };
+            Controls.Add(inpList);
+
+            var reset = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Reset to defaults",
+                Location = new Point(16, 544),
+                Size = new Size(170, Theme.ControlHeight)
+            };
+            reset.Click += delegate { ResetAll(); };
+            Controls.Add(reset);
+
+            var cancel = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Cancel",
+                Location = new Point(416, 544),
+                Size = new Size(90, Theme.ControlHeight)
+            };
+            cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancel);
+
+            var save = new ShadButton
+            {
+                Text = "Save",
+                Location = new Point(514, 544),
+                Size = new Size(90, Theme.ControlHeight)
+            };
+            save.Click += delegate { Commit(); };
+            Controls.Add(save);
+        }
+
+        // ---- topics
+
+        private void ShowTopic(string id)
+        {
+            loading = true;
+            current = TopicId.Norm(id);
+            TopicDef t = current.Length == 0 ? null : work.Find(current);
+
+            inpId.Text = t == null ? "" : t.Id;
+            inpWords.Text = t == null ? "" : string.Join("\r\n", t.Words);
+            inpRu.Text = t == null ? "" : t.Ru;
+            inpEn.Text = t == null ? "" : t.En;
+            // Typing another id over a topic that is on screen renames it;
+            // a brand new topic starts with New. Say so, or the two feel the
+            // same and one of them quietly surprises him.
+            lblHint.Text = t == null ? "new - give it an id" : "id сменить = переименовать";
+
+            RefreshTopicList();
+            selTopic.SelectedItem = t == null ? NewItem : t.Id;
+            loading = false;
+        }
+
+        private void RefreshTopicList()
+        {
+            List<string> ids = new List<string>();
+            for (int i = 0; i < work.Topics.Count; i++) ids.Add(work.Topics[i].Id);
+            ids.Add(NewItem);
+            selTopic.SetItems(ids.ToArray());
+        }
+
+        // Writes what is on screen back into the working copy. Called before
+        // the screen changes and before saving, so an edit is never lost by
+        // picking another topic.
+        private void Keep()
+        {
+            string id = TopicId.CleanId(inpId.Text);
+
+            // Editing an existing topic and clearing the id box to retype it
+            // must not throw the answers away with it: the topic on screen
+            // keeps the id it already had.
+            TopicDef t = current.Length > 0 ? work.Find(current) : null;
+            if (id.Length == 0)
+            {
+                if (t == null) return;                   // a nameless new topic is not kept
+                id = t.Id;
+            }
+
+            // Renaming onto an id that already belongs to another topic would
+            // write this screen's words onto that one and silently leave this
+            // topic behind. Keep the old id instead and let him pick another.
+            TopicDef clash = work.Find(id);
+            if (clash != null && t != null && !ReferenceEquals(clash, t)) id = t.Id;
+            if (t == null) t = clash;
+
+            if (t == null)
+            {
+                t = new TopicDef(id, new string[0], "", "");
+                work.Topics.Add(t);
+            }
+            t.Id = id;
+            t.Words = Vocabulary.Clean(Lines(inpWords.Text));
+            t.Ru = inpRu.Text.Trim();
+            t.En = inpEn.Text.Trim();
+            current = id;
+        }
+
+        private void DeleteTopic()
+        {
+            string id = current.Length > 0 ? current : TopicId.CleanId(inpId.Text);
+            TopicDef t = id.Length == 0 ? null : work.Find(id);
+            if (t == null) { ShowTopic(""); return; }
+
+            if (MessageBox.Show(this,
+                    "Удалить тему '" + t.Id + "'? Её ответы пропадут, и такие вопросы "
+                    + "будут уходить в 'Needs an answer'.",
+                    "Удалить тему", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+                != DialogResult.Yes) return;
+
+            work.Topics.Remove(t);
+            ShowTopic(work.Topics.Count > 0 ? work.Topics[0].Id : "");
+        }
+
+        // ---- word lists
+
+        private void ShowList(int index)
+        {
+            if (index < 0 || index >= ListNames.Length) index = 0;
+            loading = true;
+            listIndex = index;
+            inpList.Text = string.Join("\r\n", Get(index));
+            selList.SelectedIndex = index;
+            lblListHint.Text = Hint(index);
+            loading = false;
+        }
+
+        private void KeepList()
+        {
+            Set(listIndex, Vocabulary.Clean(Lines(inpList.Text)));
+        }
+
+        private string[] Get(int i)
+        {
+            switch (i)
+            {
+                case 0: return work.BuyParts;
+                case 1: return work.BuyWords;
+                case 2: return work.JunkParts;
+                case 3: return work.ThanksParts;
+                case 4: return work.ThanksWords;
+                default: return work.ItemParts;
+            }
+        }
+
+        private void Set(int i, string[] v)
+        {
+            if (v == null || v.Length == 0) return;      // an emptied list keeps its words
+            switch (i)
+            {
+                case 0: work.BuyParts = v; break;
+                case 1: work.BuyWords = v; break;
+                case 2: work.JunkParts = v; break;
+                case 3: work.ThanksParts = v; break;
+                case 4: work.ThanksWords = v; break;
+                default: work.ItemParts = v; break;
+            }
+        }
+
+        private static string Hint(int i)
+        {
+            switch (i)
+            {
+                case 0: return "кусок слова: 'мест' ловит и 'места', и 'есть ещё место'";
+                case 1: return "только слово целиком: 'го' не сработает внутри 'город'";
+                case 2: return "оскорбления и спам - такому не отвечаем и не зовём";
+                case 3: return "'спасибо' после забега - молчим";
+                case 4: return "слово целиком, напр. ty, gg";
+                default: return "признаки того, что вещь продают ТЕБЕ, а не просятся в пати";
+            }
+        }
+
+        // ---- save
+
+        private void ResetAll()
+        {
+            if (MessageBox.Show(this,
+                    "Вернуть все темы, ответы и списки слов к заводским? "
+                    + "Твои правки пропадут.",
+                    "Сброс", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+                != DialogResult.Yes) return;
+
+            Vocabulary d = Vocabulary.Default();
+            work.BuyParts = d.BuyParts;
+            work.BuyWords = d.BuyWords;
+            work.JunkParts = d.JunkParts;
+            work.ThanksParts = d.ThanksParts;
+            work.ThanksWords = d.ThanksWords;
+            work.ItemParts = d.ItemParts;
+            work.Topics = d.Topics;
+            ShowTopic(work.Topics.Count > 0 ? work.Topics[0].Id : "");
+            ShowList(listIndex);
+        }
+
+        private void Commit()
+        {
+            // An id typed but never stored would be silently thrown away.
+            string typed = TopicId.CleanId(inpId.Text);
+            if (typed.Length == 0 && inpId.Text.Trim().Length > 0)
+            {
+                MessageBox.Show(this,
+                    "Id темы может быть только из латиницы, цифр и дефиса: оно уходит "
+                    + "в запрос к нейросети. Напиши, например, 'discount'.",
+                    "Id темы", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            // Something typed into a brand new topic, with no id to find it
+            // by, would vanish without a word.
+            if (typed.Length == 0 && current.Length == 0
+                && (inpWords.Text.Trim().Length > 0 || inpRu.Text.Trim().Length > 0
+                    || inpEn.Text.Trim().Length > 0))
+            {
+                MessageBox.Show(this,
+                    "У новой темы нет id - по нему её узнают и программа, и нейросеть. "
+                    + "Напиши id латиницей, иначе всё, что ты сюда вписал, пропадёт.",
+                    "Id темы", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            Keep();
+            KeepList();
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        private static string[] Lines(string text)
+        {
+            List<string> xs = new List<string>();
+            if (string.IsNullOrEmpty(text)) return xs.ToArray();
+            string[] raw = text.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < raw.Length; i++)
+            {
+                string t = raw[i].Trim();
+                if (t.Length > 0) xs.Add(t);
+            }
+            return xs.ToArray();
+        }
+    }
+}

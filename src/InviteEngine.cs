@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace PoeChatMacro
@@ -21,54 +21,27 @@ namespace PoeChatMacro
         }
     }
 
-    // Everything the engine reads from the owner's settings. The answer arrays
-    // are indexed by Topic, so AnswerRu[(int)Topic.Level] is the Russian answer
-    // to a level question. Topic.None and Topic.Other carry no answer by
-    // design: Other is the bucket that asks the owner to write one.
+    // Everything the engine reads from the owner's settings. The answers
+    // themselves live in the vocabulary, next to the keywords that choose
+    // them, so adding a topic adds its answer in the same place.
     internal sealed class InviteConfig
     {
-        public const int TopicCount = 8;             // Topic.None .. Topic.Other
         public const int AnswersPerMinute = 3;
         public const int ReinviteCap = 2;            // at most twice in a row
 
         public int Slots = 5;
         public List<string> Ignore = new List<string>();
-        public string[] AnswerRu = DefaultRu();
-        public string[] AnswerEn = DefaultEn();
+        public Vocabulary Voc = Vocabulary.Default();
 
-        // The owner's own words, as measured from how he answers by hand.
-        public static string[] DefaultRu()
+        public string Answer(string topicId, bool russian)
         {
-            string[] a = new string[TopicCount];
-            for (int i = 0; i < a.Length; i++) a[i] = "";
-            a[(int)Topic.Level] = "да, с любого уровня";
-            a[(int)Topic.Points] = "4-е, все 8 очков";
-            a[(int)Topic.When] = "прям щас";
-            a[(int)Topic.Price] = "3 див, оплата после босса";
-            a[(int)Topic.Reqs] = "требований нет";
-            a[(int)Topic.Terms] = "кинешь - репорт всей гильдией";
-            return a;
-        }
-
-        public static string[] DefaultEn()
-        {
-            string[] a = new string[TopicCount];
-            for (int i = 0; i < a.Length; i++) a[i] = "";
-            a[(int)Topic.Level] = "yes, any level";
-            a[(int)Topic.Points] = "4th, all 8 points";
-            a[(int)Topic.When] = "right now";
-            a[(int)Topic.Price] = "3 div, paid after the boss";
-            a[(int)Topic.Reqs] = "no requirements";
-            a[(int)Topic.Terms] = "scam me and the whole guild reports you";
-            return a;
-        }
-
-        public string Answer(Topic topic, bool russian)
-        {
-            int i = (int)topic;
-            string[] src = russian ? AnswerRu : AnswerEn;
-            if (src == null || i < 0 || i >= src.Length) return "";
-            return src[i] == null ? "" : src[i];
+            if (!TopicId.IsAnswerable(topicId)) return "";
+            Vocabulary v = Voc;
+            if (v == null) return "";
+            TopicDef t = v.Find(topicId);
+            if (t == null) return "";
+            string s = russian ? t.Ru : t.En;
+            return s == null ? "" : s;
         }
     }
 
@@ -79,7 +52,7 @@ namespace PoeChatMacro
     internal sealed class InviteEngine
     {
         private readonly InviteConfig _cfg;
-        private readonly Func<string, Verdict> _classify;
+        private readonly Func<string[], string, Verdict> _classify;
 
         // Names invited and still expected in the party. Cleared for a name
         // when he leaves the area, so a fresh whisper may invite him again.
@@ -102,7 +75,7 @@ namespace PoeChatMacro
         // Raw whispers the owner has to deal with himself, as "name: text".
         public readonly List<string> Pending = new List<string>();
 
-        public InviteEngine(InviteConfig cfg, Func<string, Verdict> classify)
+        public InviteEngine(InviteConfig cfg, Func<string[], string, Verdict> classify)
         {
             if (cfg == null) throw new ArgumentNullException("cfg");
             if (classify == null) throw new ArgumentNullException("classify");
@@ -126,6 +99,9 @@ namespace PoeChatMacro
             _answerTimes.Clear();
             _lastInvited = "";
             _streak = 0;
+            // A new party is a new conversation: what somebody said during the
+            // last run must not speak for his first word in this one.
+            _said.Clear();
             // The queue survives: the names waiting for a slot are the first
             // ones the new round invites. Drain() hands them out.
         }
@@ -162,6 +138,11 @@ namespace PoeChatMacro
                     Arrived = 0;
                     _arrived.Clear();
                     _answered.Clear();
+                    // The context window goes with the answered-topic memory,
+                    // not past it: otherwise a bare "ага" after a zone load is
+                    // re-read with the question it follows and the same answer
+                    // is sent to the same person twice.
+                    _said.Clear();
                     break;
             }
 
@@ -194,7 +175,11 @@ namespace PoeChatMacro
             if (string.IsNullOrEmpty(name)) return;
             if (Has(_cfg.Ignore, name)) return;          // the ignore list wins over everything
 
-            Verdict v = _classify(line.Text == null ? "" : line.Text);
+            string text = line.Text == null ? "" : line.Text;
+            string[] history = RecentFrom(name, now);
+            Remember(name, text, now);
+
+            Verdict v = _classify(history, text);
 
             if (v.Label == ChatLabel.Question)
             {
@@ -226,6 +211,12 @@ namespace PoeChatMacro
             if (Same(_lastInvited, name)) _streak++;
             else { _lastInvited = name; _streak = 1; }
 
+            // What he said to get invited is spent. Without this, a player who
+            // leaves the area (which clears _invited) and then types anything
+            // neutral gets re-read together with his old "+" and burns a
+            // second slot out of five.
+            RemoveSaid(name);
+
             _invited.Add(name);
             if (!Has(_invitedEver, name)) _invitedEver.Add(name);
             InvitesSent++;
@@ -242,15 +233,15 @@ namespace PoeChatMacro
         // A question is answered, never invited: with only five invites to
         // spend, one must not go to somebody still deciding. The owner answers,
         // the buyer writes "тогда +", and that '+' is what triggers the invite.
-        private void OnQuestion(ChatLine line, Topic topic, DateTime now, List<InviteAction> acts)
+        private void OnQuestion(ChatLine line, string topic, DateTime now, List<InviteAction> acts)
         {
-            if (topic == Topic.None || topic == Topic.Other)
+            if (!TopicId.IsAnswerable(topic))
             {
                 AddPending(line, acts);
                 return;
             }
 
-            string key = line.Name + "|" + (int)topic;
+            string key = line.Name + "|" + TopicId.Norm(topic);
             if (Has(_answered, key)) return;             // one answer per person per topic
 
             string text = _cfg.Answer(topic, Classifier.IsCyrillic(line.Text));
@@ -285,6 +276,71 @@ namespace PoeChatMacro
             if (!Has(Pending, entry)) Pending.Add(entry);
             acts.Add(new InviteAction(ActionKind.NeedsAnswer, line.Name,
                 line.Text == null ? "" : line.Text));
+        }
+
+        // ---- the per-person context window ----
+        //
+        // One person's last few whispers, so three fragments typed in a row
+        // are read as one thought instead of three strangers. Kept here
+        // rather than in the classifier because this is the layer that knows
+        // who said what; the classifier stays a pure function of its input.
+
+        private sealed class Said
+        {
+            public string Name;
+            public string Text;
+            public DateTime At;
+        }
+
+        private readonly List<Said> _said = new List<Said>();
+
+        // What this person wrote before the message being judged, oldest
+        // first, inside the window. Anything older is forgotten: a question
+        // from an hour ago says nothing about "+" now.
+        private string[] RecentFrom(string name, DateTime now)
+        {
+            Forget(now);
+            List<string> xs = new List<string>();
+            for (int i = 0; i < _said.Count; i++)
+                if (Same(_said[i].Name, name)) xs.Add(_said[i].Text);
+            if (xs.Count > Classifier.ContextMessages)
+                xs.RemoveRange(0, xs.Count - Classifier.ContextMessages);
+            return xs.ToArray();
+        }
+
+        private void Remember(string name, string text, DateTime now)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            Said s = new Said();
+            s.Name = name;
+            s.Text = text;
+            s.At = now;
+            _said.Add(s);
+
+            // Bound the list by people, not only by time: a busy hour must not
+            // turn into an ever-growing list on a thread nobody is watching.
+            int cap = Classifier.ContextMessages * 40;
+            if (_said.Count > cap) _said.RemoveRange(0, _said.Count - cap);
+        }
+
+        private void RemoveSaid(string name)
+        {
+            for (int i = _said.Count - 1; i >= 0; i--)
+                if (Same(_said[i].Name, name)) _said.RemoveAt(i);
+        }
+
+        private void Forget(DateTime now)
+        {
+            DateTime cut = now.AddMinutes(-Classifier.ContextMinutes);
+            for (int i = _said.Count - 1; i >= 0; i--)
+                if (_said[i].At <= cut) _said.RemoveAt(i);
+        }
+
+        // Exposed for the tests and for the decision log: how much context the
+        // next whisper from this person would carry.
+        public int ContextSize(string name, DateTime now)
+        {
+            return RecentFrom(name, now).Length;
         }
 
         private static bool Same(string a, string b)

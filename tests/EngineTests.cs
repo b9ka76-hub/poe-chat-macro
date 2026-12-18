@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -162,10 +162,10 @@ namespace PoeChatMacro
             List<InviteAction> acts = Say(e, "@From Zonnicc: 44 уровнем можно идти?");
             TestKit.Eq(acts.Count, 1, "a question produces one action");
             TestKit.Eq(acts[0].Kind, ActionKind.Say, "which is an answer, not an invite");
-            TestKit.Eq(acts[0].Text, cfg.AnswerRu[(int)Topic.Level], "the owner's own level answer");
+            TestKit.Eq(acts[0].Text, cfg.Answer("level", true), "the owner's own level answer");
             TestKit.Eq(e.InvitesSent, 0, "a question spends no invite");
 
-            // Topic.Other says nothing and asks the owner.
+            // TopicId.Other says nothing and asks the owner.
             List<InviteAction> other = Say(e, "@From X: а ты не возьмешь меня за ?");
             TestKit.Eq(other.Count, 1, "an unknown topic produces one action");
             TestKit.Eq(other[0].Kind, ActionKind.NeedsAnswer, "and it is a question for the owner");
@@ -183,7 +183,7 @@ namespace PoeChatMacro
 
             List<InviteAction> en = Say(e, "@From Trevor: can i come at level 44?");
             TestKit.Eq(en.Count, 1, "a question from somebody else is answered");
-            TestKit.Eq(en[0].Text, cfg.AnswerEn[(int)Topic.Level],
+            TestKit.Eq(en[0].Text, cfg.Answer("level", false),
                 "a message with no Cyrillic gets the English answer");
         }
 

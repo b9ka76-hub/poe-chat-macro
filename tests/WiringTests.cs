@@ -86,10 +86,9 @@ namespace PoeChatMacro
             {
                 f = (Form)Activator.CreateInstance(typeof(MainForm), true);
 
-                string[] ru = InviteConfig.DefaultRu();
-                string[] en = InviteConfig.DefaultEn();
-                ru[(int)Topic.Level] = "ru-level-answer";
-                en[(int)Topic.Level] = "en-level-answer";
+                Vocabulary voc = Vocabulary.Default();
+                voc.Find("level").Ru = "ru-level-answer";
+                voc.Find("level").En = "en-level-answer";
 
                 SetF(f, "inviteOn", true);
                 SetF(f, "inviteSlots", 4);
@@ -98,8 +97,7 @@ namespace PoeChatMacro
                 SetF(f, "apiKey", "sk-test-not-a-real-key");
                 SetF(f, "apiModel", "deepseek-v4-pro-0813");
                 SetF(f, "apiOn", true);
-                SetF(f, "answerRu", ru);
-                SetF(f, "answerEn", en);
+                SetF(f, "vocab", voc);
                 SetF(f, "askPriceDiv", 5.0);
 
                 Settings snap = (Settings)Call(f, "CaptureSettings");
@@ -115,10 +113,10 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.ApiModel, "deepseek-v4-pro-0813",
                     "CaptureSettings keeps ApiModel");
                 TestKit.Eq(snap.ApiOn, true, "CaptureSettings keeps ApiOn");
-                TestKit.Eq(snap.AnswerRu[(int)Topic.Level], "ru-level-answer",
-                    "CaptureSettings keeps AnswerRu");
-                TestKit.Eq(snap.AnswerEn[(int)Topic.Level], "en-level-answer",
-                    "CaptureSettings keeps AnswerEn");
+                TestKit.Eq(snap.Words.Find("level").Ru, "ru-level-answer",
+                    "CaptureSettings keeps the Russian answer");
+                TestKit.Eq(snap.Words.Find("level").En, "en-level-answer",
+                    "CaptureSettings keeps the English answer");
                 TestKit.Eq(snap.AskPriceDiv, 5.0, "CaptureSettings keeps AskPriceDiv");
 
                 // The second half of the theme switch: BuildUi(snapshot) must
@@ -137,10 +135,10 @@ namespace PoeChatMacro
                 TestKit.Eq(F(f, "apiModel"), "deepseek-v4-pro-0813",
                     "BuildUi restores apiModel");
                 TestKit.Eq(F(f, "apiOn"), true, "BuildUi restores apiOn");
-                TestKit.Eq(((string[])F(f, "answerRu"))[(int)Topic.Level], "ru-level-answer",
-                    "BuildUi restores answerRu");
-                TestKit.Eq(((string[])F(f, "answerEn"))[(int)Topic.Level], "en-level-answer",
-                    "BuildUi restores answerEn");
+                TestKit.Eq(((Vocabulary)F(f, "vocab")).Find("level").Ru, "ru-level-answer",
+                    "BuildUi restores the Russian answer");
+                TestKit.Eq(((Vocabulary)F(f, "vocab")).Find("level").En, "en-level-answer",
+                    "BuildUi restores the English answer");
                 TestKit.Eq(F(f, "askPriceDiv"), 5.0, "BuildUi restores askPriceDiv");
 
                 // Carry-over 1: the asking price is no longer hardcoded in the
@@ -190,15 +188,12 @@ namespace PoeChatMacro
                 ((ShadInput)F(f, "inpAskPrice")).Inner.Text = "six";
                 TestKit.Eq(F(f, "askPriceDiv"), 6.5, "garbage in the price box is ignored");
 
-                var ru0 = (ShadInput[])F(f, "inpAnsRu");
-                var en0 = (ShadInput[])F(f, "inpAnsEn");
-                ru0[0].Inner.Text = "с любого, даже 1 лвл";
-                en0[5].Inner.Text = "scam me and the guild reports you";
-                TestKit.Eq(((string[])F(f, "answerRu"))[(int)Topic.Level], "с любого, даже 1 лвл",
-                    "the Russian answer box writes into answerRu");
-                TestKit.Eq(((string[])F(f, "answerEn"))[(int)Topic.Terms],
-                    "scam me and the guild reports you",
-                    "the English answer box writes into answerEn");
+                // The answers live in the editor now; what the main form owes
+                // them is to carry whatever the editor handed back.
+                Vocabulary edited = ((Vocabulary)F(f, "vocab")).Copy();
+                edited.Find("level").Ru = "с любого, даже 1 лвл";
+                edited.Find("terms").En = "scam me and the guild reports you";
+                SetF(f, "vocab", edited);
 
                 // The two switches. InviteOn came in as true, so the first
                 // click turns it off; the second puts it back.
@@ -223,10 +218,10 @@ namespace PoeChatMacro
                 TestKit.Eq(again.ApiModel, "deepseek-v4-pro-0813",
                     "the picked model survives a capture");
                 TestKit.Eq(again.AskPriceDiv, 6.5, "the typed price survives a capture");
-                TestKit.Eq(again.AnswerRu[(int)Topic.Level], "с любого, даже 1 лвл",
-                    "the typed Russian answer survives a capture");
-                TestKit.Eq(again.AnswerEn[(int)Topic.Terms], "scam me and the guild reports you",
-                    "the typed English answer survives a capture");
+                TestKit.Eq(again.Words.Find("level").Ru, "с любого, даже 1 лвл",
+                    "the edited Russian answer survives a capture");
+                TestKit.Eq(again.Words.Find("terms").En, "scam me and the guild reports you",
+                    "the edited English answer survives a capture");
                 TestKit.Eq(again.InviteOn, true, "the watcher switch survives a capture");
                 TestKit.Eq(again.ApiOn, false, "the gateway switch survives a capture");
             }
@@ -251,7 +246,10 @@ namespace PoeChatMacro
             s.ApiModel = "deepseek-v4.1-flash-1214";
             s.ApiOn = true;
             s.AskPriceDiv = 4.5;
-            s.AnswerRu[(int)Topic.When] = "через пять минут";
+            s.Words = Vocabulary.Default();
+            s.Words.Find("when").Ru = "через пять минут";
+            s.Words.Topics.Add(new TopicDef("discount",
+                new string[] { "скидк", "дешевл" }, "скидок нет", "no discounts"));
 
             Settings back = Reserialize(s);
 
@@ -264,8 +262,12 @@ namespace PoeChatMacro
             TestKit.Eq(back.ApiModel, "deepseek-v4.1-flash-1214", "profile JSON keeps ApiModel");
             TestKit.Eq(back.ApiOn, true, "profile JSON keeps ApiOn");
             TestKit.Eq(back.AskPriceDiv, 4.5, "profile JSON keeps AskPriceDiv");
-            TestKit.Eq(back.AnswerRu[(int)Topic.When], "через пять минут",
+            TestKit.Eq(back.Words.Find("when").Ru, "через пять минут",
                 "profile JSON keeps the edited answers");
+            TestKit.Ok(back.Words.Find("discount") != null,
+                "profile JSON keeps a topic he invented");
+            TestKit.Eq(back.Words.Find("discount").Words.Length, 2,
+                "and its keywords with it");
 
             // The ignore list travels as text and becomes the engine's list.
             InviteConfig cfg = back.ToInviteConfig();
@@ -306,23 +308,35 @@ namespace PoeChatMacro
                 "old profile gets the 3 div asking price");
             TestKit.Eq(loaded.Message, "old profile", "old profile's own values survive");
 
-            // Carry-over 2: the answers are seeded from InviteConfig, never from
-            // a second copy of the spec's table.
-            TestKit.Eq(loaded.AnswerRu[(int)Topic.Level], InviteConfig.DefaultRu()[(int)Topic.Level],
-                "old profile seeds AnswerRu from InviteConfig.DefaultRu");
-            TestKit.Eq(loaded.AnswerEn[(int)Topic.Terms], InviteConfig.DefaultEn()[(int)Topic.Terms],
-                "old profile seeds AnswerEn from InviteConfig.DefaultEn");
-            TestKit.Eq(loaded.AnswerRu.Length, InviteConfig.TopicCount,
-                "the answer table has one slot per Topic");
+            // A profile with no vocabulary at all gets the shipped one.
+            TestKit.Ok(loaded.Words != null, "old profile gets a vocabulary");
+            TestKit.Eq(loaded.Words.Topics.Count, Vocabulary.Default().Topics.Count,
+                "with every shipped topic");
+            TestKit.Eq(loaded.Words.Find("level").Ru, Vocabulary.Default().Find("level").Ru,
+                "and the shipped answers");
 
-            // A profile from a build with fewer topics must not crash the
-            // indexer: it is padded, not trusted.
+            // His friend is running a profile whose answers are an array in the
+            // old enum's order. Losing those on upgrade would be the program
+            // quietly forgetting the words he typed.
+            Settings legacy = new Settings();
+            legacy.AnswerRu = new string[] { "", "с любого лвл", "", "", "", "", "", "" };
+            legacy.AnswerEn = new string[] { "", "any level", "", "", "", "", "scam = report", "" };
+            legacy.NormaliseInvite();
+            TestKit.Eq(legacy.Words.Find("level").Ru, "с любого лвл",
+                "an old profile's Russian answer moves onto its topic");
+            TestKit.Eq(legacy.Words.Find("level").En, "any level",
+                "and its English one");
+            TestKit.Eq(legacy.Words.Find("terms").En, "scam = report",
+                "including the last topic in the old order");
+            TestKit.Eq(legacy.Words.Find("when").Ru, Vocabulary.Default().Find("when").Ru,
+                "a topic he never edited keeps the shipped answer");
+
+            // A short array from an even older build must not throw.
             Settings shortOne = new Settings();
             shortOne.AnswerRu = new string[] { "x", "y" };
             shortOne.NormaliseInvite();
-            TestKit.Eq(shortOne.AnswerRu.Length, InviteConfig.TopicCount,
-                "a short answer array is padded to TopicCount");
-            TestKit.Eq(shortOne.AnswerRu[0], "x", "padding keeps the owner's own text");
+            TestKit.Eq(shortOne.Words.Find("level").Ru, "y",
+                "a short array still lands on the topic it names");
         }
 
         // ---------------------------------------------------------------
@@ -678,9 +692,9 @@ namespace PoeChatMacro
             TestKit.Eq(DecisionLog.Truncate("го", 24), "го", "a short one is left alone");
             TestKit.Eq(DecisionLog.Truncate("two\r\nlines", 24), "two lines",
                 "a newline inside a whisper cannot break the column");
-            TestKit.Eq(DecisionLog.LabelText(ChatLabel.Question, Topic.Level), "QUESTION:LEVEL",
+            TestKit.Eq(DecisionLog.LabelText(ChatLabel.Question, "level"), "QUESTION:LEVEL",
                 "the topic rides in the label column");
-            TestKit.Eq(DecisionLog.LabelText(ChatLabel.Buy, Topic.None), "BUY",
+            TestKit.Eq(DecisionLog.LabelText(ChatLabel.Buy, TopicId.None), "BUY",
                 "a label with no topic stays bare");
         }
 

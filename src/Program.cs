@@ -214,8 +214,12 @@ namespace PoeChatMacro
         [DataMember] public string ApiKey = "";              // never committed
         [DataMember] public string ApiModel = DefaultApiModel;
         [DataMember] public bool ApiOn = false;
-        [DataMember] public string[] AnswerRu = InviteConfig.DefaultRu();
-        [DataMember] public string[] AnswerEn = InviteConfig.DefaultEn();
+        // Kept so a profile written before the vocabulary still loads: its
+        // six answers are copied onto the matching topics once, then these
+        // stay null and the vocabulary is the only copy.
+        [DataMember] public string[] AnswerRu;
+        [DataMember] public string[] AnswerEn;
+        [DataMember] public Vocabulary Words;
         [DataMember] public double AskPriceDiv = Classifier.OwnerPriceDiv;
 
         public const int DefaultSlots = 5;
@@ -231,20 +235,32 @@ namespace PoeChatMacro
             if (ApiKey == null) ApiKey = "";
             if (string.IsNullOrEmpty(ApiModel)) ApiModel = DefaultApiModel;
             if (AskPriceDiv <= 0) AskPriceDiv = Classifier.OwnerPriceDiv;
-            AnswerRu = NormaliseAnswers(AnswerRu, InviteConfig.DefaultRu());
-            AnswerEn = NormaliseAnswers(AnswerEn, InviteConfig.DefaultEn());
+            Words = MigrateWords();
+            AnswerRu = null;
+            AnswerEn = null;
         }
 
-        // The answers seed from InviteConfig, never from a second copy of the
-        // spec's table: two copies drift. A short array from an older build is
-        // padded, a long one trimmed, and nulls become empty strings.
-        private static string[] NormaliseAnswers(string[] got, string[] fallback)
+        // The six answers of an older profile, in the old enum's order:
+        // None, Level, Points, When, Price, Reqs, Terms, Other. His friend is
+        // running one of those, and losing his answers on upgrade would be
+        // the program quietly forgetting his words.
+        private static readonly string[] LegacyOrder = new string[]
+        { "level", "points", "when", "price", "reqs", "terms" };
+
+        private Vocabulary MigrateWords()
         {
-            if (got == null || got.Length == 0) return fallback;
-            string[] result = new string[InviteConfig.TopicCount];
-            for (int i = 0; i < result.Length; i++)
-                result[i] = i < got.Length && got[i] != null ? got[i] : "";
-            return result;
+            Vocabulary v = (Words == null ? new Vocabulary() : Words).Repaired();
+            for (int i = 0; i < LegacyOrder.Length; i++)
+            {
+                TopicDef t = v.Find(LegacyOrder[i]);
+                if (t == null) continue;
+                int old = i + 1;                       // index 0 was Topic.None
+                if (AnswerRu != null && old < AnswerRu.Length
+                    && !string.IsNullOrEmpty(AnswerRu[old])) t.Ru = AnswerRu[old];
+                if (AnswerEn != null && old < AnswerEn.Length
+                    && !string.IsNullOrEmpty(AnswerEn[old])) t.En = AnswerEn[old];
+            }
+            return v;
         }
 
         // The owner's lists travel as one text box per list, one entry a line.
@@ -266,8 +282,7 @@ namespace PoeChatMacro
             var cfg = new InviteConfig();
             cfg.Slots = InviteSlots > 0 ? InviteSlots : DefaultSlots;
             cfg.Ignore = SplitLines(IgnoreList);
-            cfg.AnswerRu = NormaliseAnswers(AnswerRu, InviteConfig.DefaultRu());
-            cfg.AnswerEn = NormaliseAnswers(AnswerEn, InviteConfig.DefaultEn());
+            cfg.Voc = (Words == null ? new Vocabulary() : Words).Repaired();
             return cfg;
         }
 
@@ -506,7 +521,7 @@ namespace PoeChatMacro
         private const int MacrosHeight = 520;
         // The Invites page is the tallest; it also scrolls, so a shorter screen
         // still reaches the panes at the bottom.
-        private const int InvitesHeight = 952;
+        private const int InvitesHeight = 782;
         private const int HK_MACRO_BASE = 10;
 
         private const int WM_HOTKEY = 0x0312;
@@ -536,8 +551,9 @@ namespace PoeChatMacro
         private string apiKey = "";
         private string apiModel = Settings.DefaultApiModel;
         private bool apiOn;
-        private string[] answerRu = InviteConfig.DefaultRu();
-        private string[] answerEn = InviteConfig.DefaultEn();
+        // The live vocabulary: topics, their answers and the word lists.
+        // Mirrored here like every other setting so a rebuild of the UI keeps it.
+        private Vocabulary vocab = Vocabulary.Default();
         private double askPriceDiv = Classifier.OwnerPriceDiv;
 
         // ---- Invites tab widgets. Every handler below writes into the mirror
@@ -547,7 +563,8 @@ namespace PoeChatMacro
         private ShadInput inpLogPath, inpIgnore, inpApiKey, inpAskPrice;
         private ShadNumeric numSlots;
         private ShadSelect selModel, selTopic;
-        private ShadInput[] inpAnsRu, inpAnsEn;
+        private ShadButton btnVocab;
+        private Label lblVocab;
         private ShadInput inpQueue, inpPending;
         private Label lblCounters;
 
@@ -581,6 +598,8 @@ namespace PoeChatMacro
         // that fifth /invite - "invited 5" on screen, four invites in the game.
         // So the stop waits until the inbox is empty.
         private volatile bool stopPending;
+        // How many earlier messages from the same person the last verdict saw.
+        private volatile int lastContext;
         private string stopReason = "";
 
         // The sender's priority inbox: /invite and answer lines the watcher
@@ -1037,6 +1056,11 @@ namespace PoeChatMacro
                     + "- само сообщение, обрезанное до 24 знаков;\r\n"
                     + "- что сделано: invite N/M, answer ru, answer en, queued, "
                     + "needs answer, ignore, stop - party full.\r\n\r\n"
+                    + "[+2 ctx] в конце строки значит, что решение принято не по "
+                    + "одному сообщению, а вместе с двумя предыдущими от этого же "
+                    + "человека. Так 'есть' / 'ещё' / 'место?' тремя сообщениями "
+                    + "читается как одна заявка. Память - "
+                    + "последние несколько минут и только в пределах одного забега.\r\n\r\n"
                     + "Строка над лентой - здоровье gateway по последним 20 решениям. "
                     + "Если там 'gateway unreachable - using the word list', модель "
                     + "недоступна и решает грубый word list: инвайты идут, но точность "
@@ -1526,12 +1550,6 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------- Invites tab
 
-        private static readonly Topic[] AnswerTopics = new Topic[]
-        { Topic.Level, Topic.Points, Topic.When, Topic.Price, Topic.Reqs, Topic.Terms };
-
-        private static readonly string[] AnswerTopicNames = new string[]
-        { "level", "points", "when", "price", "reqs", "terms" };
-
         // The gateway the owner pays for. The URL is not a secret; the key is,
         // and it lives in the config file only - never in the repository.
         private const string ApiBaseUrl = "https://api.aikeysforyou.com";
@@ -1658,7 +1676,10 @@ namespace PoeChatMacro
                 if (!double.TryParse(inpAskPrice.Text.Trim(), NumberStyles.Float,
                         CultureInfo.InvariantCulture, out v) || v <= 0) return;
                 askPriceDiv = v;
-                Classifier.AskPriceDiv = v;
+                // Through the lock, not straight at the static: the watcher
+                // thread reads it, and a double written off-lock is not
+                // guaranteed to be seen whole.
+                SyncEngineConfig();
             };
             pg.Controls.Add(inpAskPrice);
 
@@ -1744,68 +1765,47 @@ namespace PoeChatMacro
             };
             pg.Controls.Add(inpIgnore);
 
-            // ---- the answers: his own words, one row per topic
-            pg.Controls.Add(Ui.Text("Answers - your words, nobody else's", 16, 352, 360, false));
+            // ---- the vocabulary: his topics, his words, edited in one place
+            pg.Controls.Add(Ui.Text("Answers and keywords - your words, nobody else's", 16, 352, 400, false));
 
             var helpAnswers = new HelpBadge
             {
-                Location = new Point(258, 353),
-                BubbleWidth = 470,
+                Location = new Point(300, 353),
+                BubbleWidth = 480,
                 Help =
                     "Нейросеть не сочиняет текст. Она только определяет, О ЧЁМ спросили, "
-                    + "а в чат уходит та строка, которую ты здесь напечатал. Шесть тем, все "
-                    + "взяты из настоящих сообщений покупателей:\r\n\r\n"
-                    + "level     каким уровнем можно идти?\r\n"
-                    + "points    это 3-е вознесение? сколько поинтов дадут?\r\n"
-                    + "when      через сколько начало? прям щас?\r\n"
-                    + "price     сколько стоит? платить до или после?\r\n"
-                    + "reqs      какие требования по хп и шмоту?\r\n"
-                    + "terms     что значит 'скам = гильд-репорт'?\r\n\r\n"
-                    + "Russian или English выбирается по сообщению самого покупателя: есть "
-                    + "кириллица - уходит русская строка, нет - английская.\r\n\r\n"
-                    + "Оставишь строку пустой - на эту тему автоответа не будет. Такое "
-                    + "сообщение попадёт в 'Needs an answer', ответишь руками."
+                    + "а в чат уходит та строка, которую ты написал сам.\r\n\r\n"
+                    + "Edit topics and words открывает редактор, где лежит всё, по чему "
+                    + "программа принимает решения:\r\n\r\n"
+                    + "ТЕМЫ ВОПРОСОВ - можно добавлять свои, переименовывать и удалять. "
+                    + "У темы есть ключевые слова (по ним её узнают) и два ответа - русский "
+                    + "и английский. Язык выбирается по сообщению покупателя: есть кириллица "
+                    + "- уходит русская строка.\r\n\r\n"
+                    + "СПИСКИ СЛОВ - по каким словам сообщение считается заявкой на инвайт, "
+                    + "мусором, благодарностью или продажей тебе вещи. Пиши корень, а не "
+                    + "слово целиком: 'мест' ловит и 'место', и 'места', и 'есть ещё место'.\r\n\r\n"
+                    + "Оставишь ответ пустым - на эту тему автоответа не будет, сообщение "
+                    + "уйдёт в 'Needs an answer' и ответишь руками."
             };
             pg.Controls.Add(helpAnswers);
             helpAnswers.BringToFront();
-            int colW = Math.Max(140, (w - 80 - 8) / 2);
-            pg.Controls.Add(Ui.Small("topic", 16, 378, 60, 18));
-            pg.Controls.Add(Ui.Small("Russian", 80, 378, colW, 18));
-            pg.Controls.Add(Ui.Small("English", 88 + colW, 378, colW, 18));
 
-            inpAnsRu = new ShadInput[AnswerTopics.Length];
-            inpAnsEn = new ShadInput[AnswerTopics.Length];
-            for (int i = 0; i < AnswerTopics.Length; i++)
+            lblVocab = Ui.Small("", 16, 386, Math.Max(200, w - 240), 18);
+            pg.Controls.Add(lblVocab);
+
+            btnVocab = new ShadButton
             {
-                int row = i;
-                int ti = (int)AnswerTopics[i];
-                int y = 398 + i * 34;
-
-                pg.Controls.Add(Ui.Small(AnswerTopicNames[i], 16, y + 8, 62, 18));
-
-                var ru = new ShadInput(false) { Location = new Point(80, y), Size = new Size(colW, Theme.ControlHeight) };
-                ru.Text = AnswerAt(answerRu, ti);
-                ru.Inner.TextChanged += delegate
-                {
-                    answerRu[(int)AnswerTopics[row]] = inpAnsRu[row].Text;
-                    SyncEngineConfig();
-                };
-                inpAnsRu[i] = ru;
-                pg.Controls.Add(ru);
-
-                var en = new ShadInput(false) { Location = new Point(88 + colW, y), Size = new Size(colW, Theme.ControlHeight) };
-                en.Text = AnswerAt(answerEn, ti);
-                en.Inner.TextChanged += delegate
-                {
-                    answerEn[(int)AnswerTopics[row]] = inpAnsEn[row].Text;
-                    SyncEngineConfig();
-                };
-                inpAnsEn[i] = en;
-                pg.Controls.Add(en);
-            }
+                Variant = ShadVariant.Outline,
+                Text = "Edit topics and words",
+                Location = new Point(Math.Max(220, w - 216), 378),
+                Size = new Size(216, Theme.ControlHeight)
+            };
+            btnVocab.Click += delegate { EditVocabulary(""); };
+            pg.Controls.Add(btnVocab);
+            RefreshVocabLine();
 
             // ---- the three read-only panes
-            int paneTop = 398 + AnswerTopics.Length * 34 + 14;
+            int paneTop = 424;
             pg.Controls.Add(Ui.Small("Waiting for a slot", 16, paneTop, 118, 18));
 
             var helpQueue = new HelpBadge
@@ -1847,10 +1847,11 @@ namespace PoeChatMacro
                     + "распознала, либо ответ для этой темы ты оставил пустым.\r\n\r\n"
                     + "Этим людям НИЧЕГО не отправлено - отвечай сам в игре.\r\n\r\n"
                     + "Если один и тот же вопрос лезет постоянно: ткни строку, выбери справа "
-                    + "тему, к которой он относится, и нажми Make a topic. Курсор встанет в "
-                    + "поле ответа для этой темы - напиши фразу, и дальше она будет уходить "
-                    + "сама.\r\n\r\n"
-                    + "Шесть тем фиксированы, а что они говорят - целиком твоё."
+                    + "тему, к которой он относится, и нажми Make a topic - откроется "
+                    + "редактор на этой теме, напиши ответ, и дальше он будет уходить "
+                    + "сам.\r\n\r\n"
+                    + "Нет подходящей темы - выбери (new topic) и заведи свою: id, "
+                    + "ключевые слова и два ответа."
             };
             pg.Controls.Add(helpPending);
             helpPending.BringToFront();
@@ -1867,7 +1868,7 @@ namespace PoeChatMacro
                 Width = 208,
                 Placeholder = "topic"
             };
-            selTopic.SetItems(AnswerTopicNames);
+            selTopic.SetItems(TopicIds());
             pg.Controls.Add(selTopic);
 
             var btnMake = new ShadButton
@@ -1889,12 +1890,6 @@ namespace PoeChatMacro
             pg.HorizontalScroll.Enabled = false;
             pg.HorizontalScroll.Visible = false;
             pg.AutoScroll = true;
-        }
-
-        private static string AnswerAt(string[] table, int index)
-        {
-            if (table == null || index < 0 || index >= table.Length) return "";
-            return table[index] == null ? "" : table[index];
         }
 
         private static ShadInput ReadOnlyPane(int x, int y, int w, int h)
@@ -1940,6 +1935,60 @@ namespace PoeChatMacro
             }
         }
 
+        // The ids he can pick from, plus the one that means "a topic I am
+        // about to invent".
+        private const string NewTopicItem = "(new topic)";
+
+        private string[] TopicIds()
+        {
+            List<string> ids = new List<string>();
+            if (vocab != null && vocab.Topics != null)
+                for (int i = 0; i < vocab.Topics.Count; i++)
+                    if (vocab.Topics[i] != null && vocab.Topics[i].Id.Length > 0)
+                        ids.Add(vocab.Topics[i].Id);
+            ids.Add(NewTopicItem);
+            return ids.ToArray();
+        }
+
+        private void RefreshVocabLine()
+        {
+            if (lblVocab == null) return;
+            int topics = vocab == null || vocab.Topics == null ? 0 : vocab.Topics.Count;
+            int words = 0;
+            if (vocab != null)
+            {
+                words += Count(vocab.BuyParts) + Count(vocab.BuyWords) + Count(vocab.JunkParts)
+                    + Count(vocab.ThanksParts) + Count(vocab.ThanksWords) + Count(vocab.ItemParts);
+                if (vocab.Topics != null)
+                    for (int i = 0; i < vocab.Topics.Count; i++)
+                        if (vocab.Topics[i] != null) words += Count(vocab.Topics[i].Words);
+            }
+            lblVocab.Text = topics + (topics == 1 ? " topic, " : " topics, ") + words + " keywords";
+        }
+
+        private static int Count(string[] xs) { return xs == null ? 0 : xs.Length; }
+
+        // Opens the editor on a topic, applies what comes back and makes it
+        // live without restarting the watcher.
+        private void EditVocabulary(string focusTopic)
+        {
+            if (vocab == null) vocab = Vocabulary.Default();
+            using (VocabEditor dlg = new VocabEditor(vocab, focusTopic))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                vocab = dlg.Result;
+            }
+            SyncEngineConfig();
+            RefreshVocabLine();
+            if (selTopic != null)
+            {
+                string keep = selTopic.SelectedItem;
+                selTopic.SetItems(TopicIds());
+                selTopic.SelectedItem = keep;
+            }
+            UpdateStatus("Topics and words saved. Save settings to keep them for next time.");
+        }
+
         // The owner's own question, turned into a topic he can answer. The
         // program still says nothing until he types the words.
         private void MakeTopic()
@@ -1953,10 +2002,10 @@ namespace PoeChatMacro
                 return;
             }
 
-            int row = selTopic.SelectedIndex;
-            if (row < 0)
+            string topic = selTopic.SelectedItem;
+            if (string.IsNullOrEmpty(topic))
             {
-                UpdateStatus("Pick the topic this question belongs to.");
+                UpdateStatus("Pick the topic this question belongs to, or '" + NewTopicItem + "'.");
                 return;
             }
 
@@ -1966,11 +2015,7 @@ namespace PoeChatMacro
             }
             RefreshInvitePanes();
 
-            ShadInput target = Classifier.IsCyrillic(picked) ? inpAnsRu[row] : inpAnsEn[row];
-            target.Inner.Focus();
-            target.Inner.SelectAll();
-            UpdateStatus("Write the " + AnswerTopicNames[row] + " answer - '" + picked
-                + "' goes to it from now on.");
+            EditVocabulary(topic == NewTopicItem ? "" : topic);
         }
 
         private string SelectedPendingLine()
@@ -1992,11 +2037,16 @@ namespace PoeChatMacro
         {
             lock (engineLock)
             {
+                // The statics first and unconditionally: the engine does not
+                // exist until the watcher starts, and the word list is read
+                // through them from the moment the window opens.
+                Classifier.Active = vocab;
+                Classifier.AskPriceDiv = askPriceDiv > 0 ? askPriceDiv : Classifier.OwnerPriceDiv;
+
                 if (engineCfg == null) return;
                 engineCfg.Slots = inviteSlots > 0 ? inviteSlots : Settings.DefaultSlots;
                 engineCfg.Ignore = Settings.SplitLines(ignoreList);
-                engineCfg.AnswerRu = answerRu;
-                engineCfg.AnswerEn = answerEn;
+                engineCfg.Voc = vocab;
             }
         }
 
@@ -2011,20 +2061,24 @@ namespace PoeChatMacro
         // place that can time it and name who answered. Called on the watcher thread,
         // from inside InviteEngine.Feed; the fields it writes are read by that same
         // thread right after Feed returns.
-        private Verdict ClassifyWhisper(string text)
+        // history is what this same person wrote in the last few minutes,
+        // oldest first - the engine keeps it, because the engine is the layer
+        // that knows who is speaking.
+        private Verdict ClassifyWhisper(string[] history, string text)
         {
+            lastContext = history == null ? 0 : history.Length;
             ModelClassifier m = model;
             if (m == null)
             {
                 lastGateway = false;
                 lastFailed = false;
                 lastTookSec = -1.0;
-                lastVerdict = Classifier.ByWords(text);
+                lastVerdict = Classifier.ByWords(history, text);
                 return lastVerdict;
             }
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            Verdict v = m.Classify(text);
+            Verdict v = m.Classify(history, text);
             sw.Stop();
 
             // ModelClassifier falls back to the word list on its own and leaves the
@@ -2199,10 +2253,15 @@ namespace PoeChatMacro
                                  int sent, int slots, bool queued)
         {
             DateTime when = DateTime.Now;      // wall clock: he reads it against his own
+            // The context marker is in the action column on purpose: it is
+            // the one place he reads per decision, and the columns either
+            // side are pinned by their own tests.
+            string what = DescribeActions(line, acts, sent, slots, queued);
+            if (lastContext > 0) what += " [+" + lastContext + " ctx]";
+
             string rendered = decisions.Add(when, lastTookSec, lastGateway, lastFailed,
                 DecisionLog.LabelText(lastVerdict.Label, lastVerdict.Topic),
-                line.Name, line.Text,
-                DescribeActions(line, acts, sent, slots, queued));
+                line.Name, line.Text, what);
 
             // A folder that cannot be written is not a reason to stop inviting.
             DecisionLog.Append(DecisionLogDir, when, rendered);
@@ -3263,10 +3322,15 @@ namespace PoeChatMacro
             apiKey = cfg.ApiKey;
             apiModel = cfg.ApiModel;
             apiOn = cfg.ApiOn;
-            answerRu = cfg.AnswerRu;
-            answerEn = cfg.AnswerEn;
+            vocab = (cfg.Words == null ? new Vocabulary() : cfg.Words).Repaired();
             askPriceDiv = cfg.AskPriceDiv;
-            Classifier.AskPriceDiv = askPriceDiv;
+
+            // Loading a profile used to set the live vocabulary but leave the
+            // running engine holding the previous one, so a whisper was
+            // LABELLED by the new topics and ANSWERED from the old: a topic
+            // the new profile has and the old one does not came back with no
+            // answer at all. SyncEngineConfig puts both behind the same lock.
+            SyncEngineConfig();
         }
 
         private void WorkerLoop(object state)
@@ -3529,8 +3593,7 @@ namespace PoeChatMacro
                 ApiKey = apiKey,
                 ApiModel = apiModel,
                 ApiOn = apiOn,
-                AnswerRu = answerRu,
-                AnswerEn = answerEn,
+                Words = vocab,
                 AskPriceDiv = askPriceDiv
             };
         }
