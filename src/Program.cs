@@ -1392,8 +1392,24 @@ namespace PoeChatMacro
             pg.Controls.Add(btnTgChat);
 
             y += 32;
-            lblTg = Ui.Text(TgStatus(), 16, y, w - 32, true);
+            lblTg = Ui.Text(TgStatus(), 16, y, 490, true);
             pg.Controls.Add(lblTg);
+
+            // The memo, because the help bubble is only found by somebody who
+            // already knows to look under the question mark.
+            var btnTgHelp = new ShadButton
+            {
+                Variant = ShadVariant.Ghost,
+                Text = "Как настроить",
+                Location = new Point(522, y - 4),
+                Size = new Size(126, 24)
+            };
+            btnTgHelp.Click += delegate
+            {
+                MessageBox.Show(this, Tg.Howto, "Telegram: как настроить",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            pg.Controls.Add(btnTgHelp);
 
             pg.Controls.Add(new HelpBadge
             {

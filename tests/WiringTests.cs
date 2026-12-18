@@ -712,6 +712,8 @@ namespace PoeChatMacro
         // program found have to survive a theme switch, and the button must
         // refuse politely with no token rather than calling Telegram with one
         // that is empty.
+        private static Panel adv0(Form f) { return (Panel)F(f, "pageAdvanced"); }
+
         private static void TelegramIsWired()
         {
             TestKit.Suite("Telegram notice");
@@ -725,6 +727,12 @@ namespace PoeChatMacro
                 TestKit.Ok(box != null && token != null && status != null,
                     "switch, token box and status line exist");
                 TestKit.Ok(!box.Checked, "and it is off until he turns it on");
+                // The memo must be a button on the page, not only a bubble.
+                bool memo = false;
+                foreach (Control c in adv0(f).Controls)
+                    if (c is ShadButton && ((ShadButton)c).Text == "Как настроить") memo = true;
+                TestKit.Ok(memo, "the how-to button is on the page");
+
                 TestKit.Ok(status.Text.IndexOf("токен") >= 0,
                     "the status says the token is missing, got '" + status.Text + "'");
 

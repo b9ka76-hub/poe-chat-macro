@@ -21,6 +21,39 @@ namespace PoeChatMacro
         public const string Api = "https://api.telegram.org/bot";
         public const int TimeoutMs = 8000;
 
+        // The memo behind the "Как настроить" button. It lives here, next to
+        // the code it describes, so the steps and the calls cannot drift
+        // apart - and the test below holds it to naming every step.
+        public const string Howto =
+            "Оповещение в Telegram: что куда нажать\r\n"
+            + "======================================\r\n\r\n"
+            + "ШАГ 1. Заведи бота.\r\n"
+            + "В Telegram найди @BotFather, напиши ему /newbot. Он спросит имя "
+            + "бота, потом логин (должен заканчиваться на bot, например "
+            + "poe_party_bot). В ответ выдаст токен - длинную строку вида\r\n"
+            + "    8123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n\r\n"
+            + "ШАГ 2. Вставь токен.\r\n"
+            + "Скопируй его целиком в поле \"bot token\" на этой вкладке, рядом "
+            + "с галочкой Telegram when the party is full.\r\n\r\n"
+            + "ШАГ 3. Напиши своему боту.\r\n"
+            + "Открой чат с ним в Telegram и отправь любое сообщение, хоть "
+            + "\"привет\". Без этого бот не имеет права писать тебе первым - "
+            + "это правило Telegram, обойти его нельзя.\r\n\r\n"
+            + "ШАГ 4. Нажми \"Найти мой чат\".\r\n"
+            + "Программа сама найдёт твой чат по последнему сообщению и пришлёт "
+            + "проверочное. Пришло - всё работает.\r\n\r\n"
+            + "ШАГ 5. Поставь галочку.\r\n"
+            + "Дальше, когда пати соберётся, в телегу придёт одна строка: "
+            + "\"Пати собрана за 1:12\". Один раз за круг, ничего больше.\r\n\r\n"
+            + "Если что-то не так:\r\n"
+            + "- \"Unauthorized\" - токен скопирован не целиком или не тот;\r\n"
+            + "- \"напиши боту любое сообщение\" - пропущен шаг 3;\r\n"
+            + "- сообщение не ушло во время забега - причина будет в ленте "
+            + "решений на вкладке Basic.\r\n\r\n"
+            + "Токен лежит в poe-chat-macro.json рядом с ключом gateway. "
+            + "Обновление этот файл не трогает, так что настраивать заново "
+            + "после апдейта не нужно.";
+
         // The message itself. He asked for the time and nothing else - no
         // nicknames - so this is deliberately one line.
         public static string Filled(double seconds)

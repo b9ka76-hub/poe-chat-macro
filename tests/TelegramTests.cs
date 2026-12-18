@@ -13,6 +13,7 @@ namespace PoeChatMacro
             Addressing();
             ChatIdOutOfUpdates();
             Refusals();
+            Memo();
         }
 
         private static void Wording()
@@ -81,6 +82,27 @@ namespace PoeChatMacro
             TestKit.Eq(Tg.ChatFrom("", out err), "", "an empty answer yields nothing");
             TestKit.Ok(err.Length > 0, "with a reason");
             TestKit.Eq(Tg.ChatFrom(null, out err), "", "and so does no answer at all");
+        }
+
+        // The memo is the thing he will actually read, so it has to name
+        // every step - including the one Telegram forces on him (writing to
+        // the bot first), which is the step people skip and then call it
+        // broken.
+        private static void Memo()
+        {
+            TestKit.Suite("Telegram: the memo");
+
+            string m = Tg.Howto;
+            TestKit.Ok(m.IndexOf("@BotFather") >= 0, "it names BotFather");
+            TestKit.Ok(m.IndexOf("/newbot") >= 0, "and the command to send him");
+            TestKit.Ok(m.IndexOf("bot token") >= 0, "it says where the token goes");
+            TestKit.Ok(m.IndexOf("напиши") >= 0 || m.IndexOf("Напиши") >= 0,
+                "it tells him to write to the bot first");
+            TestKit.Ok(m.IndexOf("Найти мой чат") >= 0, "it names the button to press");
+            TestKit.Ok(m.IndexOf("Unauthorized") >= 0, "and what the usual error means");
+            TestKit.Ok(m.IndexOf("ШАГ 1") >= 0 && m.IndexOf("ШАГ 4") >= 0,
+                "the steps are numbered, in order");
+            TestKit.Ok(m.Length > 400, "and it is a memo, not a hint");
         }
 
         private static void Refusals()

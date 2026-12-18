@@ -172,6 +172,9 @@ and a **Find my chat** button.
 Setting it up once: @BotFather -> `/newbot` -> paste the token -> write anything
 to the bot (a bot may not write first) -> press the button. The program reads
 the newest chat id out of `getUpdates`, keeps it, and sends a test message.
+A **Как настроить** button next to it prints those steps in full, including
+what `Unauthorized` means; the text is `Tg.Howto`, so it sits next to the code
+it describes and a test holds it to naming every step.
 
 What goes out is one line, `Пати собрана за 1:12`, once per round, at the
 moment the run clock stops - so both the slot count and the game's own refusal
