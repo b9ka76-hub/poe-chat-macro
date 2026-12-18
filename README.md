@@ -1,0 +1,168 @@
+# PoE Chat Macro
+
+Works with **Path of Exile 1 and Path of Exile 2** - the chat commands and the key
+sequence are identical, and the default window filter `Path of Exile` matches both
+(PoE 2 titles its window `Path of Exile 2`).
+
+Rotates Path of Exile trade channels and posts a message in each one, and - on the
+Invites tab - reads the game's own chat log to invite the buyers who answer.
+A single .NET Framework 4.x WinForms binary, no dependencies, no injection — it only
+synthesizes keystrokes with `SendInput`, the same thing AutoHotkey and Awakened PoE
+Trade do.
+
+## Run
+
+Run `PoEChatMacro.exe` (it asks for Administrator — without elevation the keystrokes
+silently do not reach the game, because PoE runs at a higher integrity level).
+
+## Basic tab
+
+| Control | Meaning |
+|---|---|
+| Message | The paste. Keep the leading `$` — that is PoE's trade-chat tag, so the line lands in trade whatever tab is focused. |
+| Max trade channel | Highest channel in the rotation; it wraps back to "Start at channel" after this one. |
+| Start at channel | First channel of the cycle. |
+| Delay between channels | Wait after a full cycle before moving to the next channel. |
+| Manual mode | F8 posts exactly one cycle and advances the channel. No timer. |
+| START / STOP | Also `F8` / `F9` globally. `Pause`/`Break` is a panic stop that works while the game has focus. |
+
+## Advanced tab
+
+Steps are one chat message per line: `text|delay_ms`.
+
+```
+/trade {t}|1000
+${msg}|2500
+```
+
+Placeholders:
+
+- `{msg}` — the message from the Basic tab
+- `{t}` — current trade channel, +1 each cycle, wraps at max
+- `{n}` — free counter, start value and step are configurable (this is the "command with a
+  number that goes +1 on every send")
+- `{max}` — the configured max channel
+
+A line starting with `#` is a comment. If a line has no trailing `|number`, it gets 1000 ms.
+
+Other settings: delays around opening chat and pressing Enter, random jitter added to every
+wait, clipboard-vs-typing mode, `Ctrl+A` pre-clear, `Escape` after sending, and the window
+title the macro requires to be focused.
+
+Press **Save settings** to write `poe-chat-macro.json` next to the script; it is reloaded
+at startup.
+
+## Invites tab
+
+Reads the game's own `logs\Client.txt` - never the screen - and sorts each incoming
+whisper into buy / question / haggle / thanks / junk.
+
+| Control | Meaning |
+|---|---|
+| Watch the game log | Starts and stops the watcher. `F9` and the Stop button stop it too, and untick it. |
+| Game log | Path to `Path of Exile\logs\Client.txt`. `Browse` picks it. |
+| Party slots | How many invites one round may send. The cap counts invites **sent**, not arrivals. |
+| Asking price, div | Your advertised price. A smaller offer is haggling; the same price in a question is a price question. |
+| Classifier model / API key / Use the model | The gateway that sorts whispers. Off, or unreachable, and the built-in word list decides instead. |
+| Never invite these | One name per line. Wins over everything else. |
+| Answers | Your own words per topic, Russian and English. The model never writes text - it only picks the topic. |
+| Waiting for a slot / Counters | The queue, and `invited N, arrived M`. |
+| Needs an answer | Whispers nothing was written for. Click a line, pick a topic, press **Make a topic**. |
+
+A buy gets `/invite <name>`, built directly and never through a placeholder. A question
+is answered, **not** invited - with only five invites to spend, one must not go to
+somebody still deciding; the buyer writes `+` after the answer, and that `+` is the
+invite. Haggling, thanks and junk get silence. Russian or English is chosen by the
+whisper itself: one Cyrillic letter picks the Russian answer.
+
+The same topic is answered to the same person once, at most three auto-answers go out
+per minute, and a name is re-invited at most twice in a row.
+
+On the last invite the spam cycle stops itself and says `Party full - N invited.` - but
+only after that last `/invite` has actually been typed. Invites queue up while the game
+is not focused and are dropped once they are more than 90 seconds old: a stale invite is
+worse than none.
+
+**The API key lives in the config file (`poe-chat-macro.json`) and in profiles, never in
+this repository and never in any committed file.** Replacing it is a one-line edit in the
+app, not a rebuild.
+
+## Build and test
+
+```
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform:x64 /optimize+ ^
+  /out:PoEChatMacro.exe /win32manifest:src\app.manifest ^
+  /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll ^
+  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs
+```
+
+```
+tests\run-tests.cmd
+```
+
+builds and runs both suites - the macro suite against a real window that does not exist,
+and the offline suites for the log parser, the classifier, the invite engine and the
+settings wiring. Neither needs the game running, and neither types anything.
+
+## Why the send sequence looks like this
+
+Per chat line: `Enter` → `Ctrl+A` → `Ctrl+V` → `Enter` → `Escape`.
+
+- This is the sequence in [awakened-poe-trade](https://github.com/snosme/awakened-poe-trade),
+  `main/src/shortcuts/text-box.ts:18-50`.
+- **Text goes through the clipboard, not typed keystrokes.** Awakened never synthesizes the
+  message text at all. For a Cyrillic paste this is the route with evidence behind it;
+  `KEYEVENTF_UNICODE` typing is kept as a fallback checkbox but is unverified in PoE.
+- **`Ctrl+A` first** because the chat box keeps whatever was in it last time. Every tool
+  works around this differently (Awakened uses `Ctrl+A`, POE-Trades-Companion sends `/` then
+  backspace, POE_TradeMessageSpammer sends two backspaces).
+- **Keys are sent by scancode**, not virtual key, so a non-QWERTY layout does not break them.
+- Delays default to ~130 ms within a cycle and 2500 ms between channels, following
+  `nidark/Poe-Companion` (`PoeCompanion.ahk:128, 771-776`). Awakened throttles overlapping
+  sends with the comment *"This throttling helps against disconnects from 'Too many actions'"*
+  (`HostClipboard.ts:101-104`) — that is the one hard constraint on speed that any source
+  states, so do not drop the channel delay below ~2000 ms.
+- A held physical `Shift` is released before each send, so the line cannot land as a
+  modified keypress (`Guruds/PoE_MultiScript` does the same).
+
+## Known unknowns
+
+These were not answerable from any source and need a hand test in-game:
+
+- Whether `Enter` closes the chat box after sending (inferred from community macros, not
+  documented). The `Escape` step makes it not matter.
+- Whether Cyrillic survives `Ctrl+V` into the chat box in the current patch — some old forum
+  posts claim `Ctrl+V` does not work in PoE chat at all, while Awakened relies on it today.
+  Test with one channel before running a full rotation.
+- The server's actual message rate limit. No source states a number.
+- The real maximum trade channel index. Channels are league-scoped and sparse; `Trade 820`
+  exists. That is why max is a setting, not a constant.
+
+## First run checklist
+
+1. Set **Max trade channel** to `1` and leave Manual mode on.
+2. Focus PoE, press `F8` once, and check the line arrived intact in trade chat.
+3. Only then raise the channel count and switch to the timer.
+
+## The exe
+
+`PoEChatMacro.exe` is a native WinForms binary built from `src/` with the .NET Framework
+compiler that ships with Windows - no PowerShell wrapper, no runtime to install. The
+build line is under **Build and test** above.
+
+The manifest requests `requireAdministrator`, so Windows shows a UAC prompt on launch -
+that is deliberate: PoE runs at a higher integrity level and drops `SendInput` from a
+lower one.
+
+### Look
+
+The UI is drawn by hand from the shadcn/ui Figma kit's tokens (see the comment block at
+the top of `src/Theme.cs` for which node each value came from). Light and dark both ship;
+the dark values are the same neutral scale swapped end for end, not read from the file.
+
+`fonts/` holds Geist and Geist Mono (Vercel, OFL) as the primary pair, with Inter - the
+family the kit itself specifies - and JetBrains Mono kept as the fallback chain. Licenses
+ship alongside. They are registered with
+`AddFontResourceEx(..., FR_PRIVATE)` at startup - loaded for this process only, nothing is
+installed into Windows. Keep the `fonts/` folder next to the exe; without it the app falls
+back to Segoe UI Variable and Consolas and still runs.

@@ -47,6 +47,18 @@ namespace PoeChatMacro
             ProfileJson();
             OldProfileDefaults();
             InboxBetweenSteps();
+            PendingStopWaitsForTheInbox();
+            StaleLinesAgeOut();
+        }
+
+        // Clicking a ShadCheck is the only thing that raises CheckedChanged -
+        // assigning Checked does not - so the suite clicks it the way a hand
+        // does, through the protected handler.
+        private static void Click(ShadCheck box)
+        {
+            MethodInfo mi = typeof(ShadCheck).GetMethod("OnClick",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            mi.Invoke(box, new object[] { EventArgs.Empty });
         }
 
         // ---------------------------------------------------------------
@@ -133,6 +145,81 @@ namespace PoeChatMacro
                 // reaches the form's mirror would show up here as a mismatch.
                 TestKit.Eq(typeof(Settings).GetField("AskPriceDiv") != null, true,
                     "Settings exposes AskPriceDiv");
+
+                // ------------------------------------------------------
+                // Task 6. The round-trip above only proves the mirrors. A
+                // control wired to nothing still looks alive, so every control
+                // the Invites tab adds is driven here the way a hand drives it,
+                // and the mirror is read back. Forget one binding and this
+                // goes red instead of dying quietly on the next theme switch.
+                // ------------------------------------------------------
+                ((ShadInput)F(f, "inpLogPath")).Inner.Text = @"C:\poe\logs\Other.txt";
+                TestKit.Eq(F(f, "gameLogPath"), @"C:\poe\logs\Other.txt",
+                    "the log path box writes into gameLogPath");
+
+                ((ShadNumeric)F(f, "numSlots")).Value = 6;
+                TestKit.Eq(F(f, "inviteSlots"), 6, "the slot box writes into inviteSlots");
+
+                ((ShadInput)F(f, "inpIgnore")).Inner.Text = "Жабе\r\nShama__";
+                TestKit.Eq(F(f, "ignoreList"), "Жабе\r\nShama__",
+                    "the ignore box writes into ignoreList");
+
+                ((ShadInput)F(f, "inpApiKey")).Inner.Text = "sk-typed-by-hand";
+                TestKit.Eq(F(f, "apiKey"), "sk-typed-by-hand",
+                    "the key box writes into apiKey");
+
+                ((ShadSelect)F(f, "selModel")).SelectedItem = "deepseek-v4-pro-0813";
+                TestKit.Eq(F(f, "apiModel"), "deepseek-v4-pro-0813",
+                    "the model picker writes into apiModel");
+
+                ((ShadInput)F(f, "inpAskPrice")).Inner.Text = "6.5";
+                TestKit.Eq(F(f, "askPriceDiv"), 6.5, "the price box writes into askPriceDiv");
+                TestKit.Eq(Classifier.AskPriceDiv, 6.5,
+                    "and reaches the classifier without a restart");
+
+                // A price that is not a number must not wipe the one he set.
+                ((ShadInput)F(f, "inpAskPrice")).Inner.Text = "six";
+                TestKit.Eq(F(f, "askPriceDiv"), 6.5, "garbage in the price box is ignored");
+
+                var ru0 = (ShadInput[])F(f, "inpAnsRu");
+                var en0 = (ShadInput[])F(f, "inpAnsEn");
+                ru0[0].Inner.Text = "с любого, даже 1 лвл";
+                en0[5].Inner.Text = "scam me and the guild reports you";
+                TestKit.Eq(((string[])F(f, "answerRu"))[(int)Topic.Level], "с любого, даже 1 лвл",
+                    "the Russian answer box writes into answerRu");
+                TestKit.Eq(((string[])F(f, "answerEn"))[(int)Topic.Terms],
+                    "scam me and the guild reports you",
+                    "the English answer box writes into answerEn");
+
+                // The two switches. InviteOn came in as true, so the first
+                // click turns it off; the second puts it back.
+                var chkInvite = (ShadCheck)F(f, "chkInvite");
+                Click(chkInvite);
+                TestKit.Eq(F(f, "inviteOn"), false, "the watcher switch writes into inviteOn");
+                Click(chkInvite);
+                TestKit.Eq(F(f, "inviteOn"), true, "the watcher switch turns back on");
+
+                var chkApi = (ShadCheck)F(f, "chkApi");
+                Click(chkApi);
+                TestKit.Eq(F(f, "apiOn"), false, "the gateway switch writes into apiOn");
+
+                // And all of it survives the capture half of a theme switch.
+                Settings again = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(again.GameLogPath, @"C:\poe\logs\Other.txt",
+                    "the typed log path survives a capture");
+                TestKit.Eq(again.InviteSlots, 6, "the typed slot count survives a capture");
+                TestKit.Eq(again.IgnoreList, "Жабе\r\nShama__",
+                    "the typed ignore list survives a capture");
+                TestKit.Eq(again.ApiKey, "sk-typed-by-hand", "the typed key survives a capture");
+                TestKit.Eq(again.ApiModel, "deepseek-v4-pro-0813",
+                    "the picked model survives a capture");
+                TestKit.Eq(again.AskPriceDiv, 6.5, "the typed price survives a capture");
+                TestKit.Eq(again.AnswerRu[(int)Topic.Level], "с любого, даже 1 лвл",
+                    "the typed Russian answer survives a capture");
+                TestKit.Eq(again.AnswerEn[(int)Topic.Terms], "scam me and the guild reports you",
+                    "the typed English answer survives a capture");
+                TestKit.Eq(again.InviteOn, true, "the watcher switch survives a capture");
+                TestKit.Eq(again.ApiOn, false, "the gateway switch survives a capture");
             }
             finally
             {
@@ -311,6 +398,112 @@ namespace PoeChatMacro
                 Call(f, "DrainInbox", focused);
                 TestKit.Eq(Call(f, "InboxCount"), 1,
                     "an unfocused game holds the invite in the queue");
+            }
+            finally
+            {
+                if (f != null) f.Dispose();
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // The bug Task 5 handed over. The engine emits Invite and StopCycle in
+        // ONE batch for the fifth invite. Routing StopCycle straight to
+        // PostStop killed the sender before DrainInbox typed that invite: the
+        // owner read "invited 5" and the fifth buyer was never invited. The
+        // stop now waits for an empty inbox, and the proof is the order.
+        // ---------------------------------------------------------------
+        private static void PendingStopWaitsForTheInbox()
+        {
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = false;
+                ((ShadInput)F(f, "inpSteps")).Inner.Text = "/trade {t} ru|0";
+
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+                SetF(f, "workerRunning", true);      // the sender is alive and will drain
+
+                object c = Call(f, "Snapshot");
+
+                // Exactly what the engine returns on the fifth invite.
+                Call(f, "ApplyInviteAction",
+                    new InviteAction(ActionKind.Invite, "Zonnicc", "/invite Zonnicc"));
+                Call(f, "ApplyInviteAction",
+                    new InviteAction(ActionKind.StopCycle, "Zonnicc", "Party full - 5 invited."));
+
+                TestKit.Eq(F(f, "stopPending"), true, "StopCycle asks for a stop");
+                TestKit.Eq(Call(f, "InboxCount"), 1, "the fifth invite is still queued");
+                TestKit.Eq(sent.Count, 0, "nothing has been typed yet");
+
+                Call(f, "OneStep", c);
+                TestKit.Eq(sent.Count, 1, "the step's own line went out");
+                TestKit.Eq(F(f, "stopPending"), true,
+                    "the stop is still waiting - the invite has not gone out");
+
+                object stopped = Call(f, "ServeInbox", c);
+                TestKit.Eq(sent.Count, 2, "the drain typed the queued invite");
+                TestKit.Eq(sent[1], "/invite Zonnicc",
+                    "the fifth /invite is typed BEFORE the cycle stops");
+                TestKit.Eq(stopped, true, "and only then does ServeInbox stop the cycle");
+                TestKit.Eq(F(f, "stopPending"), false, "the pending stop is spent");
+                TestKit.Eq(Call(f, "InboxCount"), 0, "the inbox is empty");
+
+                // The other half: while the game is unfocused nothing can be
+                // typed, so the stop must not fire either - it would strand the
+                // invite in a queue nobody will ever drain.
+                ((ShadCheck)F(f, "chkFocus")).Checked = true;
+                object focused = Call(f, "Snapshot");
+                Call(f, "PostChatLine", "/invite Later");
+                Call(f, "ApplyInviteAction",
+                    new InviteAction(ActionKind.StopCycle, "Later", "Party full - 5 invited."));
+                TestKit.Eq(Call(f, "ServeInbox", focused), false,
+                    "an unfocused game defers the stop with the invite");
+                TestKit.Eq(Call(f, "InboxCount"), 1, "and the invite is still there");
+
+                // With no sender running there is nothing to wait for, so the
+                // stop must not be swallowed.
+                SetF(f, "workerRunning", false);
+                SetF(f, "stopPending", false);
+                Call(f, "ApplyInviteAction",
+                    new InviteAction(ActionKind.StopCycle, "X", "Party full - 5 invited."));
+                TestKit.Eq(F(f, "stopPending"), false,
+                    "with no cycle running the stop is applied at once");
+            }
+            finally
+            {
+                if (f != null) f.Dispose();
+            }
+        }
+
+        // Carry-over 4: DrainInbox holds the queue while the game is unfocused,
+        // so a long alt-tab would grow it without bound and then type a
+        // ten-minute-old /invite at a buyer who has long given up.
+        private static void StaleLinesAgeOut()
+        {
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = false;
+                ((ShadInput)F(f, "inpSteps")).Inner.Text = "/trade {t} ru|0";
+
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+                object c = Call(f, "Snapshot");
+
+                Call(f, "PostChatLine", "/invite Stale", DateTime.UtcNow.AddMinutes(-10));
+                TestKit.Eq(Call(f, "InboxCount"), 0, "a ten-minute-old invite is dropped");
+
+                Call(f, "PostChatLine", "/invite Fresh", DateTime.UtcNow);
+                TestKit.Eq(Call(f, "InboxCount"), 1, "a fresh one is kept");
+
+                Call(f, "DrainInbox", c);
+                TestKit.Eq(sent.Count, 1, "only the fresh line was typed");
+                TestKit.Eq(sent[0], "/invite Fresh", "and it is the fresh one");
             }
             finally
             {

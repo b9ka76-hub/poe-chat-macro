@@ -499,6 +499,9 @@ namespace PoeChatMacro
         private const int BasicHeight = 570;
         private const int AdvancedHeight = 884;
         private const int MacrosHeight = 520;
+        // The Invites page is the tallest; it also scrolls, so a shorter screen
+        // still reaches the panes at the bottom.
+        private const int InvitesHeight = 900;
         private const int HK_MACRO_BASE = 10;
 
         private const int WM_HOTKEY = 0x0312;
@@ -532,11 +535,53 @@ namespace PoeChatMacro
         private string[] answerEn = InviteConfig.DefaultEn();
         private double askPriceDiv = Classifier.OwnerPriceDiv;
 
+        // ---- Invites tab widgets. Every handler below writes into the mirror
+        // field above, never only into the control: CaptureSettings reads the
+        // mirrors, so a control bound to nothing dies on a theme switch.
+        private ShadCheck chkInvite, chkApi;
+        private ShadInput inpLogPath, inpIgnore, inpApiKey, inpAskPrice;
+        private ShadNumeric numSlots;
+        private ShadSelect selModel, selTopic;
+        private ShadInput[] inpAnsRu, inpAnsEn;
+        private ShadInput inpQueue, inpPending;
+        private Label lblCounters;
+
+        // The watcher: one background thread tailing the game's own log,
+        // feeding the engine and pushing the engine's actions into the
+        // sender's inbox. It touches no control except through BeginInvoke.
+        private Thread watcher;
+        private volatile bool watcherRunning;
+        private InviteEngine engine;
+        private InviteConfig engineCfg;
+        private readonly object engineLock = new object();
+        private ModelClassifier model;
+
+        // The engine emits Invite and StopCycle in the same batch for the fifth
+        // invite. Stopping at once kills the sender before DrainInbox types
+        // that fifth /invite - "invited 5" on screen, four invites in the game.
+        // So the stop waits until the inbox is empty.
+        private volatile bool stopPending;
+        private string stopReason = "";
+
         // The sender's priority inbox: /invite and answer lines the watcher
         // produced, drained by WorkerLoop between steps. Guarded by its own
         // lock because the watcher thread writes it and the sender reads it.
-        private readonly Queue<string> inbox = new Queue<string>();
+        private readonly Queue<InboxLine> inbox = new Queue<InboxLine>();
         private readonly object inboxLock = new object();
+
+        // An invite is only worth sending while the buyer is still waiting.
+        // DrainInbox holds everything while the game is unfocused, so a long
+        // alt-tab would otherwise grow the queue without bound and then type a
+        // ten-minute-old /invite at a buyer who has given up.
+        private const int InboxMaxAgeMs = 90000;
+
+        private struct InboxLine
+        {
+            public string Text;
+            public DateTime When;
+
+            public InboxLine(string text, DateTime when) { Text = text; When = when; }
+        }
 
         // Test seam. Null in the app, so every line goes through SendChatLine
         // and the real keyboard; the wiring suite sets it to record lines
@@ -548,6 +593,7 @@ namespace PoeChatMacro
         private HotkeyBox hkMacro;
         private ShadButton[] variantButtons;
         private Panel pageMacros;
+        private Panel pageInvites;
         private List<Step> pendingMacro;
         private ShadNumeric numMaxTrade, numTradeStart, numCycle, numOpenDelay,
                             numPreSend, numJitter, numCharDelay, numCounter, numCounterStep;
@@ -605,7 +651,7 @@ namespace PoeChatMacro
 
 
             BuildUi(cfg);
-            FormClosing += delegate { StopMacro(); };
+            FormClosing += delegate { StopWatcher(null); StopMacro(); };
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -617,6 +663,7 @@ namespace PoeChatMacro
 
         protected override void OnHandleDestroyed(EventArgs e)
         {
+            StopWatcher(null);
             UnregisterHotKey(Handle, HK_START);
             UnregisterHotKey(Handle, HK_STOP);
             base.OnHandleDestroyed(e);
@@ -647,10 +694,10 @@ namespace PoeChatMacro
             };
             Controls.Add(titleBar);
 
-            var tabs = new ShadTabs("Basic", "Advanced", "Macros")
+            var tabs = new ShadTabs("Basic", "Advanced", "Macros", "Invites")
             {
                 Location = new Point(16, 56),
-                Size = new Size(340, 36)
+                Size = new Size(440, 36)
             };
             Controls.Add(tabs);
 
@@ -703,9 +750,18 @@ namespace PoeChatMacro
                 BackColor = Color.Transparent,
                 Visible = false
             };
+            pageInvites = new Panel
+            {
+                Location = new Point(0, 104),
+                Size = new Size(ClientSize.Width, InvitesHeight - 104),
+                BackColor = Color.Transparent,
+                Visible = false,
+                AutoScroll = true          // the one page taller than a short screen
+            };
             Controls.Add(pageBasic);
             Controls.Add(pageAdvanced);
             Controls.Add(pageMacros);
+            Controls.Add(pageInvites);
 
             tabs.SelectedChanged += delegate
             {
@@ -713,10 +769,13 @@ namespace PoeChatMacro
                 pageBasic.Visible = idx == 0;
                 pageAdvanced.Visible = idx == 1;
                 pageMacros.Visible = idx == 2;
+                pageInvites.Visible = idx == 3;
                 // Each tab is a different length; one fixed height left dead space.
                 // Relaying explicitly: OnResize alone clipped the Advanced page,
                 // because the panel was not resized yet when it became visible.
-                int want = idx == 0 ? BasicHeight : (idx == 1 ? AdvancedHeight : MacrosHeight);
+                int want = idx == 0 ? BasicHeight
+                         : (idx == 1 ? AdvancedHeight
+                         : (idx == 2 ? MacrosHeight : InvitesHeight));
                 if (Height < want) Height = want;
                 LayoutPages();
             };
@@ -724,6 +783,7 @@ namespace PoeChatMacro
             BuildBasic(cfg);
             BuildAdvanced(cfg);
             BuildMacros(cfg);
+            BuildInvites(cfg);
 
             ResumeLayout();
             RefreshChips();
@@ -873,7 +933,7 @@ namespace PoeChatMacro
                 Size = new Size(150, Theme.ControlHeightLg),
                 Enabled = false
             };
-            btnStop.Click += delegate { StopMacro(); };
+            btnStop.Click += delegate { StopAll(); };
             pg.Controls.Add(btnStop);
 
             btnReset = new ShadButton
@@ -1221,6 +1281,546 @@ namespace PoeChatMacro
 
         }
 
+        // ------------------------------------------------------- Invites tab
+
+        private static readonly Topic[] AnswerTopics = new Topic[]
+        { Topic.Level, Topic.Points, Topic.When, Topic.Price, Topic.Reqs, Topic.Terms };
+
+        private static readonly string[] AnswerTopicNames = new string[]
+        { "level", "points", "when", "price", "reqs", "terms" };
+
+        // The gateway the owner pays for. The URL is not a secret; the key is,
+        // and it lives in the config file only - never in the repository.
+        private const string ApiBaseUrl = "https://api.aikeysforyou.com";
+        private const int ApiTimeoutMs = 4000;
+        private const int WatcherPollMs = 300;
+
+        private static readonly string[] ApiModels = new string[]
+        {
+            "deepseek-v4.1-flash-1214",
+            "deepseek-v4-flash-1214",
+            "deepseek-v4-pro-0813"
+        };
+
+        private void BuildInvites(Settings cfg)
+        {
+            var pg = pageInvites;
+            // This page scrolls, and the vertical scrollbar eats the right
+            // margin: laying it out to the full width adds a horizontal bar.
+            int w = ClientSize.Width - 50;
+
+            pg.Controls.Add(Ui.Text("Auto-invite", 16, 4, 120, false));
+
+            var help = new HelpBadge
+            {
+                Location = new Point(110, 5),
+                BubbleWidth = 470,
+                Help =
+                    "This reads the game's OWN chat log - it never reads the screen and never "
+                    + "sends anything on its own except the lines below.\r\n\r\n"
+                    + "A whisper is sorted into buy / question / haggle / thanks / junk. Only a "
+                    + "buy gets an /invite, and only a question whose topic you have written an "
+                    + "answer for gets a reply. Haggling, thanks and junk get silence.\r\n\r\n"
+                    + "A question is answered, NOT invited: the buyer writes '+' after your "
+                    + "answer, and that '+' is the invite.\r\n\r\n"
+                    + "The slot count is a cap on invites SENT, not on arrivals. On the last one "
+                    + "the spam cycle stops itself and the party is yours to finish.\r\n\r\n"
+                    + "Russian or English is picked by the whisper itself: one Cyrillic letter "
+                    + "and the Russian answer goes out.\r\n\r\n"
+                    + "The model only PICKS a topic - every word that reaches the chat is yours. "
+                    + "With the gateway off, or when it is slow or unreachable, the built-in word "
+                    + "list decides instead.\r\n\r\n"
+                    + "A question nobody wrote an answer for lands in 'Needs an answer'. Pick a "
+                    + "topic beside it and press 'Make a topic' to fill that answer in."
+            };
+            pg.Controls.Add(help);
+            help.BringToFront();
+
+            chkInvite = new ShadCheck
+            {
+                Text = "Watch the game log and invite buyers",
+                Location = new Point(16, 30),
+                Width = w,
+                Checked = inviteOn
+            };
+            chkInvite.CheckedChanged += delegate
+            {
+                inviteOn = chkInvite.Checked;
+                if (inviteOn) StartWatcher();
+                else StopWatcher("Watcher off.");
+            };
+            pg.Controls.Add(chkInvite);
+
+            pg.Controls.Add(Ui.Small("Game log  (Path of Exile\\logs\\Client.txt)", 16, 58, 320, 18));
+
+            inpLogPath = new ShadInput(false)
+            {
+                Location = new Point(16, 78),
+                Size = new Size(Math.Max(200, w - 124), Theme.ControlHeight)
+            };
+            inpLogPath.Text = gameLogPath;
+            inpLogPath.SetPlaceholder("C:\\...\\Path of Exile\\logs\\Client.txt");
+            inpLogPath.Inner.TextChanged += delegate { gameLogPath = inpLogPath.Text; };
+            pg.Controls.Add(inpLogPath);
+
+            var btnBrowse = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Browse",
+                Location = new Point(16 + Math.Max(200, w - 124) + 8, 78),
+                Size = new Size(108, Theme.ControlHeight)
+            };
+            btnBrowse.Click += delegate { BrowseLog(); };
+            pg.Controls.Add(btnBrowse);
+
+            pg.Controls.Add(Ui.Small("Party slots", 16, 120, 100, 18));
+            pg.Controls.Add(Ui.Small("Asking price, div", 124, 120, 120, 18));
+            pg.Controls.Add(Ui.Small("Classifier model", 256, 120, 200, 18));
+
+            numSlots = new ShadNumeric
+            {
+                Location = new Point(16, 138),
+                Width = 100,
+                Minimum = 1,
+                Maximum = 20
+            };
+            numSlots.Value = inviteSlots;
+            numSlots.ValueChanged += delegate
+            {
+                int v = numSlots.Value;
+                if (v == inviteSlots) return;
+                bool grew = v > inviteSlots;
+                inviteSlots = v;
+                SyncEngineConfig();
+                // Raising the cap frees slots, and the names already waiting in
+                // the queue are what fills them.
+                if (grew) DrainEngine();
+            };
+            pg.Controls.Add(numSlots);
+
+            inpAskPrice = new ShadInput(false)
+            {
+                Location = new Point(124, 138),
+                Size = new Size(124, Theme.ControlHeight)
+            };
+            inpAskPrice.Text = askPriceDiv.ToString(CultureInfo.InvariantCulture);
+            inpAskPrice.Inner.TextChanged += delegate
+            {
+                double v;
+                if (!double.TryParse(inpAskPrice.Text.Trim(), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out v) || v <= 0) return;
+                askPriceDiv = v;
+                Classifier.AskPriceDiv = v;
+            };
+            pg.Controls.Add(inpAskPrice);
+
+            selModel = new ShadSelect
+            {
+                Location = new Point(256, 138),
+                Width = Math.Max(200, w - 256)
+            };
+            selModel.SetItems(ApiModels);
+            selModel.SelectedItem = apiModel;
+            if (selModel.SelectedIndex < 0)
+            {
+                // A model from a profile this build does not list is still his
+                // choice: show it rather than silently swapping it out.
+                var merged = new List<string>(ApiModels);
+                merged.Insert(0, apiModel);
+                selModel.SetItems(merged.ToArray());
+                selModel.SelectedItem = apiModel;
+            }
+            selModel.SelectedChanged += delegate
+            {
+                if (selModel.SelectedItem.Length == 0) return;
+                apiModel = selModel.SelectedItem;
+                RebuildModel();
+            };
+            pg.Controls.Add(selModel);
+
+            pg.Controls.Add(Ui.Small("API key  (stored in the config file, never in the repo)",
+                16, 178, 360, 18));
+
+            inpApiKey = new ShadInput(false)
+            {
+                Location = new Point(16, 198),
+                Size = new Size(Math.Max(200, w - 124), Theme.ControlHeight)
+            };
+            inpApiKey.Text = apiKey;
+            inpApiKey.Inner.UseSystemPasswordChar = true;
+            inpApiKey.SetPlaceholder("sk-...");
+            inpApiKey.Inner.TextChanged += delegate
+            {
+                apiKey = inpApiKey.Text;
+                RebuildModel();
+            };
+            pg.Controls.Add(inpApiKey);
+
+            var btnShowKey = new ShadButton
+            {
+                Variant = ShadVariant.Ghost,
+                Text = "Show",
+                Location = new Point(16 + Math.Max(200, w - 124) + 8, 198),
+                Size = new Size(108, Theme.ControlHeight)
+            };
+            btnShowKey.Click += delegate
+            {
+                bool hidden = inpApiKey.Inner.UseSystemPasswordChar;
+                inpApiKey.Inner.UseSystemPasswordChar = !hidden;
+                btnShowKey.Text = hidden ? "Hide" : "Show";
+                btnShowKey.Invalidate();
+            };
+            pg.Controls.Add(btnShowKey);
+
+            chkApi = new ShadCheck
+            {
+                Text = "Use the model to sort whispers (off = the built-in word list)",
+                Location = new Point(16, 238),
+                Width = w,
+                Checked = apiOn
+            };
+            chkApi.CheckedChanged += delegate
+            {
+                apiOn = chkApi.Checked;
+                RebuildModel();
+            };
+            pg.Controls.Add(chkApi);
+
+            pg.Controls.Add(Ui.Small("Never invite these - one name per line", 16, 266, 300, 18));
+            inpIgnore = new ShadInput(true) { Location = new Point(16, 286), Size = new Size(300, 78) };
+            inpIgnore.Text = ignoreList;
+            inpIgnore.Inner.TextChanged += delegate
+            {
+                ignoreList = inpIgnore.Text;
+                SyncEngineConfig();
+            };
+            pg.Controls.Add(inpIgnore);
+
+            // ---- the answers: his own words, one row per topic
+            pg.Controls.Add(Ui.Text("Answers - your words, nobody else's", 16, 376, 360, false));
+            int colW = Math.Max(140, (w - 80 - 8) / 2);
+            pg.Controls.Add(Ui.Small("topic", 16, 402, 60, 18));
+            pg.Controls.Add(Ui.Small("Russian", 80, 402, colW, 18));
+            pg.Controls.Add(Ui.Small("English", 88 + colW, 402, colW, 18));
+
+            inpAnsRu = new ShadInput[AnswerTopics.Length];
+            inpAnsEn = new ShadInput[AnswerTopics.Length];
+            for (int i = 0; i < AnswerTopics.Length; i++)
+            {
+                int row = i;
+                int ti = (int)AnswerTopics[i];
+                int y = 422 + i * 38;
+
+                pg.Controls.Add(Ui.Small(AnswerTopicNames[i], 16, y + 8, 62, 18));
+
+                var ru = new ShadInput(false) { Location = new Point(80, y), Size = new Size(colW, Theme.ControlHeight) };
+                ru.Text = AnswerAt(answerRu, ti);
+                ru.Inner.TextChanged += delegate
+                {
+                    answerRu[(int)AnswerTopics[row]] = inpAnsRu[row].Text;
+                    SyncEngineConfig();
+                };
+                inpAnsRu[i] = ru;
+                pg.Controls.Add(ru);
+
+                var en = new ShadInput(false) { Location = new Point(88 + colW, y), Size = new Size(colW, Theme.ControlHeight) };
+                en.Text = AnswerAt(answerEn, ti);
+                en.Inner.TextChanged += delegate
+                {
+                    answerEn[(int)AnswerTopics[row]] = inpAnsEn[row].Text;
+                    SyncEngineConfig();
+                };
+                inpAnsEn[i] = en;
+                pg.Controls.Add(en);
+            }
+
+            // ---- the three read-only panes
+            int paneTop = 422 + AnswerTopics.Length * 38 + 14;
+            pg.Controls.Add(Ui.Small("Waiting for a slot", 16, paneTop, 200, 18));
+            pg.Controls.Add(Ui.Small("Counters", 330, paneTop, 200, 18));
+
+            inpQueue = ReadOnlyPane(16, paneTop + 20, 300, 76);
+            pg.Controls.Add(inpQueue);
+
+            var card = new ShadCard
+            {
+                Location = new Point(330, paneTop + 20),
+                Size = new Size(Math.Max(200, w - 314), 76)
+            };
+            lblCounters = Ui.Text("invited 0, arrived 0", 14, 12, Math.Max(180, w - 342), false);
+            card.Controls.Add(lblCounters);
+            card.Controls.Add(Ui.Small("the cap counts invites sent, arrivals are the truth beside it",
+                14, 38, Math.Max(180, w - 342), 30));
+            pg.Controls.Add(card);
+
+            int askTop = paneTop + 110;
+            pg.Controls.Add(Ui.Small("Needs an answer - click a line, pick its topic, make a topic",
+                16, askTop, 420, 18));
+
+            inpPending = ReadOnlyPane(16, askTop + 20, Math.Max(200, w - 224), 86);
+            pg.Controls.Add(inpPending);
+
+            selTopic = new ShadSelect
+            {
+                Location = new Point(16 + Math.Max(200, w - 224) + 8, askTop + 20),
+                Width = 208,
+                Placeholder = "topic"
+            };
+            selTopic.SetItems(AnswerTopicNames);
+            pg.Controls.Add(selTopic);
+
+            var btnMake = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Make a topic",
+                Location = new Point(16 + Math.Max(200, w - 224) + 8, askTop + 60),
+                Size = new Size(208, Theme.ControlHeight)
+            };
+            btnMake.Click += delegate { MakeTopic(); };
+            pg.Controls.Add(btnMake);
+
+            RefreshInvitePanes();
+
+            // A theme switch rebuilds this page; the watcher is not restarted,
+            // and it only starts at all for a log file that exists.
+            if (inviteOn) StartWatcher();
+        }
+
+        private static string AnswerAt(string[] table, int index)
+        {
+            if (table == null || index < 0 || index >= table.Length) return "";
+            return table[index] == null ? "" : table[index];
+        }
+
+        private static ShadInput ReadOnlyPane(int x, int y, int w, int h)
+        {
+            var pane = new ShadInput(true) { Location = new Point(x, y), Size = new Size(w, h) };
+            pane.Inner.ReadOnly = true;
+            pane.Inner.ScrollBars = ScrollBars.Vertical;
+            return pane;
+        }
+
+        private void BrowseLog()
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = "Pick the game's Client.txt";
+                dlg.Filter = "Client log (Client.txt)|Client.txt|Text files (*.txt)|*.txt|All files (*.*)|*.*";
+                try
+                {
+                    string dir = System.IO.Path.GetDirectoryName(gameLogPath);
+                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) dlg.InitialDirectory = dir;
+                }
+                catch (ArgumentException) { /* an unusable path is not a reason to refuse the dialog */ }
+
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                gameLogPath = dlg.FileName;
+                inpLogPath.Inner.Text = gameLogPath;
+                StopWatcher(null);
+                if (inviteOn) StartWatcher();
+            }
+        }
+
+        // The owner's own question, turned into a topic he can answer. The
+        // program still says nothing until he types the words.
+        private void MakeTopic()
+        {
+            if (inpPending == null || selTopic == null) return;
+
+            string picked = SelectedPendingLine();
+            if (picked.Length == 0)
+            {
+                UpdateStatus("Click the line in 'Needs an answer' first.");
+                return;
+            }
+
+            int row = selTopic.SelectedIndex;
+            if (row < 0)
+            {
+                UpdateStatus("Pick the topic this question belongs to.");
+                return;
+            }
+
+            lock (engineLock)
+            {
+                if (engine != null) engine.Pending.Remove(picked);
+            }
+            RefreshInvitePanes();
+
+            ShadInput target = Classifier.IsCyrillic(picked) ? inpAnsRu[row] : inpAnsEn[row];
+            target.Inner.Focus();
+            target.Inner.SelectAll();
+            UpdateStatus("Write the " + AnswerTopicNames[row] + " answer - '" + picked
+                + "' goes to it from now on.");
+        }
+
+        private string SelectedPendingLine()
+        {
+            string[] lines = inpPending.Inner.Lines;
+            if (lines.Length == 0) return "";
+            int i = inpPending.Inner.GetLineFromCharIndex(inpPending.Inner.SelectionStart);
+            if (i < 0 || i >= lines.Length) i = 0;
+            if (lines[i].Trim().Length == 0) i = 0;
+            return lines[i].Trim();
+        }
+
+        // ---- the engine and its watcher thread
+
+        // One config object, mutated in place from the mirror fields, so a
+        // changed answer or a changed ignore list reaches a running engine
+        // without restarting the watcher.
+        private void SyncEngineConfig()
+        {
+            lock (engineLock)
+            {
+                if (engineCfg == null) return;
+                engineCfg.Slots = inviteSlots > 0 ? inviteSlots : Settings.DefaultSlots;
+                engineCfg.Ignore = Settings.SplitLines(ignoreList);
+                engineCfg.AnswerRu = answerRu;
+                engineCfg.AnswerEn = answerEn;
+            }
+        }
+
+        private void RebuildModel()
+        {
+            if (!apiOn || apiKey.Trim().Length == 0) { model = null; return; }
+            model = new ModelClassifier(
+                Classifier.HttpTransport(ApiBaseUrl, apiKey.Trim(), apiModel, ApiTimeoutMs));
+        }
+
+        private Verdict ClassifyWhisper(string text)
+        {
+            ModelClassifier m = model;
+            return m != null ? m.Classify(text) : Classifier.ByWords(text);
+        }
+
+        private void StartWatcher()
+        {
+            if (watcher != null && watcher.IsAlive) return;
+
+            string path = gameLogPath == null ? "" : gameLogPath.Trim();
+            if (path.Length == 0 || !File.Exists(path))
+            {
+                UpdateStatus("Point 'Game log' at the game's Client.txt first.");
+                return;
+            }
+
+            lock (engineLock)
+            {
+                if (engine == null)
+                {
+                    engineCfg = CaptureSettings().ToInviteConfig();
+                    engine = new InviteEngine(engineCfg, ClassifyWhisper);
+                }
+            }
+            SyncEngineConfig();
+            RebuildModel();
+
+            tail = new LogTail(path);
+            watcherRunning = true;
+            watcher = new Thread(WatcherLoop);
+            watcher.IsBackground = true;
+            watcher.Start();
+            UpdateStatus("Watching " + path);
+        }
+
+        private void StopWatcher(string reason)
+        {
+            watcherRunning = false;
+            watcher = null;
+            if (!string.IsNullOrEmpty(reason)) UpdateStatus(reason);
+        }
+
+        private LogTail tail;
+
+        private void WatcherLoop()
+        {
+            while (watcherRunning)
+            {
+                try
+                {
+                    LogTail t = tail;
+                    if (t == null) break;
+
+                    List<string> lines = t.ReadNew();
+                    for (int i = 0; i < lines.Count && watcherRunning; i++)
+                    {
+                        ChatLine parsed = ChatLog.Parse(lines[i]);
+                        if (parsed.Kind == ChatKind.None) continue;
+
+                        List<InviteAction> acts;
+                        lock (engineLock)
+                        {
+                            if (engine == null) break;
+                            acts = engine.Feed(parsed, DateTime.UtcNow);
+                        }
+                        for (int k = 0; k < acts.Count; k++) ApplyInviteAction(acts[k]);
+                    }
+                    if (lines.Count > 0) PostInviteRefresh();
+                }
+                catch (Exception ex)
+                {
+                    Post("Watcher stopped: " + ex.Message);
+                    watcherRunning = false;
+                    break;
+                }
+
+                for (int slept = 0; slept < WatcherPollMs && watcherRunning; slept += 50)
+                    Thread.Sleep(50);
+            }
+        }
+
+        private void PostInviteRefresh()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action(RefreshInvitePanes)); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        // Carry-over 1: Drain() hands out the names that were waiting for a
+        // slot. Called after NewRound and whenever the cap is raised.
+        private void DrainEngine()
+        {
+            List<InviteAction> acts;
+            lock (engineLock)
+            {
+                if (engine == null) return;
+                acts = engine.Drain(DateTime.UtcNow);
+            }
+            for (int i = 0; i < acts.Count; i++) ApplyInviteAction(acts[i]);
+            RefreshInvitePanes();
+        }
+
+        private void RefreshInvitePanes()
+        {
+            if (inpQueue == null || lblCounters == null || inpPending == null) return;
+
+            string queue, pending;
+            int invited, arrived;
+            lock (engineLock)
+            {
+                if (engine == null)
+                {
+                    queue = "";
+                    pending = "";
+                    invited = 0;
+                    arrived = 0;
+                }
+                else
+                {
+                    queue = string.Join("\r\n", engine.Queue.ToArray());
+                    pending = string.Join("\r\n", engine.Pending.ToArray());
+                    invited = engine.InvitesSent;
+                    arrived = engine.Arrived;
+                }
+            }
+
+            if (inpQueue.Inner.Text != queue) inpQueue.Inner.Text = queue;
+            if (inpPending.Inner.Text != pending) inpPending.Inner.Text = pending;
+            lblCounters.Text = "invited " + invited + ", arrived " + arrived;
+        }
+
         // A working starting point: join the channel of the active slot, post its
         // message, then a follow-up line. Edit the text and the numbers to taste.
         private void FillMacroTemplate()
@@ -1485,6 +2085,7 @@ namespace PoeChatMacro
             pageBasic.SetBounds(0, 104, pw, ph);
             pageAdvanced.SetBounds(0, 104, pw, ph);
             pageMacros.SetBounds(0, 104, pw, ph);
+            pageInvites.SetBounds(0, 104, pw, ph);
 
             // Content taller than the window scrolls instead of being cut off.
             LayoutBasic(pw, ph);
@@ -1706,7 +2307,8 @@ namespace PoeChatMacro
             {
                 if (c == btnLock) continue;
                 if (c is ShadTitleBar) continue;
-                if (c == pageBasic || c == pageAdvanced || c == pageMacros) { LockPage((Panel)c); continue; }
+                if (c == pageBasic || c == pageAdvanced || c == pageMacros || c == pageInvites)
+                { LockPage((Panel)c); continue; }
                 c.Enabled = !uiLocked;
             }
 
@@ -2042,15 +2644,36 @@ namespace PoeChatMacro
         // existing sender thread stays the only code that synthesizes keys.
         private void PostChatLine(string line)
         {
+            PostChatLine(line, DateTime.UtcNow);
+        }
+
+        // The overload exists for the suite: ageing cannot be proven without
+        // handing the queue a line that is already old.
+        private void PostChatLine(string line, DateTime when)
+        {
             if (string.IsNullOrEmpty(line)) return;
-            lock (inboxLock) inbox.Enqueue(line);
+            lock (inboxLock) inbox.Enqueue(new InboxLine(line, when));
         }
 
         // A method, not a property: the wiring suite reaches it by reflection
         // and a property would hide behind get_InboxCount.
         private int InboxCount()
         {
-            lock (inboxLock) { return inbox.Count; }
+            lock (inboxLock) { PruneInboxLocked(DateTime.UtcNow); return inbox.Count; }
+        }
+
+        // Caller holds inboxLock. Stale lines are dropped from the head; the
+        // queue is in arrival order, so the first fresh entry ends the scan.
+        private void PruneInboxLocked(DateTime now)
+        {
+            int dropped = 0;
+            while (inbox.Count > 0)
+            {
+                if ((now - inbox.Peek().When).TotalMilliseconds <= InboxMaxAgeMs) break;
+                inbox.Dequeue();
+                dropped++;
+            }
+            if (dropped > 0) Post(dropped + " queued line(s) went stale and were dropped.");
         }
 
         // Drained by WorkerLoop AFTER a line has been sent and before the next
@@ -2061,15 +2684,38 @@ namespace PoeChatMacro
         {
             while (true)
             {
-                if (!GameFocused(c)) return;     // keep them queued, do not type elsewhere
                 string line;
                 lock (inboxLock)
                 {
+                    PruneInboxLocked(DateTime.UtcNow);
                     if (inbox.Count == 0) return;
-                    line = inbox.Dequeue();
+                    if (!GameFocused(c)) return; // keep them queued, do not type elsewhere
+                    line = inbox.Dequeue().Text;
                 }
                 Emit(line, c);
             }
+        }
+
+        // Drain, then honour a stop that was waiting for the queue to empty.
+        // Returns true when the cycle must not continue. This is the whole fix
+        // for the fifth invite: StopCycle arrives in the same batch as the
+        // Invite it caps, and the invite must be typed first.
+        private bool ServeInbox(RunCfg c)
+        {
+            DrainInbox(c);
+            if (!stopPending) return false;
+            if (InboxCount() > 0) return false;
+            FlushStop();
+            return true;
+        }
+
+        private void FlushStop()
+        {
+            if (!stopPending) return;
+            stopPending = false;
+            string reason = stopReason;
+            stopReason = "";
+            PostStop(reason);
         }
 
         // The engine's actions, turned into app behaviour. Invite and Say are
@@ -2086,7 +2732,11 @@ namespace PoeChatMacro
                     PostChatLine("@" + a.Name + " " + a.Text);
                     break;
                 case ActionKind.StopCycle:
-                    PostStop(a.Text);
+                    stopReason = a.Text;
+                    stopPending = true;
+                    // Nothing is going to drain the inbox if the cycle is not
+                    // running, so there is nothing to wait for.
+                    if (!workerRunning) FlushStop();
                     break;
             }
         }
@@ -2132,8 +2782,9 @@ namespace PoeChatMacro
 
                     bool wrapped = OneStep(c);
 
-                    // Between lines, never inside one.
-                    DrainInbox(c);
+                    // Between lines, never inside one. A stop the engine asked
+                    // for is honoured here, after the queue has emptied.
+                    if (ServeInbox(c)) return;
 
                     if (once && wrapped) { PostStop(null); return; }
 
@@ -2190,6 +2841,14 @@ namespace PoeChatMacro
             stepIndex = 0;
             tradeNum = numTradeStart.Value;
             counter = numCounter.Value;
+
+            // A new round: the invite counter resets here and nowhere else, and
+            // the names that were waiting for a slot are the first ones out.
+            stopPending = false;
+            stopReason = "";
+            lock (engineLock) { if (engine != null) engine.NewRound(); }
+            DrainEngine();
+
             LaunchWorker(false);
             UpdateStatus("Running.");
         }
@@ -2197,6 +2856,22 @@ namespace PoeChatMacro
         private void StopMacro()
         {
             StopMacro("Stopped.");
+        }
+
+        // The visible Stop, and F9: everything stops, the watcher included, and
+        // the switch is left showing the truth. The engine's own stop on the
+        // last invite goes through StopMacro alone and leaves the watcher
+        // running, so questions still get answered while he finishes the party.
+        private void StopAll()
+        {
+            StopWatcher(null);
+            if (chkInvite != null && chkInvite.Checked)
+            {
+                chkInvite.Checked = false;
+                chkInvite.Invalidate();
+            }
+            inviteOn = false;
+            StopMacro();
         }
 
         // Never joins the worker: it calls Invoke, so waiting here would deadlock.
@@ -2292,7 +2967,7 @@ namespace PoeChatMacro
                 }
                 else if (id == HK_STOP)
                 {
-                    StopMacro();
+                    StopAll();
                 }
                 else if (id >= HK_MACRO_BASE && id < HK_MACRO_BASE + Settings.MacroCount)
                 {
