@@ -2162,6 +2162,8 @@ namespace PoeChatMacro
                         // thread holds, so the watcher keeps its 300 ms rhythm.
                         if (parsed.Kind == ChatKind.Whisper)
                             LogDecision(parsed, acts, sent, slots, queued);
+                        else if (parsed.Kind == ChatKind.PartyFull && acts.Count > 0)
+                            LogGameSaid("party full", "stop - the game refused an invite");
 
                         for (int k = 0; k < acts.Count; k++) ApplyInviteAction(acts[k]);
                     }
@@ -2249,6 +2251,18 @@ namespace PoeChatMacro
             return string.Join(", ", parts.ToArray());
         }
 
+        // A decision the game made rather than the classifier: no whisper, no
+        // verdict, no gateway call to time. It belongs in the same feed,
+        // because what he reads there is "why did it stop".
+        private void LogGameSaid(string what, string action)
+        {
+            DateTime when = DateTime.Now;
+            string rendered = decisions.Add(when, -1.0, false, false,
+                "GAME", "", what, action);
+            DecisionLog.Append(DecisionLogDir, when, rendered);
+            // The watcher refreshes the panes once per batch of lines anyway.
+        }
+
         private void LogDecision(ChatLine line, List<InviteAction> acts,
                                  int sent, int slots, bool queued)
         {
@@ -2293,6 +2307,7 @@ namespace PoeChatMacro
 
             string queue, pending;
             int invited, arrived;
+            bool full;
             lock (engineLock)
             {
                 if (engine == null)
@@ -2301,6 +2316,7 @@ namespace PoeChatMacro
                     pending = "";
                     invited = 0;
                     arrived = 0;
+                    full = false;
                 }
                 else
                 {
@@ -2308,12 +2324,16 @@ namespace PoeChatMacro
                     pending = string.Join("\r\n", engine.Pending.ToArray());
                     invited = engine.InvitesSent;
                     arrived = engine.Arrived;
+                    full = engine.PartyFull;
                 }
             }
 
             if (inpQueue.Inner.Text != queue) inpQueue.Inner.Text = queue;
             if (inpPending.Inner.Text != pending) inpPending.Inner.Text = pending;
-            lblCounters.Text = "invited " + invited + ", arrived " + arrived;
+            // The state the game put us in is the first thing he needs to see:
+            // it explains why nothing is being invited and why the spam died.
+            lblCounters.Text = "invited " + invited + ", arrived " + arrived
+                + (full ? "  -  PARTY FULL, press START for the next one" : "");
         }
 
         // A working starting point: join the channel of the active slot, post its

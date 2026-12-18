@@ -108,6 +108,23 @@ load falls back to the shipped one.
 A profile written before this feature is migrated on load: its six answers
 move onto the matching topics.
 
+## When the game says the party is full
+
+`Failed to send invitation because your party is already full.` is written to
+`Client.txt` like any other client message, so the macro reads it and takes it
+as the truth about the party - above its own invite count, which cannot know
+about somebody invited by hand or left over from the last run.
+
+On that line it stops the spam cycle and stops inviting. Questions are still
+answered, and anybody who writes meanwhile keeps his place in the queue and is
+invited first when the next round opens. Only pressing START clears it.
+
+The detection needs both halves of the sentence - "failed to send invit" and
+"party is already full" - because the same log also carries `Failed to join
+requested chat channel because it is full.`, which is a different thing. A
+whisper is parsed first, so a buyer cannot stop the macro by typing the
+sentence at him.
+
 ## Context window
 
 A whisper is classified together with what the same person wrote in the last

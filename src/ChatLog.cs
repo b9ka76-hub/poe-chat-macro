@@ -5,8 +5,8 @@ using System.Text;
 
 namespace PoeChatMacro
 {
-    // The five line shapes of the PoE client log that this feature cares about.
-    internal enum ChatKind { None, Whisper, Joined, Left, RunStart, LogReopened }
+    // The line shapes of the PoE client log that this feature cares about.
+    internal enum ChatKind { None, Whisper, Joined, Left, RunStart, LogReopened, PartyFull }
 
     internal struct ChatLine
     {
@@ -24,6 +24,16 @@ namespace PoeChatMacro
         private const string LeftTail = " has left the area.";
         private const string ReopenTag = "***** LOG FILE OPENING *****";
         private const string GenTag = "Generating level ";
+
+        // The game's own refusal, seen in his screenshot as
+        // "Failed to send invitation because your party is already full."
+        // Both halves must be present: the measured log also carries
+        // "Failed to join requested chat channel because it is full.", which
+        // is a different thing entirely, and a buyer must not be able to stop
+        // the macro by typing the sentence at him - a whisper is matched
+        // first and never reaches this test.
+        private const string FailTag = "failed to send invit";
+        private const string FullTag = "party is already full";
 
         private static readonly ChatLine Nothing =
             new ChatLine { Kind = ChatKind.None, Name = "", Text = "" };
@@ -48,7 +58,15 @@ namespace PoeChatMacro
             ChatLine area = ParseArea(body);
             if (area.Kind != ChatKind.None) return area;
 
-            return ParseWhisper(body);
+            ChatLine whisper = ParseWhisper(body);
+            if (whisper.Kind != ChatKind.None) return whisper;
+
+            string low = body.ToLowerInvariant();
+            if (low.IndexOf(FailTag, StringComparison.Ordinal) >= 0
+                && low.IndexOf(FullTag, StringComparison.Ordinal) >= 0)
+                return new ChatLine { Kind = ChatKind.PartyFull, Name = "", Text = body };
+
+            return Nothing;
         }
 
         // ": <name> has joined the area." - anchored on the trailing sentence, so

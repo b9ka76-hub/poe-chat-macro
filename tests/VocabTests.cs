@@ -19,6 +19,7 @@ namespace PoeChatMacro
             ContextLifetime();
             DeletedTopicsStayDeleted();
             CopySurvivesARawVocabulary();
+            PartyFullStops();
         }
 
         private static Vocabulary Fresh()
@@ -286,6 +287,61 @@ namespace PoeChatMacro
             e3.Feed(ChatLog.Parse("@From Dan: +"), t0);
             TestKit.Eq(e3.ContextSize("Dan", t0.AddSeconds(1)), 0,
                 "an invited player starts a fresh conversation");
+        }
+
+        private static void PartyFullStops()
+        {
+            TestKit.Suite("Engine: the game says the party is full");
+
+            Vocabulary v = Fresh();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Voc = v;
+            cfg.Slots = 5;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+
+            DateTime t0 = Now();
+            e.Feed(ChatLog.Parse("@From A: +"), t0);
+            e.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(1));
+            TestKit.Eq(e.InvitesSent, 2, "two invites went out");
+
+            // The game refuses the third: the party is full however many
+            // invites we think we have spent.
+            List<InviteAction> acts = e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(2));
+            TestKit.Eq(Count(acts, ActionKind.StopCycle), 1, "it stops the spam cycle");
+            TestKit.Ok(e.PartyFull, "and the engine knows the party is full");
+
+            // Nothing else gets invited, whatever anybody writes.
+            List<InviteAction> after = e.Feed(ChatLog.Parse("@From C: +"), t0.AddSeconds(10));
+            TestKit.Eq(Count(after, ActionKind.Invite), 0, "no further invite goes out");
+            TestKit.Eq(e.InvitesSent, 2, "and the count does not move");
+
+            // A name waiting for a slot must not be handed one either.
+            TestKit.Eq(Count(e.Drain(t0.AddSeconds(11)), ActionKind.Invite), 0,
+                "the queue is not drained into a full party");
+
+            // Saying it twice does not stop the cycle twice over.
+            List<InviteAction> again = e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(12));
+            TestKit.Eq(Count(again, ActionKind.StopCycle), 0, "the second refusal is quiet");
+
+            // Questions are still answered: a full party is not a reason to
+            // ignore somebody asking when the next one starts.
+            List<InviteAction> q = e.Feed(ChatLog.Parse("@From D: какой уровень нужен"),
+                t0.AddSeconds(20));
+            TestKit.Eq(Count(q, ActionKind.Say), 1, "questions are still answered");
+
+            // Pressing Start is what re-arms it.
+            e.NewRound();
+            TestKit.Ok(!e.PartyFull, "a new round clears it");
+            // C wrote while the party was full, so he kept his place in the
+            // queue and is invited first when the next round opens.
+            List<InviteAction> reopened = e.Feed(ChatLog.Parse("@From E: +"), t0.AddMinutes(10));
+            TestKit.Eq(Count(reopened, ActionKind.Invite), 2, "inviting works again");
+            TestKit.Eq(reopened[0].Name, "C", "and the one who waited goes first");
         }
 
         private static void DeletedTopicsStayDeleted()

@@ -18,6 +18,7 @@ namespace PoeChatMacro
             TailHoldsPartialLines();
             TailRereadsAfterShrink();
             ReplayFixture();
+            PartyFull();
         }
 
         private const string Real =
@@ -172,6 +173,40 @@ namespace PoeChatMacro
             TestKit.Eq(whispers, 94, "the fixture holds 94 inbound whispers");
             TestKit.Eq(senders.Count, 67, "from 67 distinct senders");
             TestKit.Eq(bad, 0, "no whisper parsed to an empty name or to You");
+        }
+
+        // The game refusing an invite because the party is full. Measured in
+        // samples/seller-hansken.txt: the client writes its refusals into
+        // Client.txt as plain lines - "Failed to join requested chat channel
+        // because it is full." is there 4 times, same sentence, same shape.
+        private static void PartyFull()
+        {
+            TestKit.Suite("Chat log: the party is full");
+
+            ChatLine a = ChatLog.Parse(
+                "2026/12/18 16:21:03 1234 1a6203e5 [INFO Client 15528] : Failed to send invitation because your party is already full.");
+            TestKit.Eq(a.Kind, ChatKind.PartyFull, "the real line is recognised");
+
+            // The same refusal with the timestamp stripped, as a test or a
+            // paste would give it.
+            TestKit.Eq(ChatLog.Parse(": Failed to send invitation because your party is already full.").Kind,
+                ChatKind.PartyFull, "and without the client prefix");
+
+            // Case and trailing punctuation are not load-bearing.
+            TestKit.Eq(ChatLog.Parse("[INFO Client 1] : failed to send INVITATION because your Party is already FULL").Kind,
+                ChatKind.PartyFull, "case does not matter");
+
+            // The sibling message that IS in the measured log must not trigger
+            // it: a full chat channel has nothing to do with the party.
+            TestKit.Eq(ChatLog.Parse("[INFO Client 15528] : Failed to join requested chat channel because it is full.").Kind,
+                ChatKind.None, "a full chat channel is not a full party");
+
+            // Nor may a buyer trigger it by typing it at him.
+            TestKit.Eq(ChatLog.Parse("@From Ivan: Failed to send invitation because your party is already full.").Kind,
+                ChatKind.Whisper, "a whisper quoting it stays a whisper");
+
+            TestKit.Eq(ChatLog.Parse("[INFO Client 1] : Your party is already full of people who like you.").Kind,
+                ChatKind.None, "an unrelated sentence with 'party is already full' and no refusal is ignored");
         }
     }
 }

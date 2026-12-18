@@ -70,6 +70,11 @@ namespace PoeChatMacro
         private int _streak;
 
         public int InvitesSent;
+
+        // The game itself said the party is full. That beats our own count:
+        // the owner may have invited somebody by hand, or somebody from the
+        // last run may still be in the party.
+        public bool PartyFull;
         public int Arrived;
         public readonly List<string> Queue = new List<string>();
         // Raw whispers the owner has to deal with himself, as "name: text".
@@ -99,6 +104,7 @@ namespace PoeChatMacro
             _answerTimes.Clear();
             _lastInvited = "";
             _streak = 0;
+            PartyFull = false;
             // A new party is a new conversation: what somebody said during the
             // last run must not speak for his first word in this one.
             _said.Clear();
@@ -124,6 +130,18 @@ namespace PoeChatMacro
                     {
                         _arrived.Add(line.Name);
                         Arrived++;
+                    }
+                    break;
+
+                case ChatKind.PartyFull:
+                    // Stop everything that puts people in the party, and stop
+                    // advertising for more: both are pointless now, and the
+                    // spam costs him trade-chat throttling for nothing.
+                    if (!PartyFull)
+                    {
+                        PartyFull = true;
+                        acts.Add(new InviteAction(ActionKind.StopCycle, "",
+                            "The game says the party is full."));
                     }
                     break;
 
@@ -160,7 +178,7 @@ namespace PoeChatMacro
 
         private void DrainInto(List<InviteAction> acts)
         {
-            while (Queue.Count > 0 && InvitesSent < _cfg.Slots)
+            while (!PartyFull && Queue.Count > 0 && InvitesSent < _cfg.Slots)
             {
                 string name = Queue[0];
                 Queue.RemoveAt(0);
@@ -202,7 +220,8 @@ namespace PoeChatMacro
                 return;
             }
 
-            if (InvitesSent < _cfg.Slots) SendInvite(name, acts);
+            if (PartyFull) Queue.Add(name);          // he is kept for the next round
+            else if (InvitesSent < _cfg.Slots) SendInvite(name, acts);
             else Queue.Add(name);
         }
 
