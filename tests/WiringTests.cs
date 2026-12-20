@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Runtime.Serialization.Json;
 using System.Windows.Forms;
@@ -80,6 +81,9 @@ namespace PoeChatMacro
             TenBuyersAtOnce();
             OnePersonStaysInOrder();
             RowsDoNotCrossOver();
+            TheWatcherThreadKeepsOffTheUi();
+            ASecondRoundHearsFromTheScreen();
+            ThePanelShapeIsOnlyReadUnderItsLock();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -1419,7 +1423,11 @@ namespace PoeChatMacro
                 SetF(f, "engine", e);
 
                 Call(f, "RefreshDecisionPane");
-                TestKit.Eq(lbl.Text, "party 0/5", "an empty party reads as nought of five");
+                // Nothing has reported yet: no reading off the screen and
+                // nobody through the door. "party 0/5" here would be a claim
+                // about the party, and the program does not have one - it
+                // would read 0/5 with five people standing in the hideout.
+                TestKit.Eq(lbl.Text, "", "a round that has heard nothing claims nothing");
 
                 // The screen reports three.
                 e.SeeParty(3, DateTime.UtcNow);
@@ -1440,7 +1448,27 @@ namespace PoeChatMacro
                 o.Feed(ChatLog.Parse(": A has joined the area."), DateTime.UtcNow);
                 SetF(f, "engine", o);
                 Call(f, "RefreshDecisionPane");
-                TestKit.Eq(lbl.Text, "party 1/5", "one arrival, one in the party");
+                // Arrived is not the party: it only grows, it misses anyone
+                // invited by hand and anyone who joined while he was in
+                // another zone. So it gets its own word.
+                TestKit.Eq(lbl.Text, "joined 1", "without a screen it says what it knows");
+
+                // And a reading that has gone stale must not freeze on screen
+                // as though the party were still being watched. Fifteen
+                // seconds after the last frame the label hands over to the
+                // same honest word.
+                InviteEngine q = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                DateTime longAgo = DateTime.UtcNow.AddSeconds(
+                    -(InviteEngine.ScreenTrustSeconds + 10.0));
+                q.NewRound(longAgo);
+                q.SeeParty(3, longAgo);
+                q.Feed(ChatLog.Parse("@From A: +"), longAgo);
+                q.Feed(ChatLog.Parse(": A has joined the area."), longAgo);
+                SetF(f, "engine", q);
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(lbl.Text, "joined 1",
+                    "a stale reading does not keep standing there as the party");
 
                 // And it has to fit the row it shares with three other things.
                 Call(f, "LayoutPages");
@@ -1816,6 +1844,321 @@ namespace PoeChatMacro
                     "and the one talking nonsense reads as JUNK: " + fast.Trim());
             }
             finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
+        // Three fixes that live in the shape of Program.cs rather than in any
+        // value a test can read back: what the watcher thread is allowed to
+        // touch. A MainForm built here has no handle and no watcher, so the
+        // cross-thread throw cannot be staged - the only honest pin is the
+        // source itself. Put ResumeMacro, inpWindow.Text or a bare "panel"
+        // back on the watcher's path and these go red.
+        // ---------------------------------------------------------------
+        private static string TestsDir([CallerFilePath] string here = "")
+        {
+            return Path.GetDirectoryName(here);
+        }
+
+        private static string Src(string name)
+        {
+            string path = Path.Combine(Path.Combine(TestsDir(), ".." + Path.DirectorySeparatorChar + "src"), name);
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+
+        // The text of one method body, from its signature to the brace that
+        // closes it. Good enough for this file: no method here nests a type.
+        private static string Body(string src, string signature)
+        {
+            int at = src.IndexOf(signature);
+            if (at < 0) return null;
+            int open = src.IndexOf('{', at);
+            if (open < 0) return null;
+            int depth = 0;
+            for (int i = open; i < src.Length; i++)
+            {
+                if (src[i] == '{') depth++;
+                else if (src[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0) return src.Substring(open, i - open + 1);
+                }
+            }
+            return null;
+        }
+
+        // Comments and string literals blanked out, so a word in prose is not
+        // mistaken for code. Crude on purpose - it only has to be right about
+        // this one file, and it is checked against a line it must find.
+        private static string CodeOnly(string src)
+        {
+            StringBuilder sb = new StringBuilder(src.Length);
+            bool inStr = false, inChar = false, inLineComment = false;
+            for (int i = 0; i < src.Length; i++)
+            {
+                char c = src[i];
+                if (inLineComment)
+                {
+                    if (c == '\n') { inLineComment = false; sb.Append(c); }
+                    else sb.Append(' ');
+                    continue;
+                }
+                if (inStr || inChar)
+                {
+                    sb.Append(' ');
+                    if (c == '\\') { if (i + 1 < src.Length) { sb.Append(' '); i++; } continue; }
+                    if (inStr && c == '"') inStr = false;
+                    if (inChar && c == '\'') inChar = false;
+                    continue;
+                }
+                if (c == '/' && i + 1 < src.Length && src[i + 1] == '/')
+                { inLineComment = true; sb.Append("  "); i++; continue; }
+                if (c == '"') { inStr = true; sb.Append(' '); continue; }
+                if (c == '\'') { inChar = true; sb.Append(' '); continue; }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static bool IsWordChar(char c)
+        {
+            return char.IsLetterOrDigit(c) || c == '_';
+        }
+
+        // Every line of code that uses the bare identifier, as a whole word.
+        private static List<string> LinesUsing(string code, string word)
+        {
+            var hits = new List<string>();
+            string[] lines = code.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                int from = 0;
+                while (true)
+                {
+                    int at = line.IndexOf(word, from);
+                    if (at < 0) break;
+                    bool before = at > 0 && IsWordChar(line[at - 1]);
+                    int after = at + word.Length;
+                    bool behind = after < line.Length && IsWordChar(line[after]);
+                    if (!before && !behind) { hits.Add(line.Trim()); break; }
+                    from = at + 1;
+                }
+            }
+            return hits;
+        }
+
+        // Whether a line of code belongs to one of the named methods. Matched
+        // on the line's text inside that method's body, which is enough here:
+        // the lines in question are distinct across the file.
+        private static bool InAnyOf(string src, string[] methods, string line)
+        {
+            for (int i = 0; i < methods.Length; i++)
+            {
+                int at = src.IndexOf(methods[i] + "(");
+                while (at >= 0)
+                {
+                    int open = src.IndexOf('{', at);
+                    if (open < 0) break;
+                    int depth = 0, end = -1;
+                    for (int k = open; k < src.Length; k++)
+                    {
+                        if (src[k] == '{') depth++;
+                        else if (src[k] == '}') { depth--; if (depth == 0) { end = k; break; } }
+                    }
+                    if (end > open
+                        && CodeOnly(src.Substring(open, end - open + 1)).IndexOf(line) >= 0)
+                        return true;
+                    at = src.IndexOf(methods[i] + "(", at + 1);
+                }
+            }
+            return false;
+        }
+
+        private static void TheWatcherThreadKeepsOffTheUi()
+        {
+            TestKit.Suite("The watcher thread keeps off the UI");
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            // --- 1. resuming hops to the UI thread, the way stopping does ---
+            string apply = Body(src, "private void ApplyInviteAction(");
+            TestKit.Ok(apply != null, "ApplyInviteAction is in the source");
+            if (apply != null)
+            {
+                int at = apply.IndexOf("case ActionKind.ResumeCycle:");
+                TestKit.Ok(at >= 0, "and it handles ResumeCycle");
+                if (at >= 0)
+                {
+                    int end = apply.IndexOf("break;", at);
+                    string branch = end < 0 ? apply.Substring(at) : apply.Substring(at, end - at);
+                    TestKit.Ok(branch.IndexOf("PostResume") >= 0,
+                        "the ResumeCycle branch posts the resume: " + branch.Trim());
+                    TestKit.Ok(branch.IndexOf("ResumeMacro") < 0,
+                        "and never calls ResumeMacro on the watcher thread");
+                }
+            }
+
+            string post = Body(src, "private void PostResume(");
+            TestKit.Ok(post != null, "PostResume exists");
+            if (post != null)
+            {
+                TestKit.Ok(post.IndexOf("BeginInvoke") >= 0,
+                    "and it hops with BeginInvoke");
+                TestKit.Ok(post.IndexOf("ResumeMacro") >= 0,
+                    "to ResumeMacro itself");
+                // Its twin: the same guards, or a disposed form throws instead.
+                TestKit.Ok(post.IndexOf("IsHandleCreated") >= 0,
+                    "and it refuses a form with no handle, like PostStop");
+            }
+
+            // --- 2. the wanted title is a field, not a text box -------------
+            string wanted = Body(src, "private string WindowTitleWanted(");
+            TestKit.Ok(wanted != null, "WindowTitleWanted is in the source");
+            if (wanted != null)
+            {
+                TestKit.Ok(wanted.IndexOf("inpWindow") < 0,
+                    "it does not touch the text box from the watcher thread: "
+                        + wanted.Replace("\r\n", " ").Trim());
+                TestKit.Ok(wanted.IndexOf("wantedTitle") >= 0,
+                    "it reads the remembered title instead");
+            }
+            TestKit.Ok(src.IndexOf("volatile string wantedTitle") >= 0,
+                "and that field is volatile, so the watcher sees the new one");
+            TestKit.Ok(src.IndexOf("inpWindow.Inner.TextChanged") >= 0,
+                "typing in the box remembers the new title");
+            string remember = Body(src, "private void RememberWantedTitle(");
+            TestKit.Ok(remember != null, "RememberWantedTitle exists");
+            if (remember != null)
+                TestKit.Ok(remember.IndexOf("inpWindow") >= 0,
+                    "and it is the one that reads the box, on the UI thread");
+        }
+
+        // The poll reports only when the count CHANGES. Start a second round
+        // with the same five people still standing in the hideout and the
+        // screen reads five, compares it with the five it remembers, says
+        // nothing - and the round runs to its end advertising a full party.
+        // Behaviour here would need a real screen grab and a real handle, so
+        // this pins the one line that fixes it, in the one place it belongs.
+        private static void ASecondRoundHearsFromTheScreen()
+        {
+            TestKit.Suite("A second round hears from the screen");
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string start = Body(src, "private void StartMacro(");
+            TestKit.Ok(start != null, "StartMacro is in the source");
+            if (start == null) return;
+
+            TestKit.Ok(start.IndexOf("NewRound(") >= 0, "it starts a new round on the engine");
+            TestKit.Ok(CodeOnly(start).IndexOf("screenSeen = -1") >= 0,
+                "and forgets the count the screen last reported");
+
+            // The forgetting has to happen before anything reads the engine,
+            // or the first poll of the round is still compared with the old
+            // count.
+            string code = CodeOnly(start);
+            int forget = code.IndexOf("screenSeen = -1");
+            int drain = code.IndexOf("DrainEngine(");
+            TestKit.Ok(forget >= 0 && drain >= 0 && forget < drain,
+                "before the round's first work is drained");
+
+            // And the early return it defeats is still the thing it defeats:
+            // if PollPanel stops short-circuiting, this pin stops meaning
+            // anything and should be revisited rather than quietly kept.
+            string poll = CodeOnly(Body(src, "private void PollPanel(") ?? "");
+            TestKit.Ok(poll.IndexOf("count == screenSeen") >= 0,
+                "because the poll still reports only a changed count");
+        }
+
+        // A five-field struct is not assigned atomically. The watcher reading
+        // it while a calibration writes it can take Y0 from one shape and
+        // Pitch from the next, and count a party that is not there - with
+        // readable = true, so nothing downstream doubts it.
+        private static void ThePanelShapeIsOnlyReadUnderItsLock()
+        {
+            TestKit.Suite("The panel shape is only read under its lock");
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string code = CodeOnly(src);
+
+            // The blanking is checked against a line it must still find and a
+            // comment word it must no longer find, so a broken scanner cannot
+            // pass this suite by seeing nothing at all.
+            TestKit.Ok(code.IndexOf("private PanelShape panel;") >= 0,
+                "the scanner still sees real code");
+            TestKit.Ok(code.IndexOf("exclusive fullscreen") < 0,
+                "and no longer sees the prose around it");
+
+            List<string> uses = LinesUsing(code, "panel");
+            string joined = string.Join(" / ", uses.ToArray());
+            TestKit.Ok(uses.Count >= 3, "the field is declared and used: " + joined);
+
+            // The race is the watcher reading a half-written shape, so the
+            // bar is: nothing the WATCHER runs may read the field bare. Two
+            // UI-thread-only readers still do, and they are safe - the UI
+            // thread is the only writer, so it can never see its own write
+            // half done. They are named here rather than waved through, so a
+            // third one has to be argued for instead of appearing.
+            string[] uiOnly = new string[]
+            {
+                "ScreenStatus",      // the label under the Screen box
+                "CaptureSettings"    // the settings snapshot, taken on a click
+            };
+            int stray = 0;
+            string strays = "";
+            for (int i = 0; i < uses.Count; i++)
+            {
+                string line = uses[i];
+                bool allowed =
+                    line == "private PanelShape panel;"
+                    || line.IndexOf("lock (panelLock)") >= 0
+                    || InAnyOf(src, uiOnly, line);
+                if (!allowed) { stray++; strays += "\n      " + line; }
+            }
+            TestKit.Eq(stray, 0,
+                "every other use goes through PanelNow/SetPanel" + strays);
+
+            // And the two the watcher thread actually runs carry none at all.
+            string[] watcher = new string[] { "PanelReady", "PollPanel" };
+            for (int i = 0; i < watcher.Length; i++)
+            {
+                string m = CodeOnly(Body(src, "private " + (watcher[i] == "PanelReady"
+                    ? "bool PanelReady(" : "void PollPanel(")) ?? "");
+                TestKit.Eq(LinesUsing(m, "panel").Count, 0,
+                    watcher[i] + " never reads the field bare");
+            }
+
+            // Those two, and that they are what the helpers are made of.
+            string now = Body(src, "private PanelShape PanelNow(");
+            string set = Body(src, "private void SetPanel(");
+            TestKit.Ok(now != null && now.IndexOf("lock (panelLock)") >= 0,
+                "PanelNow reads it under the lock");
+            TestKit.Ok(set != null && set.IndexOf("lock (panelLock)") >= 0,
+                "SetPanel writes it under the lock");
+
+            // And the readers the watcher actually runs ask the helper.
+            string ready = Body(src, "private bool PanelReady(");
+            TestKit.Ok(ready != null && ready.IndexOf("PanelNow()") >= 0,
+                "PanelReady asks for a whole shape");
+            string poll = Body(src, "private void PollPanel(");
+            TestKit.Ok(poll != null && poll.IndexOf("PanelNow()") >= 0,
+                "and so does the poll that counts the party");
         }
 
         // The seam itself, without threads.

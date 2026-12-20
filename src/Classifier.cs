@@ -130,10 +130,14 @@ namespace PoeChatMacro
             {
                 "сучар", "сука", "пидор", "даун", "лох", "иди спать", "долбо",
                 "мраз", "хуй", "нищеб", "еблан", "idiot", "noob",
-                // Checked before anything else, so these win over the words
-                // above them: "спс не кидай пати мне" is a real line from that
-                // same log, and reading it as a request would burn a slot.
-                "не кидай", "не зови", "не прими", "не надо", "не нужно"
+                // Checked before the words that would read the line as a
+                // request, so these win over them: "спс не кидай пати мне" is
+                // a real line from that same log, and reading it as a request
+                // would burn a slot. (A "спс" in front still lands as Thanks,
+                // which is the same non-request outcome.)
+                // "не прини" is not a typo: the refusal people actually type
+                // is "не принимай", and "не прими" does not occur inside it.
+                "не кидай", "не зови", "не прими", "не прини", "не надо", "не нужно"
             };
 
             // Gear and uniques carry a possessive or a base-type word; the
@@ -165,7 +169,9 @@ namespace PoeChatMacro
                 // Measured on 1451 real whispers from a seller's own log
                 // (2026-11-26..12-20): these were being ignored. Each one is
                 // somebody asking to be let in, in his own words.
-                "зов",        // "зови", "позови", "зовите"
+                // Not the bare "зов": it sits inside "зовут", and "как тебя
+                // зовут" is a question, not a request to be invited.
+                "зови", "зовит",   // "зови", "позови", "зовите", "позовите"
                 "прими", "принима",   // "прими", "принимай"
                 "кидай", "кинь",
                 // His advert asks buyers to link currency, so the link is the request.

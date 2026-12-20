@@ -552,7 +552,10 @@ namespace PoeChatMacro
         private const int DecisionPaneHeight = 132;
         private const int DecisionBlockHeight = 10 + 18 + 2 + DecisionPaneHeight;
         private const int BasicHeight = 570 + DecisionBlockHeight;
-        private const int AdvancedHeight = 976;
+        // The screen line is three lines tall now: calibration answers with
+        // what it measured, and that is the whole point of pressing it.
+        private const int ScreenNoteLines = 3;
+        private const int AdvancedHeight = 976 + (ScreenNoteLines - 1) * 18;
         private const int MacrosHeight = 520;
         // The Invites page is the tallest; it also scrolls, so a shorter screen
         // still reaches the panes at the bottom.
@@ -587,8 +590,25 @@ namespace PoeChatMacro
         private string tgChat = "";
         private bool screenOn;
         private bool resumeOnLeave;
+        // Written on the UI thread (a calibration, a profile load) and read
+        // on the watcher thread every two seconds. A five-field struct is not
+        // assigned atomically: without this lock the watcher can read a Y0
+        // from one calibration and a Pitch from the next and count a party
+        // that is not there, confidently and with readable = true.
+        private readonly object panelLock = new object();
         private PanelShape panel;
-        private int screenSeen = -1;
+        // The title to match, kept here because the watcher thread must not
+        // touch the text box it comes from.
+        private volatile string wantedTitle = "Path of Exile";
+        // Written on the UI thread at Start, read on the watcher thread.
+        private volatile int screenSeen = -1;
+        // Start opens the round, the Stop BUTTON closes it. Deliberately not
+        // the fill clock: that stops on the fifth INVITE SENT and on the
+        // game's "party is full", both long before the party is actually
+        // assembled. Gating the screen poll on the clock froze the count at
+        // whatever was on screen back then - "party 3/5" with nobody in the
+        // party at all, because three had walked in and left since.
+        private volatile bool roundOpen;
         private string screenNote = "";
         private DateTime lastGrab = DateTime.MinValue;
         // The whole panel fits in the first 160 columns and the first 900 rows
@@ -1331,7 +1351,9 @@ namespace PoeChatMacro
             pg.Controls.Add(chkFocus);
 
             inpWindow = new ShadInput(false) { Location = new Point(330, y), Size = new Size(240, Theme.ControlHeight) };
+            inpWindow.Inner.TextChanged += delegate { RememberWantedTitle(); };
             inpWindow.Text = cfg.WindowTitle;
+            RememberWantedTitle();
             pg.Controls.Add(inpWindow);
             y += 44;
 
@@ -1467,6 +1489,11 @@ namespace PoeChatMacro
 
             y += 32;
             lblScreen = Ui.Text(ScreenStatus(), 16, y, w - 32, true);
+            // Calibrating now answers with what the detector measured on the
+            // frame, which is a long line on purpose - he pastes it into chat
+            // when it refuses. Three lines of room so it wraps instead of
+            // being cut off in the middle of the numbers that matter.
+            lblScreen.Size = new Size(w - 32, ScreenNoteLines * 18);
             pg.Controls.Add(lblScreen);
 
             pg.Controls.Add(new HelpBadge
@@ -1495,7 +1522,7 @@ namespace PoeChatMacro
                     + "набрали пятерых, остановились."
             });
 
-            y += 26;
+            y += 26 + (ScreenNoteLines - 1) * 18;
 
             // ---- telegram notice ----
             chkTg = new ShadCheck
@@ -2854,7 +2881,7 @@ namespace PoeChatMacro
 
             double elapsed = -1.0;
             bool clockFull = false, clockOn = false;
-            int inParty = -1, slots = 0;
+            int seenNow = -1, arrivedNow = 0, slots = 0;
             bool full = false;
             lock (engineLock)
             {
@@ -2863,10 +2890,15 @@ namespace PoeChatMacro
                     elapsed = engine.Elapsed(DateTime.UtcNow);
                     clockFull = engine.FillSeconds >= 0;
                     clockOn = engine.ClockRunning;
-                    // The screen when it is watching, the arrivals counter when
-                    // it is not: both answer "how many are in the party", and
-                    // one of them is simply better.
-                    inParty = engine.Seen >= 0 ? engine.Seen : engine.Arrived;
+                    // These are NOT the same number and must not be shown
+                    // under the same word. The screen says how many are in
+                    // the party right now. Arrived says how many walked into
+                    // his zone this round: it only ever grows, it misses
+                    // anyone invited by hand, and it misses anyone who joined
+                    // while he was somewhere else. Labelled "party" it read
+                    // "3/5" with nobody in the party at all.
+                    seenNow = engine.ScreenFresh(DateTime.UtcNow) ? engine.Seen : -1;
+                    arrivedNow = engine.Arrived;
                     slots = engine.Config.Slots;
                     full = engine.PartyFull;
                 }
@@ -2874,14 +2906,19 @@ namespace PoeChatMacro
 
             if (lblParty != null)
             {
-                string party = inParty < 0 || slots <= 0
-                    ? ""
-                    : (full || inParty >= slots
-                        ? "FULL PARTY"
-                        : "party " + inParty.ToString(CultureInfo.InvariantCulture)
-                            + "/" + slots.ToString(CultureInfo.InvariantCulture));
+                string party;
+                if (slots <= 0) party = "";
+                else if (full || (seenNow >= 0 && seenNow >= slots)) party = "FULL PARTY";
+                else if (seenNow >= 0)
+                    party = "party " + seenNow.ToString(CultureInfo.InvariantCulture)
+                        + "/" + slots.ToString(CultureInfo.InvariantCulture);
+                else if (arrivedNow > 0)
+                    // Without a live reading, the only true word for it.
+                    party = "joined " + arrivedNow.ToString(CultureInfo.InvariantCulture);
+                else party = "";
                 if (lblParty.Text != party) lblParty.Text = party;
-                Color want = full || (slots > 0 && inParty >= slots) ? Theme.P.Success : Theme.P.MutedForeground;
+                Color want = full || (seenNow >= 0 && slots > 0 && seenNow >= slots)
+                    ? Theme.P.Success : Theme.P.MutedForeground;
                 if (lblParty.ForeColor != want) lblParty.ForeColor = want;
             }
 
@@ -3662,6 +3699,19 @@ namespace PoeChatMacro
             catch (InvalidOperationException) { }
         }
 
+        // ResumeCycle is raised on the watcher thread, and ResumeMacro writes
+        // the status labels and takes the clipboard - both of which belong to
+        // the UI thread. Done directly it threw, the watcher's catch set
+        // watcherRunning = false, and the log stopped being read for the rest
+        // of the session. StopMacro has always hopped; this is its twin.
+        private void PostResume(string reason)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action<string>(ResumeMacro), reason); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
         private void PostStop(string reason)
         {
             if (IsDisposed || !IsHandleCreated) return;
@@ -3933,7 +3983,7 @@ namespace PoeChatMacro
                     PostChatLine("@" + a.Name + " " + a.Text);
                     break;
                 case ActionKind.ResumeCycle:
-                    ResumeMacro(a.Text);
+                    PostResume(a.Text);
                     break;
                 case ActionKind.PartyFilled:
                     AnnouncePartyFull(a.Text);
@@ -4272,15 +4322,35 @@ namespace PoeChatMacro
         // invited by hand is in it, and somebody who leaves disappears from it.
         // Reading it is passive - a screenshot - and costs about 14 ms.
         // The window the macro types into is the window the panel belongs to.
+        // On the UI thread only, from the text box's own event.
+        private void RememberWantedTitle()
+        {
+            string t = inpWindow == null ? "" : inpWindow.Text.Trim();
+            wantedTitle = t.Length > 0 ? t : "Path of Exile";
+        }
+
+        // Read on the watcher thread, which is why it reads the field and not
+        // the control: touching inpWindow.Text from there threw and killed the
+        // watcher, taking the whole log reader down with it.
         private string WindowTitleWanted()
         {
-            if (inpWindow != null && inpWindow.Text.Trim().Length > 0) return inpWindow.Text.Trim();
-            return "Path of Exile";
+            return wantedTitle;
+        }
+
+        private PanelShape PanelNow()
+        {
+            lock (panelLock) { return panel; }
+        }
+
+        private void SetPanel(PanelShape shape)
+        {
+            lock (panelLock) { panel = shape; }
         }
 
         private bool PanelReady()
         {
-            return screenOn && panel.Pitch > 0 && panel.Edge > 0;
+            PanelShape p = PanelNow();
+            return screenOn && p.Pitch > 0 && p.Edge > 0;
         }
 
         // Only while a round is actually on. Sitting in somebody else's party
@@ -4292,7 +4362,7 @@ namespace PoeChatMacro
             lock (engineLock)
             {
                 if (engine == null) return false;
-                return engine.ClockRunning || engine.PartyFull;
+                return roundOpen || engine.ClockRunning || engine.PartyFull;
             }
         }
 
@@ -4319,7 +4389,7 @@ namespace PoeChatMacro
             }
 
             bool readable;
-            int count = PartyPanel.Count(grey, w, h, panel, PanelRows, out readable);
+            int count = PartyPanel.Count(grey, w, h, PanelNow(), PanelRows, out readable);
             if (!readable)
             {
                 // A black capture (exclusive fullscreen) or a window covering
@@ -4346,22 +4416,47 @@ namespace PoeChatMacro
 
         // "Калибровать": finds the panel's geometry on whatever monitor and UI
         // scale this is, so nothing is hardcoded to the owner's 1920x1080.
+        // Every press answers, and every answer is different from the last one:
+        // a refusal used to repeat the same sentence word for word, so from his
+        // side the button looked dead. The counter is what proves it fired, and
+        // Describe is what tells us WHY it refused on a machine we cannot see.
+        private int calPresses;
+
         private void CalibratePanel()
         {
+            calPresses++;
+            string tag = " #" + calPresses;
+
             int w, h;
             string error;
             byte[] grey = ScreenGrab.GreyStrip(0, 0, ScreenBandW, ScreenBandH,
                 out w, out h, out error);
-            if (grey == null) { SayScreen("не вышло снять экран: " + error); return; }
+            if (grey == null)
+            {
+                string dead = "не вышло снять экран: " + error + tag;
+                SayScreen(dead);
+                LogGameSaid("screen", "calibrate" + tag + ": " + dead);
+                return;
+            }
 
+            string seen = PartyPanel.Describe(grey, w, h);
             PanelShape got = PartyPanel.Calibrate(grey, w, h, out error);
-            if (got.Pitch <= 0) { SayScreen(error); return; }
+            if (got.Pitch <= 0)
+            {
+                string refused = error + tag + " | " + seen;
+                SayScreen(refused);
+                // Into the decision feed as well, so it survives the next press
+                // and he can scroll back to the reading that explains it.
+                LogGameSaid("screen", "calibrate" + tag + " refused: " + seen);
+                return;
+            }
 
-            panel = got;
+            SetPanel(got);
             bool readable;
-            int count = PartyPanel.Count(grey, w, h, panel, PanelRows, out readable);
+            int count = PartyPanel.Count(grey, w, h, got, PanelRows, out readable);
             SayScreen("готово: строка " + got.Y0 + ", шаг " + got.Pitch
-                + ", сейчас в пати " + (readable ? count.ToString() : "?"));
+                + ", сейчас в пати " + (readable ? count.ToString() : "?")
+                + tag + " | " + seen);
             SaveQuietly();
         }
 
@@ -4428,12 +4523,13 @@ namespace PoeChatMacro
             }
             screenOn = cfg.ScreenOn;
             resumeOnLeave = cfg.ResumeOnLeave;
-            panel = new PanelShape();
-            panel.Y0 = cfg.ScreenY0;
-            panel.Pitch = cfg.ScreenPitch;
-            panel.X0 = cfg.ScreenX0;
-            panel.X1 = cfg.ScreenX1;
-            panel.Edge = cfg.ScreenEdge;
+            PanelShape shape = new PanelShape();
+            shape.Y0 = cfg.ScreenY0;
+            shape.Pitch = cfg.ScreenPitch;
+            shape.X0 = cfg.ScreenX0;
+            shape.X1 = cfg.ScreenX1;
+            shape.Edge = cfg.ScreenEdge;
+            SetPanel(shape);
             gameLogPath = cfg.GameLogPath;
             ignoreList = cfg.IgnoreList;
             apiKey = cfg.ApiKey;
@@ -4538,6 +4634,13 @@ namespace PoeChatMacro
             stopPending = false;
             stopReason = "";
             lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
+            // Without this the second round never hears from the screen at
+            // all: the poll reports only when the count CHANGES, so starting
+            // a round with the same five people still in the party reads 5,
+            // sees 5 again, says nothing, and the macro spams a full party
+            // for the whole round.
+            screenSeen = -1;
+            roundOpen = true;
             DrainEngine();
             if (clockTimer != null) clockTimer.Start();
             TgNewRound();
@@ -4566,6 +4669,10 @@ namespace PoeChatMacro
         // it to. Anything queued meanwhile ages out on its own.
         private void StopAll()
         {
+            // Only the button closes the round. StopMacro alone must not:
+            // the cycle stops by itself at the fifth invite, and that is the
+            // moment the party is still filling and most needs watching.
+            roundOpen = false;
             StopMacro();
         }
 

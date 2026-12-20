@@ -29,6 +29,10 @@ namespace PoeChatMacro
             // (2026-11-26..12-20): these were being ignored.
             Buy("зови");
             Buy("позови");
+            // "зов" on its own sits inside "зовут", so the stems have to carry
+            // their own endings: "зови" and "зовит".
+            Buy("зовите");
+            Buy("позовите");
             Buy("принимай");
             Buy("кидай");
             Buy("кинь инв");
@@ -45,7 +49,21 @@ namespace PoeChatMacro
             // "спс" makes it a thank-you, which is just as safe: the one
             // thing it must not be is an invite.
             NotBuy("спс не кидай пати мне");
+            // A man asking the seller's name is not a man asking to be let
+            // in. With the bare stem "зов" in the buy list this spent a slot
+            // on him and whispered him an invite.
+            NotBuy("как тебя зовут");
+            NotBuy("а как тебя зовут?");
             Junk("не зови меня");
+            // The refusal people actually type is "не принимай", and "не
+            // прими" does not occur inside it - the letters run
+            // п-р-и-н-и, not п-р-и-м-и. So the refusal fell through to
+            // "принима" in the buy list and he was invited for saying no.
+            Junk("не принимай меня в пати");
+            Junk("не принимай");
+            // ...and the stem that was already there still refuses.
+            Junk("не прими");
+            Junk("не прими меня");
             Buy("инвайт");
             Buy("пати");
             Buy("я");

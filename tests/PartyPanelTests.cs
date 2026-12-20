@@ -26,6 +26,8 @@ namespace PoeChatMacro
             MeasuredFrame();
             Drift();
             LiveThresholds();
+            SmallPartyBeatsADecoy();
+            DescribesWhatItSaw();
         }
 
         // ------------------------------------------------------------ frames
@@ -335,6 +337,153 @@ namespace PoeChatMacro
                 "an occupied row at the measured floor of 3997 is occupied");
             TestKit.Ok(1430 < fixedShape.Edge,
                 "an empty row at the measured ceiling of 1430 is not");
+        }
+
+        // The frame the owner could not calibrate: 1919x1079, two party members
+        // visible, both out of zone and neither carrying a health bar. Measured
+        // on it, the two portrait top lines were the two loudest lines on the
+        // whole 900-row strip (6763 at y=200, 6714 at y=271, 71 apart) - and
+        // Calibrate still refused, because it scored eight fixed taps and
+        // charged every dead tap half the bar. The buff-icon strip in the
+        // top-left corner, at pitch 43, aliases onto the second portrait on its
+        // seventh tap and won 6258 to 4275; the row re-count at the decoy's
+        // alignment then found one row and refused the panel it had never
+        // looked at. Scoring the RUN instead is what fixes it - a decoy that
+        // explains one row scores one row.
+        private const int FrameW = 160;     // what ScreenGrab.GreyStrip hands back
+        private const int FrameH = 900;
+        private const byte FrameBg = 10;
+        private const int TwoManTop = 200;
+        private const int TwoManPitch = 71;
+
+        // The bottom lines sit in the MIDDLE of the bottom window on purpose:
+        // on the real frame several pitches cleared that gate, which is how the
+        // coarse search came away with 68 for lines that are really 71 apart.
+        private static byte[] TwoManFrame(bool withDecoy)
+        {
+            byte[] g = ExactFrame(FrameW, FrameH, FrameBg);
+            ExactLine(g, FrameW, FrameH, TwoManTop, MeasuredX0, MeasuredX1, FrameBg, 6763);
+            ExactLine(g, FrameW, FrameH, TwoManTop + 61, MeasuredX0, MeasuredX1, FrameBg, 2500);
+            ExactLine(g, FrameW, FrameH, TwoManTop + TwoManPitch, MeasuredX0, MeasuredX1,
+                      FrameBg, 6714);
+            ExactLine(g, FrameW, FrameH, TwoManTop + TwoManPitch + 61, MeasuredX0, MeasuredX1,
+                      FrameBg, 2500);
+            if (withDecoy)
+            {
+                ExactLine(g, FrameW, FrameH, 13, MeasuredX0, MeasuredX1, FrameBg, 6000);
+                ExactLine(g, FrameW, FrameH, 48, MeasuredX0, MeasuredX1, FrameBg, 2000);
+                ExactLine(g, FrameW, FrameH, 56, MeasuredX0, MeasuredX1, FrameBg, 2499);
+            }
+            return g;
+        }
+
+        private static byte[] FullPartyFrame(int people, int pitch)
+        {
+            byte[] g = ExactFrame(FrameW, FrameH, FrameBg);
+            for (int i = 0; i < people; i++)
+            {
+                int top = TwoManTop + pitch * i;
+                ExactLine(g, FrameW, FrameH, top, MeasuredX0, MeasuredX1, FrameBg, 6700);
+                ExactLine(g, FrameW, FrameH, top + 61, MeasuredX0, MeasuredX1, FrameBg, 3500);
+            }
+            return g;
+        }
+
+        private static void SmallPartyBeatsADecoy()
+        {
+            TestKit.Suite("Party: a two-man party is not outscored by a decoy");
+
+            string error;
+            PanelShape s = PartyPanel.Calibrate(TwoManFrame(true), FrameW, FrameH, out error);
+            TestKit.Ok(error == null, "the frame he could not calibrate now calibrates");
+            TestKit.Eq(s.Pitch, TwoManPitch, "at the pitch the two portraits really sit apart");
+            TestKit.Ok(Math.Abs(s.Y0 - TwoManTop) <= PartyPanel.TopWindow,
+                "anchored on the first portrait, not on the buff strip at y=13");
+            TestKit.Ok(s.Edge > 0, "with a usable threshold");
+
+            // Two rows is still the floor. The decoy explains exactly one row,
+            // so a frame that holds nothing but the decoy is refused - run
+            // scoring does not start counting rows that are not there.
+            byte[] decoyOnly = ExactFrame(FrameW, FrameH, FrameBg);
+            ExactLine(decoyOnly, FrameW, FrameH, 13, MeasuredX0, MeasuredX1, FrameBg, 6000);
+            ExactLine(decoyOnly, FrameW, FrameH, 48, MeasuredX0, MeasuredX1, FrameBg, 2000);
+            ExactLine(decoyOnly, FrameW, FrameH, 56, MeasuredX0, MeasuredX1, FrameBg, 2499);
+            PanelShape none = PartyPanel.Calibrate(decoyOnly, FrameW, FrameH, out error);
+            TestKit.Ok(error != null, "a decoy on its own is still not a party");
+            TestKit.Eq(none.Pitch, 0, "and comes back zeroed");
+
+            // The same two rows without the decoy, which is the plain case.
+            PanelShape clean = PartyPanel.Calibrate(TwoManFrame(false), FrameW, FrameH, out error);
+            TestKit.Ok(error == null, "two portraits and nothing else calibrate as well");
+            TestKit.Eq(clean.Pitch, TwoManPitch, "to the same pitch");
+
+            // The refinement, and why it is not cosmetic. The coarse search
+            // settles for 68 because TopWindow forgives 3px a row; over five
+            // rows that drifts 12px, past the window, and a full party would be
+            // miscounted from a shape calibrated on two people.
+            bool readable;
+            byte[] full = FullPartyFrame(5, TwoManPitch);
+            TestKit.Eq(PartyPanel.Count(full, FrameW, FrameH, s, 5, out readable), 5,
+                "a shape calibrated on two people counts a full party of five");
+            TestKit.Ok(readable, "cleanly");
+
+            PanelShape coarse = s;
+            coarse.Pitch = 68;
+            TestKit.Ok(PartyPanel.Count(full, FrameW, FrameH, coarse, 5, out readable) < 5,
+                "and the unrefined pitch of 68 would not have - which is why it is refined");
+        }
+
+        private static void DescribesWhatItSaw()
+        {
+            TestKit.Suite("Party: what the detector says it measured");
+
+            // Three rows at a known pitch, with the bottom lines deliberately
+            // under the bar so the loudest rows are the three portrait tops.
+            byte[] g = ExactFrame(W, H, FrameBg);
+            for (int i = 0; i < 3; i++)
+                ExactRow(g, W, H, MeasuredY0 + MeasuredPitch * i, MeasuredPitch - 8,
+                         FrameBg, 5000, 1800);
+
+            string said = PartyPanel.Describe(g, W, H);
+            TestKit.Ok(said.IndexOf("rows@204/274/344") >= 0,
+                "it names the three rows it scored, loudest first   [" + said + "]");
+            TestKit.Ok(said.IndexOf("ink 5000") >= 0, "with the ink it measured on them");
+            TestKit.Ok(said.IndexOf("1800") >= 0,
+                "and the loudest row that fell under the bar, so we can see by how much");
+            TestKit.Ok(said.IndexOf("70 y204 n3") >= 0,
+                "and the pitch it settled on   [" + said + "]");
+            TestKit.Ok(said.IndexOf("ok") >= 0, "and that it would have calibrated");
+
+            // The refusal it has to explain, on the frame that produced it.
+            string refused = PartyPanel.Describe(TwoManFrame(true), FrameW, FrameH);
+            TestKit.Ok(refused.IndexOf("160x900") >= 0, "the strip size it actually captured");
+            TestKit.Ok(refused.IndexOf("6763") >= 0, "the loudest line on the strip");
+            TestKit.Ok(refused.IndexOf("71 y200 n2") >= 0,
+                "and where it ends up after refinement   [" + refused + "]");
+
+            // A black grab is not an empty party and must not read as one.
+            string blank = PartyPanel.Describe(new byte[W * H], W, H);
+            TestKit.Ok(blank.IndexOf("BLANK") >= 0,
+                "a black grab says so   [" + blank + "]");
+            TestKit.Ok(blank.IndexOf("rows@") < 0, "instead of inventing rows");
+
+            // Nothing here may ever throw: it runs on whatever the grab handed
+            // back, and it is the only thing he can read when that goes wrong.
+            TestKit.Ok(PartyPanel.Describe(null, W, H).Length > 0,
+                "no buffer comes back as a reason, not as an exception");
+            TestKit.Ok(PartyPanel.Describe(new byte[0], 0, 0).Length > 0,
+                "a zero-size strip comes back as a reason");
+            TestKit.Ok(PartyPanel.Describe(new byte[100], W, H).Length > 0,
+                "and so does a buffer that disagrees with the size it was given");
+            TestKit.Ok(PartyPanel.Describe(new byte[100], W, H).IndexOf("rows@") < 0,
+                "and none of those pretend to have measured anything");
+
+            // It has to fit a label and a chat message. A full strip with a
+            // full party on it is the longest line it ever produces.
+            string longest = PartyPanel.Describe(FullPartyFrame(5, TwoManPitch),
+                                                 FrameW, FrameH);
+            TestKit.Ok(longest.Length <= PartyPanel.DescribeBudget,
+                "a full 160x900 strip still fits the budget   [" + longest.Length + " chars]");
         }
 
         private static void MeasuredFrame()

@@ -109,6 +109,25 @@ namespace PoeChatMacro
         // and saw walk in; the screen counts who is actually in the party,
         // including somebody invited by hand, and notices when one leaves.
         public int Seen = -1;
+        private DateTime _seenAt = DateTime.MinValue;
+
+        // How long a reading off the screen keeps speaking for the party.
+        // The panel is polled every two seconds, so anything older than this
+        // means the screen has gone quiet - the game was alt-tabbed away, it
+        // went exclusive fullscreen, or the owner unticked the box - and the
+        // count of people who walked in has to take over again.
+        public const double ScreenTrustSeconds = 15.0;
+
+        // True while the screen is still the better witness.
+        public bool ScreenFresh(DateTime now)
+        {
+            if (Seen < 0 || _seenAt == DateTime.MinValue) return false;
+            double age = (now - _seenAt).TotalSeconds;
+            // A reading stamped in the future is a clock that moved, not a
+            // fresh one: trust it rather than throw the backstop away.
+            if (age < 0.0) return true;
+            return age <= ScreenTrustSeconds;
+        }
         public readonly List<string> Queue = new List<string>();
 
         // The record is bounded: an evening of a full party must not turn
@@ -141,6 +160,7 @@ namespace PoeChatMacro
             _roundEnd = DateTime.MinValue;
             _announced = false;
             Seen = -1;
+            _seenAt = DateTime.MinValue;
             FillSeconds = -1.0;
             InvitesSent = 0;
             Arrived = 0;
@@ -214,12 +234,17 @@ namespace PoeChatMacro
                         // more, so with nobody else writing it would never say
                         // anything at all. Measured on a real evening: his party
                         // filled and he was told nothing.
-                        // Only while nothing better is watching. Once the
-                        // screen has reported a readable count this round, it
-                        // decides: this counter can only ever grow, so two
-                        // players who joined and left would still be counted
-                        // and the round would end with three people in it.
-                        if (!PartyFull && Seen < 0 && Arrived >= _cfg.Slots)
+                        // Only while nothing better is watching. While the
+                        // screen is reporting a readable count it decides:
+                        // this counter can only ever grow, so two players who
+                        // joined and left would still be counted and the round
+                        // would end with three people in it.
+                        // It has to hand the job back when it goes quiet.
+                        // Alt-tabbing for the rest of the round, switching to
+                        // exclusive fullscreen or unticking the box all stop
+                        // the readings dead, and a frozen count must not take
+                        // the backstop down with it for the rest of the round.
+                        if (!PartyFull && !ScreenFresh(now) && Arrived >= _cfg.Slots)
                         {
                             PartyFull = true;
                             StopClock(now, acts);
@@ -339,6 +364,7 @@ namespace PoeChatMacro
             var acts = new List<InviteAction>();
             if (count < 0) return acts;
             Seen = count;
+            _seenAt = now;
 
             if (count >= _cfg.Slots)
             {
@@ -359,7 +385,14 @@ namespace PoeChatMacro
                 // The budget follows the truth: with two of five gone, two
                 // more may be invited, whatever the invite counter said.
                 InvitesSent = count;
+                // The round is open again, so the last fill time is the last
+                // fill's news. Clearing the flag without clearing the span
+                // let the next refusal re-announce the OLD seconds: the same
+                // "Пати собрана за 0:15" landed on his phone twice, and once
+                // more for every player who left after that.
                 _announced = false;
+                FillSeconds = -1.0;
+                _roundEnd = DateTime.MinValue;
                 acts.Add(new InviteAction(ActionKind.ResumeCycle, "",
                     "resume - " + count + " of " + _cfg.Slots + " on screen."));
             }

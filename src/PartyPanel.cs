@@ -279,13 +279,25 @@ namespace PoeChatMacro
             if (max <= 0) { error = NotEnoughRows(); return zero; }
 
             // A line has to carry this much to count as a frame edge at all.
-            // Every tap below the bar costs the candidate half of it, which is
-            // what stops a half-pitch or a top-to-bottom-line spacing from
-            // scoring as well as the real pitch.
             int bar = max * 2 / 5;
-            int penalty = bar / 2;
 
-            long bestScore = 0;
+            // Candidates are ranked by the RUN of occupied rows they explain,
+            // exactly the way Count/RowsFrom reads the panel, and only then by
+            // how loud that run is.
+            //
+            // The earlier version scored a fixed eight taps and charged every
+            // dead tap half the bar. That punished SMALL parties for rows that
+            // do not exist: measured on a real two-man frame, the true
+            // candidate (top 200, pitch 71) carried the two loudest lines on
+            // the whole strip, 6763 and 6714, and still lost 4275 to 6258 to
+            // the buff-icon strip in the top-left corner, which at pitch 43
+            // aliases onto the second portrait. Calibrate then re-counted rows
+            // at the decoy and found one, so it refused a panel it had never
+            // looked at - and the fewer people in the party, the worse it got.
+            // A run stops at the first row that is not there, so a decoy that
+            // explains one row scores one row.
+            int bestRun = 0;
+            long bestEnergy = 0;
             int bestTop = -1;
             int bestPitch = 0;
             for (int top = 0; top < yEnd; top++)
@@ -300,27 +312,38 @@ namespace PoeChatMacro
                     if (Strongest(gray, w, h, top + p - BottomBack, top + p - BottomFront,
                                   0, x1) < bar / 2) continue;
 
-                    long score = 0;
-                    int taps = 0;
-                    for (int i = 0; i < MaxTaps; i++)
-                    {
-                        int y = top + p * i;
-                        if (y >= yEnd) break;
-                        score += energy[y] - penalty;
-                        taps++;
-                    }
-                    // Two taps is the minimum that says anything about a pitch,
-                    // and a strictly better score keeps the topmost candidate -
+                    long en;
+                    int run = RunAt(gray, w, h, top, p, bar, x1, out en);
+                    // Two rows is the minimum that says anything about a pitch,
+                    // and a strictly better candidate keeps the topmost one -
                     // the row's top line, not its bottom one.
-                    if (taps >= 2 && score > bestScore)
+                    if (run < 2) continue;
+                    if (run > bestRun || (run == bestRun && en > bestEnergy))
                     {
-                        bestScore = score;
+                        bestRun = run;
+                        bestEnergy = en;
                         bestTop = top;
                         bestPitch = p;
                     }
                 }
             }
             if (bestTop < 0) { error = NotEnoughRows(); return zero; }
+
+            // The coarse pitch is only accurate to +-TopWindow per row, because
+            // the top-line window forgives that much: on the two-man frame the
+            // run-based winner locks pitch 68 while the lines really sit 71
+            // apart, since 199+68 still catches the line at 271. Over five rows
+            // that error compounds past the window and miscounts a full party.
+            // So the pitch is re-picked from the taps themselves, with no
+            // window at all, and only kept if it still explains as many rows.
+            int firstY = Sharpest(gray, w, h, bestTop - TopWindow, bestTop + TopWindow, 0, x1);
+            int refined = RefinePitch(gray, w, h, firstY, bestPitch, bestRun, x1);
+            long after;
+            if (RunAt(gray, w, h, firstY, refined, bar, x1, out after) >= bestRun)
+            {
+                bestTop = firstY;
+                bestPitch = refined;
+            }
 
             // Count the rows that pitch actually found, and keep their top
             // energies so the threshold comes from this screen's own contrast.
@@ -357,6 +380,223 @@ namespace PoeChatMacro
         private static string NotEnoughRows()
         {
             return "Вижу меньше двух строк в пати. Собери хотя бы двух человек и откалибруй заново.";
+        }
+
+        // The pitch the run's own lines sit at, rather than the one the search
+        // settled for. Every tap is read exactly where it lands and the window
+        // is deliberately not used: the right pitch is the one whose taps all
+        // fall ON the lines, while a pitch a few pixels short still clears the
+        // window on every row and drifts off the panel over five of them.
+        private static int RefinePitch(byte[] gray, int w, int h, int top0, int pitch,
+                                       int run, int x1)
+        {
+            int from = pitch - TopWindow;
+            if (from < MinPitch) from = MinPitch;
+            int to = pitch + TopWindow;
+            if (to > MaxPitch) to = MaxPitch;
+
+            int best = pitch;
+            long bestSum = -1;
+            for (int p = from; p <= to; p++)
+            {
+                long sum = 0;
+                for (int i = 0; i < run; i++)
+                    sum += EdgeAt(gray, w, h, top0 + p * i, 0, x1);
+                if (sum > bestSum) { bestSum = sum; best = p; }
+            }
+            return best;
+        }
+
+        // The leading run of rows at one candidate alignment, by the same two
+        // gates Occupied applies - a top line within the jitter window, and a
+        // bottom line just short of the next row - stopping at the first row
+        // that is not there. The energy is the run's top lines added up, which
+        // is only ever a tie-break between runs of equal length.
+        private static int RunAt(byte[] gray, int w, int h, int top0, int pitch,
+                                 int bar, int x1, out long energy)
+        {
+            energy = 0;
+            if (pitch <= 0) return 0;
+
+            int run = 0;
+            for (int i = 0; i < MaxTaps; i++)
+            {
+                int top = top0 + pitch * i;
+                if (top < 0 || top + 1 >= h) break;
+
+                int topEdge = Strongest(gray, w, h, top - TopWindow, top + TopWindow, 0, x1);
+                if (topEdge < bar) break;
+                if (Strongest(gray, w, h, top + pitch - BottomBack,
+                              top + pitch - BottomFront, 0, x1) < bar / 2) break;
+
+                energy += topEdge;
+                run++;
+            }
+            return run;
+        }
+
+        // What the detector actually measured on ONE frame, as a single short
+        // line that fits a UI label and can be pasted into a chat. It repeats
+        // Calibrate's scan without changing anything, so a refusal can be
+        // explained instead of merely reported: the strip size, the loudest
+        // rows and their ink, the loudest row that fell UNDER the bar, how many
+        // anchors cleared the bar and how many of those found a bottom line at
+        // all, the pitch that won and the pitch refinement moved it to, and the
+        // reason Calibrate would have refused. Never throws - a null or short
+        // buffer comes back as a reason.
+        public const int DescribeBudget = 200;
+        public const int DescribeKeep = 3;      // rows named in the line
+
+        public static string Describe(byte[] gray, int w, int h)
+        {
+            if (gray == null) return "нет кадра (буфер null)";
+            if (w <= 0 || h <= 0) return "пустой размер " + w + "x" + h;
+            if (gray.Length < (long)w * h)
+                return "буфер " + gray.Length + " меньше " + w + "x" + h;
+
+            string size = w + "x" + h;
+            if (IsBlank(gray, w, h)) return size + " BLANK чёрный снимок";
+
+            int x1 = w < BandWidth ? w : BandWidth;
+            int yEnd = h < ScanHeight ? h : ScanHeight;
+            if (x1 <= 0 || yEnd < MinPitch * 2) return size + " полоса мала why=tiny";
+
+            int[] energy = new int[yEnd];
+            int max = 0;
+            for (int y = 0; y < yEnd; y++)
+            {
+                energy[y] = EdgeAt(gray, w, h, y, 0, x1);
+                if (energy[y] > max) max = energy[y];
+            }
+            if (max <= 0) return size + " max0 why=flat";
+            int bar = max * 2 / 5;
+
+            // The loudest rows, one per frame line rather than one per pixel: a
+            // line's energy bleeds a few rows either side, so a row already
+            // named blocks its neighbours out of the next pick.
+            int[] py = new int[DescribeKeep];
+            int[] pe = new int[DescribeKeep];
+            int found = 0;
+            for (int k = 0; k < DescribeKeep; k++)
+            {
+                int at = Pick(energy, yEnd, py, found, bar, true);
+                if (at < 0) break;
+                py[found] = at;
+                pe[found] = energy[at];
+                found++;
+            }
+            int rejY = Pick(energy, yEnd, py, found, bar, false);
+
+            // Calibrate's own search, plus a tally of how the anchors died.
+            int anchors = 0;
+            int withBottom = 0;
+            int bestRun = 0;
+            long bestEnergy = 0;
+            int bestTop = -1;
+            int bestPitch = 0;
+            for (int top = 0; top < yEnd; top++)
+            {
+                if (energy[top] < bar) continue;
+                anchors++;
+                bool any = false;
+                for (int p = MinPitch; p <= MaxPitch; p++)
+                {
+                    if (Strongest(gray, w, h, top + p - BottomBack, top + p - BottomFront,
+                                  0, x1) < bar / 2) continue;
+                    any = true;
+
+                    long en;
+                    int run = RunAt(gray, w, h, top, p, bar, x1, out en);
+                    if (run < 2) continue;
+                    if (run > bestRun || (run == bestRun && en > bestEnergy))
+                    {
+                        bestRun = run;
+                        bestEnergy = en;
+                        bestTop = top;
+                        bestPitch = p;
+                    }
+                }
+                if (any) withBottom++;
+            }
+
+            string line = size + " max" + max + " bar" + bar;
+            if (found > 0)
+            {
+                line += " rows@";
+                for (int i = 0; i < found; i++) line += (i > 0 ? "/" : "") + py[i];
+                line += " ink";
+                for (int i = 0; i < found; i++) line += (i > 0 ? "/" : " ") + pe[i];
+            }
+            else line += " rows@нет";
+            if (rejY >= 0) line += " rej" + rejY + ":" + energy[rejY];
+            line += " anch" + anchors + "/" + withBottom;
+
+            if (bestTop < 0)
+            {
+                line += " pitch- why="
+                    + (anchors == 0 ? "noanchor" : (withBottom == 0 ? "nobottom" : "run<2"));
+            }
+            else
+            {
+                int coarse = bestPitch;
+                int firstY = Sharpest(gray, w, h, bestTop - TopWindow, bestTop + TopWindow, 0, x1);
+                int refined = RefinePitch(gray, w, h, firstY, bestPitch, bestRun, x1);
+                long after;
+                if (RunAt(gray, w, h, firstY, refined, bar, x1, out after) >= bestRun)
+                {
+                    bestTop = firstY;
+                    bestPitch = refined;
+                }
+
+                long ignore;
+                int rows = RunAt(gray, w, h, bestTop, bestPitch, bar, x1, out ignore);
+                line += " pitch" + coarse + (bestPitch != coarse ? ">" + bestPitch : "")
+                    + " y" + bestTop + " n" + rows;
+                if (rows < 2) line += " why=rows<2";
+                else
+                {
+                    int edge = EdgeFrom(gray, w, h, bestTop, bestPitch, x1, rows);
+                    line += " edge" + edge + (edge <= 0 ? " why=edge0" : " ok");
+                }
+            }
+
+            if (line.Length > DescribeBudget) line = line.Substring(0, DescribeBudget);
+            return line;
+        }
+
+        // The loudest row at or above the bar (want = true), or the loudest one
+        // below it (want = false), skipping anything already named and its
+        // immediate neighbourhood. -1 when there is nothing left to name.
+        private static int Pick(int[] energy, int yEnd, int[] taken, int nTaken,
+                                int bar, bool want)
+        {
+            int at = -1;
+            int best = -1;
+            for (int y = 0; y < yEnd; y++)
+            {
+                if ((energy[y] >= bar) != want) continue;
+                bool near = false;
+                for (int i = 0; i < nTaken; i++)
+                {
+                    int d = y - taken[i];
+                    if (d < 0) d = -d;
+                    if (d <= TopWindow * 2) { near = true; break; }
+                }
+                if (near) continue;
+                if (energy[y] > best) { best = energy[y]; at = y; }
+            }
+            return at;
+        }
+
+        // The Edge threshold Calibrate would come out with at this alignment.
+        private static int EdgeFrom(byte[] gray, int w, int h, int top0, int pitch,
+                                    int x1, int rows)
+        {
+            int[] tops = new int[rows];
+            for (int i = 0; i < rows; i++)
+                tops[i] = Strongest(gray, w, h, top0 + pitch * i - TopWindow,
+                                    top0 + pitch * i + TopWindow, 0, x1);
+            return Median(tops, rows) * EdgePercent / 100;
         }
 
         private static int Median(int[] xs, int n)

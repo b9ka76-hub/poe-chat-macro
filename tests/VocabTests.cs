@@ -28,6 +28,7 @@ namespace PoeChatMacro
             ARealEveningFromTheLog();
             TheScreenDecides();
             TheScreenOutranksArrivals();
+            TheScreenGoingQuietHandsTheJobBack();
         }
 
         private static Vocabulary Fresh()
@@ -532,6 +533,112 @@ namespace PoeChatMacro
             return n;
         }
 
+        // The other half of the rule above. The screen outranks the arrivals
+        // counter only while it is actually speaking: alt-tabbing for the rest
+        // of the round, switching to exclusive fullscreen or unticking the box
+        // all stop the readings dead. Before this, ONE readable frame at the
+        // top of a round latched the backstop off for the whole round, and a
+        // party that filled while the game was in the background was never
+        // announced at all.
+        private static void TheScreenGoingQuietHandsTheJobBack()
+        {
+            TestKit.Suite("The screen going quiet hands the job back");
+
+            Vocabulary v = Vocabulary.Default();
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+            // The window itself, stated in one place so the rule is readable.
+            TestKit.Eq(InviteEngine.ScreenTrustSeconds, 15.0,
+                "a reading speaks for the party for fifteen seconds");
+
+            // --- the predicate, on its own ---------------------------------
+            InviteEngine w = Engine(v, 5);
+            w.NewRound(t0);
+            TestKit.Ok(!w.ScreenFresh(t0), "before any reading the screen is not fresh");
+            w.SeeParty(3, t0.AddSeconds(10));
+            TestKit.Ok(w.ScreenFresh(t0.AddSeconds(10)), "the reading just taken is fresh");
+            TestKit.Ok(w.ScreenFresh(t0.AddSeconds(25)),
+                "and still is at exactly fifteen seconds old");
+            TestKit.Ok(!w.ScreenFresh(t0.AddSeconds(26)),
+                "a second later it has gone quiet");
+            // An unreadable frame is not a reading and must not refresh one.
+            w.SeeParty(-1, t0.AddSeconds(40));
+            TestKit.Ok(!w.ScreenFresh(t0.AddSeconds(41)),
+                "an unreadable frame does not count as the screen speaking");
+            // A clock that jumps backwards must not throw the backstop away.
+            w.SeeParty(4, t0.AddSeconds(100));
+            TestKit.Ok(w.ScreenFresh(t0.AddSeconds(50)),
+                "a reading stamped in the future is a moved clock, not a stale read");
+
+            // --- (a) while the screen speaks, the counter stays out of it ---
+            InviteEngine fresh = Engine(v, 5);
+            fresh.NewRound(t0);
+            fresh.SeeParty(2, t0.AddSeconds(2));
+            string[] who = new string[] { "A", "B", "C", "D", "E" };
+            for (int i = 0; i < who.Length; i++)
+                fresh.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(3 + i));
+            int filledFresh = 0;
+            for (int i = 0; i < who.Length; i++)
+            {
+                // Every two seconds, the way the poller does it.
+                fresh.SeeParty(2, t0.AddSeconds(9 + i * 2));
+                filledFresh += Kinds(fresh.Feed(
+                    ChatLog.Parse(": " + who[i] + " has joined the area."),
+                    t0.AddSeconds(10 + i * 2)), ActionKind.PartyFilled);
+            }
+            TestKit.Eq(fresh.Arrived, 5, "five of them walked in");
+            TestKit.Eq(filledFresh, 0,
+                "but the screen says two, so the counter does not end the round");
+            TestKit.Ok(!fresh.PartyFull, "and the party is not called full");
+
+            // --- (b) once it goes quiet, the counter takes over again -------
+            InviteEngine quiet = Engine(v, 5);
+            quiet.NewRound(t0);
+            quiet.SeeParty(2, t0.AddSeconds(2));   // the one frame before alt-tab
+            for (int i = 0; i < who.Length; i++)
+                quiet.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(3 + i));
+            int filledQuiet = 0, stoppedQuiet = 0;
+            for (int i = 0; i < who.Length; i++)
+            {
+                List<InviteAction> acts = quiet.Feed(
+                    ChatLog.Parse(": " + who[i] + " has joined the area."),
+                    t0.AddSeconds(100 + i));
+                filledQuiet += Kinds(acts, ActionKind.PartyFilled);
+                stoppedQuiet += Kinds(acts, ActionKind.StopCycle);
+            }
+            TestKit.Eq(filledQuiet, 1,
+                "with the screen quiet the fifth arrival ends the round, once");
+            TestKit.Eq(stoppedQuiet, 1, "and the spam stops with it");
+            TestKit.Ok(quiet.PartyFull, "the party is full");
+
+            // --- (c) a new round starts with nothing latched ----------------
+            // "fresh" above ended its round with a live reading and the
+            // backstop stood down. The next round must not inherit that.
+            fresh.NewRound(t0.AddSeconds(300));
+            TestKit.Eq(fresh.Seen, -1, "a new round forgets what the screen said");
+            TestKit.Ok(!fresh.ScreenFresh(t0.AddSeconds(300)),
+                "and forgets when it said it");
+            for (int i = 0; i < who.Length; i++)
+                fresh.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(301 + i));
+            int filledAgain = 0;
+            for (int i = 0; i < who.Length; i++)
+                filledAgain += Kinds(fresh.Feed(
+                    ChatLog.Parse(": " + who[i] + " has joined the area."),
+                    t0.AddSeconds(310 + i)), ActionKind.PartyFilled);
+            TestKit.Eq(filledAgain, 1,
+                "so the counter ends the new round on its own");
+        }
+
+        private static InviteEngine Engine(Vocabulary v, int slots)
+        {
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = slots;
+            cfg.OnlyGameFull = true;      // his setting: the invite count stops nothing
+            cfg.Voc = v;
+            return new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+        }
+
         private static string Text(List<InviteAction> acts, ActionKind kind)
         {
             for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) return acts[i].Text;
@@ -777,8 +884,13 @@ namespace PoeChatMacro
             DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
             e.NewRound(t0);
 
-            // The screen is watching and says one person is in.
+            // The screen is watching and says one person is in. The real
+            // poller reads the panel every two seconds, so the reading is
+            // refreshed here as well: a reading only outranks the arrivals
+            // counter while it is still fresh, and the arrivals below land
+            // half a minute later.
             e.SeeParty(1, t0.AddSeconds(5));
+            e.SeeParty(1, t0.AddSeconds(29));
 
             // Five people are invited; three of them walk in, two of those
             // leave again, and two more arrive. The arrivals counter now
