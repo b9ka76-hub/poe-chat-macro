@@ -32,6 +32,14 @@ namespace PoeChatMacro
             Buy("принимай");
             Buy("кидай");
             Buy("кинь инв");
+            // A bare "ок" after a price is agreement: invite him. In a longer
+            // sentence it is not, and as a fragment it hides inside other
+            // words - both of which the two lines below pin down.
+            Buy("ок");
+            Buy("окей");
+            Buy("ok");
+            NotBuy("около 5 дивов будет?");
+            NotBuy("ок а сколько по времени займет все это");
             // ...and the one that must NOT flip with them. His own words,
             // from the same log.
             // "спс" makes it a thank-you, which is just as safe: the one

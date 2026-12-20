@@ -6,7 +6,7 @@ namespace PoeChatMacro
 {
     // What the engine asks the app to do. Invite and Say become one chat line
     // each on the existing sender thread; NeedsAnswer and StopCycle are UI-only.
-    internal enum ActionKind { Invite, Say, NeedsAnswer, StopCycle, PartyFilled }
+    internal enum ActionKind { Invite, Say, NeedsAnswer, StopCycle, PartyFilled, ResumeCycle }
 
     internal struct InviteAction
     {
@@ -39,6 +39,11 @@ namespace PoeChatMacro
         // somebody never clicks, and the owner is left with a half-empty party
         // and a macro that thinks it is done.
         public bool OnlyGameFull;
+
+        // The screen says somebody left and the party is short again. Off by
+        // default - his call: "по факту мы должны остановить набор как только
+        // набролось 5 человек". With it on, the round re-opens by itself.
+        public bool ResumeOnLeave;
         public List<string> Ignore = new List<string>();
         public Vocabulary Voc = Vocabulary.Default();
 
@@ -98,6 +103,12 @@ namespace PoeChatMacro
         // game's refusal can get there, and he must not be told twice.
         private bool _announced;
         public int Arrived;
+
+        // What the party panel on screen last showed, or -1 when nothing has
+        // been read. The log can only count people the program itself invited
+        // and saw walk in; the screen counts who is actually in the party,
+        // including somebody invited by hand, and notices when one leaves.
+        public int Seen = -1;
         public readonly List<string> Queue = new List<string>();
 
         // The record is bounded: an evening of a full party must not turn
@@ -129,6 +140,7 @@ namespace PoeChatMacro
             _roundStart = now;
             _roundEnd = DateTime.MinValue;
             _announced = false;
+            Seen = -1;
             FillSeconds = -1.0;
             InvitesSent = 0;
             Arrived = 0;
@@ -202,7 +214,12 @@ namespace PoeChatMacro
                         // more, so with nobody else writing it would never say
                         // anything at all. Measured on a real evening: his party
                         // filled and he was told nothing.
-                        if (!PartyFull && Arrived >= _cfg.Slots)
+                        // Only while nothing better is watching. Once the
+                        // screen has reported a readable count this round, it
+                        // decides: this counter can only ever grow, so two
+                        // players who joined and left would still be counted
+                        // and the round would end with three people in it.
+                        if (!PartyFull && Seen < 0 && Arrived >= _cfg.Slots)
                         {
                             PartyFull = true;
                             StopClock(now, acts);
@@ -312,6 +329,41 @@ namespace PoeChatMacro
             Remove(Queue, name);
             Queue.Add(name);
             if (Queue.Count > QueueCap) Queue.RemoveRange(0, Queue.Count - QueueCap);
+        }
+
+        // One reading of the party panel. The caller only passes a count it
+        // trusts: an unreadable frame never reaches here, so this never has to
+        // guess what "0" meant.
+        public List<InviteAction> SeeParty(int count, DateTime now)
+        {
+            var acts = new List<InviteAction>();
+            if (count < 0) return acts;
+            Seen = count;
+
+            if (count >= _cfg.Slots)
+            {
+                if (!PartyFull)
+                {
+                    PartyFull = true;
+                    StopClock(now, acts);
+                    acts.Add(new InviteAction(ActionKind.StopCycle, "",
+                        "Party full - " + count + " on screen."));
+                }
+                return acts;
+            }
+
+            // Short again. Whether that re-opens the round is his setting.
+            if (PartyFull && _cfg.ResumeOnLeave)
+            {
+                PartyFull = false;
+                // The budget follows the truth: with two of five gone, two
+                // more may be invited, whatever the invite counter said.
+                InvitesSent = count;
+                _announced = false;
+                acts.Add(new InviteAction(ActionKind.ResumeCycle, "",
+                    "resume - " + count + " of " + _cfg.Slots + " on screen."));
+            }
+            return acts;
         }
 
         public void ClearQueue()

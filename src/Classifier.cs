@@ -110,7 +110,13 @@ namespace PoeChatMacro
         // in a whisper of two words or fewer. Handing that rule to a text box
         // would let one careless entry read every long question as a request.
         public static readonly string[] WeakBuyWords = new string[]
-        { "я", "me", "да", "ya", "yes" };
+        { "я", "me", "да", "ya", "yes",
+          // "ок" belongs here and NOT in the editable parts: as a fragment it
+          // sits inside "около", "окно", "октуально", and as a word in a long
+          // sentence it is agreement with something else. On its own, after a
+          // price he just quoted, it means "yes, invite me" - which is how it
+          // turns up in his log.
+          "ок", "ok", "окей", "okay" };
 
         public static Vocabulary Default()
         {

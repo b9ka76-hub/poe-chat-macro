@@ -242,6 +242,17 @@ namespace PoeChatMacro
         [DataMember] public int TgStatusId;
         [DataMember] public int TgFullId;
 
+        // Counting the party off the screen. Everything zero or false means
+        // "not set up", which is what an old profile deserialises to and what
+        // a fresh install starts as.
+        [DataMember] public bool ScreenOn;
+        [DataMember] public int ScreenY0;
+        [DataMember] public int ScreenPitch;
+        [DataMember] public int ScreenX0;
+        [DataMember] public int ScreenX1;
+        [DataMember] public int ScreenEdge;
+        [DataMember] public bool ResumeOnLeave;
+
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
 
@@ -304,6 +315,7 @@ namespace PoeChatMacro
             var cfg = new InviteConfig();
             cfg.Slots = InviteSlots > 0 ? InviteSlots : DefaultSlots;
             cfg.OnlyGameFull = InviteOnlyGameFull;
+            cfg.ResumeOnLeave = ResumeOnLeave;
             cfg.Ignore = SplitLines(IgnoreList);
             cfg.Voc = (Words == null ? new Vocabulary() : Words).Repaired();
             return cfg;
@@ -573,6 +585,20 @@ namespace PoeChatMacro
         private bool tgOn;
         private string tgToken = "";
         private string tgChat = "";
+        private bool screenOn;
+        private bool resumeOnLeave;
+        private PanelShape panel;
+        private int screenSeen = -1;
+        private string screenNote = "";
+        private DateTime lastGrab = DateTime.MinValue;
+        // The whole panel fits in the first 160 columns and the first 900 rows
+        // at 1080p; grabbing from the screen's own origin keeps the calibrated
+        // numbers in screen coordinates, so they mean the same thing wherever
+        // they are stored.
+        private const int ScreenBandW = 160;
+        private const int ScreenBandH = 900;
+        private const int ScreenEveryMs = 2000;
+        private const int PanelRows = 5;      // the owner is not in the panel
         private int tgStatusId;
         private int tgFullId;
         // What the round message should say, and what it is believed to say
@@ -610,6 +636,9 @@ namespace PoeChatMacro
         private ShadInput inpLogPath, inpIgnore, inpApiKey, inpAskPrice;
         private ShadNumeric numSlots;
         private ShadCheck chkGameFull;
+        private ShadCheck chkScreen;
+        private ShadCheck chkResume;
+        private Label lblScreen;
         private ShadCheck chkTg;
         private ShadInput inpTgToken;
         private Label lblTg;
@@ -1394,6 +1423,73 @@ namespace PoeChatMacro
             });
 
             y += 44;
+
+            // ---- the party panel, read off the screen ----
+            chkScreen = new ShadCheck
+            {
+                Text = "Считать пати по экрану",
+                Location = new Point(16, y + 5),
+                Size = new Size(210, 22),
+                Checked = screenOn
+            };
+            chkScreen.CheckedChanged += delegate { screenOn = chkScreen.Checked; };
+            pg.Controls.Add(chkScreen);
+
+            var btnCal = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Калибровать",
+                Location = new Point(236, y),
+                Size = new Size(120, Theme.ControlHeight)
+            };
+            btnCal.Click += delegate { CalibratePanel(); };
+            pg.Controls.Add(btnCal);
+
+            chkResume = new ShadCheck
+            {
+                Text = "Снова набирать, если кто-то вышел",
+                Location = new Point(368, y + 5),
+                Size = new Size(280, 22),
+                Checked = resumeOnLeave
+            };
+            chkResume.CheckedChanged += delegate
+            {
+                resumeOnLeave = chkResume.Checked;
+                SyncEngineConfig();
+            };
+            pg.Controls.Add(chkResume);
+
+            y += 32;
+            lblScreen = Ui.Text(ScreenStatus(), 16, y, w - 32, true);
+            pg.Controls.Add(lblScreen);
+
+            pg.Controls.Add(new HelpBadge
+            {
+                Location = new Point(w - 8, y - 2),
+                BubbleWidth = 480,
+                Help =
+                    "Считает людей в пати прямо по панели участников в левом "
+                    + "верхнем углу экрана. Это надёжнее лога: в панели виден "
+                    + "и тот, кого ты позвал руками, и сразу видно, когда "
+                    + "кто-то вышел.\r\n\r\n"
+                    + "Работает только в оконном и безрамочном режиме. В "
+                    + "эксклюзивном полноэкранном снимок экрана приходит "
+                    + "чёрным - программа это поймёт и скажет, а не будет "
+                    + "считать, что пати пустая.\r\n\r\n"
+                    + "Калибровка: собери пати хотя бы из двух человек и нажми "
+                    + "\"Калибровать\". Программа сама найдёт, где стоят "
+                    + "строки и какой между ними шаг - под твой монитор и твой "
+                    + "масштаб интерфейса. Повтори её, если поменяешь "
+                    + "разрешение или масштаб.\r\n\r\n"
+                    + "Тебя самого в панели нет, поэтому полная пати из шести - "
+                    + "это пять строк. Больше пяти в Slots экран показать не "
+                    + "сможет.\r\n\r\n"
+                    + "Галочка справа: если кто-то вышел посреди круга, снова "
+                    + "включить спам и звать следующего. По умолчанию - нет: "
+                    + "набрали пятерых, остановились."
+            });
+
+            y += 26;
 
             // ---- telegram notice ----
             chkTg = new ShadCheck
@@ -2311,6 +2407,7 @@ namespace PoeChatMacro
                 if (engineCfg == null) return;
                 engineCfg.Slots = inviteSlots > 0 ? inviteSlots : Settings.DefaultSlots;
                 engineCfg.OnlyGameFull = onlyGameFull;
+                engineCfg.ResumeOnLeave = resumeOnLeave;
                 engineCfg.Ignore = Settings.SplitLines(ignoreList);
                 engineCfg.Voc = vocab;
             }
@@ -2418,6 +2515,7 @@ namespace PoeChatMacro
                         OfferLine(parsed, DateTime.UtcNow);
                     }
                     if (lines.Count > 0) PostInviteRefresh();
+                    PollPanel(DateTime.UtcNow);
                 }
                 catch (Exception ex)
                 {
@@ -3801,6 +3899,9 @@ namespace PoeChatMacro
                 case ActionKind.Say:
                     PostChatLine("@" + a.Name + " " + a.Text);
                     break;
+                case ActionKind.ResumeCycle:
+                    ResumeMacro(a.Text);
+                    break;
                 case ActionKind.PartyFilled:
                     AnnouncePartyFull(a.Text);
                     break;
@@ -4131,6 +4232,142 @@ namespace PoeChatMacro
             t.Start();
         }
 
+        // ---- the party panel, read off the screen -------------------------
+        //
+        // The log can only count people the program invited and saw walk into
+        // the area. The panel knows who is actually in the party: somebody he
+        // invited by hand is in it, and somebody who leaves disappears from it.
+        // Reading it is passive - a screenshot - and costs about 14 ms.
+        // The window the macro types into is the window the panel belongs to.
+        private string WindowTitleWanted()
+        {
+            if (inpWindow != null && inpWindow.Text.Trim().Length > 0) return inpWindow.Text.Trim();
+            return "Path of Exile";
+        }
+
+        private bool PanelReady()
+        {
+            return screenOn && panel.Pitch > 0 && panel.Edge > 0;
+        }
+
+        // Only while a round is actually on. Sitting in somebody else's party
+        // with the program idle must not fire "Пати собрана" at his phone -
+        // and the window has to stay open AFTER the party fills, or nobody
+        // would ever see the player who leaves.
+        private bool RoundLive()
+        {
+            lock (engineLock)
+            {
+                if (engine == null) return false;
+                return engine.ClockRunning || engine.PartyFull;
+            }
+        }
+
+        private void PollPanel(DateTime now)
+        {
+            if (!PanelReady()) return;
+            if ((now - lastGrab).TotalMilliseconds < ScreenEveryMs) return;
+            if (!RoundLive()) return;
+
+            // The capture takes whatever is on screen. With the game behind
+            // another window the panel is simply not in the picture, and
+            // reading that frame would say the party emptied.
+            if (!ScreenGrab.LooksLike(ScreenGrab.ForegroundTitle(), WindowTitleWanted())) return;
+            lastGrab = now;
+
+            int w, h;
+            string error;
+            byte[] grey = ScreenGrab.GreyStrip(0, 0, ScreenBandW, ScreenBandH,
+                out w, out h, out error);
+            if (grey == null)
+            {
+                SayScreen("экран не читается: " + error);
+                return;
+            }
+
+            bool readable;
+            int count = PartyPanel.Count(grey, w, h, panel, PanelRows, out readable);
+            if (!readable)
+            {
+                // A black capture (exclusive fullscreen) or a window covering
+                // the panel. Keep the last count rather than believe a wrong
+                // one - saying "nobody is in the party" here would restart a
+                // round that is running fine.
+                return;
+            }
+
+            if (count == screenSeen) return;
+            screenSeen = count;
+
+            List<InviteAction> acts;
+            lock (engineLock)
+            {
+                if (engine == null) return;
+                acts = engine.SeeParty(count, now);
+            }
+            if (acts.Count > 0)
+                LogGameSaid("screen", count + " in the party");
+            for (int i = 0; i < acts.Count; i++) ApplyInviteAction(acts[i]);
+            if (acts.Count > 0) PostInviteRefresh();
+        }
+
+        // "Калибровать": finds the panel's geometry on whatever monitor and UI
+        // scale this is, so nothing is hardcoded to the owner's 1920x1080.
+        private void CalibratePanel()
+        {
+            int w, h;
+            string error;
+            byte[] grey = ScreenGrab.GreyStrip(0, 0, ScreenBandW, ScreenBandH,
+                out w, out h, out error);
+            if (grey == null) { SayScreen("не вышло снять экран: " + error); return; }
+
+            PanelShape got = PartyPanel.Calibrate(grey, w, h, out error);
+            if (got.Pitch <= 0) { SayScreen(error); return; }
+
+            panel = got;
+            bool readable;
+            int count = PartyPanel.Count(grey, w, h, panel, PanelRows, out readable);
+            SayScreen("готово: строка " + got.Y0 + ", шаг " + got.Pitch
+                + ", сейчас в пати " + (readable ? count.ToString() : "?"));
+            SaveQuietly();
+        }
+
+        private void SayScreen(string text)
+        {
+            screenNote = text;
+            if (lblScreen == null || lblScreen.IsDisposed) return;
+            try
+            {
+                if (lblScreen.InvokeRequired)
+                {
+                    lblScreen.BeginInvoke((MethodInvoker)delegate { SayScreen(text); });
+                    return;
+                }
+                lblScreen.Text = "Экран: " + text;
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private string ScreenStatus()
+        {
+            if (screenNote.Length > 0) return "Экран: " + screenNote;
+            if (panel.Pitch <= 0) return "Экран: не откалибровано.";
+            return "Экран: строка " + panel.Y0 + ", шаг " + panel.Pitch + ", готово.";
+        }
+
+        // Somebody left and the owner asked for the round to carry on. The
+        // round itself is NOT restarted - the clock, the counters and the
+        // Telegram message all belong to the round that is still running - only
+        // the spam cycle is put back to work.
+        private void ResumeMacro(string why)
+        {
+            stopPending = false;
+            stopReason = "";
+            UpdateStatus("Running again - " + why);
+            if (!workerRunning) LaunchWorker(false);
+        }
+
         // Settings -> live state, including the one value the classifier reads
         // from a static. Called by BuildUi, so the ctor, a theme switch and a
         // profile load all go through it.
@@ -4156,6 +4393,14 @@ namespace PoeChatMacro
                 tgStatusId = cfg.TgStatusId;
                 tgFullId = cfg.TgFullId;
             }
+            screenOn = cfg.ScreenOn;
+            resumeOnLeave = cfg.ResumeOnLeave;
+            panel = new PanelShape();
+            panel.Y0 = cfg.ScreenY0;
+            panel.Pitch = cfg.ScreenPitch;
+            panel.X0 = cfg.ScreenX0;
+            panel.X1 = cfg.ScreenX1;
+            panel.Edge = cfg.ScreenEdge;
             gameLogPath = cfg.GameLogPath;
             ignoreList = cfg.IgnoreList;
             apiKey = cfg.ApiKey;
@@ -4446,6 +4691,13 @@ namespace PoeChatMacro
                 TgChat = tgChat,
                 TgStatusId = tgStatusId,
                 TgFullId = tgFullId,
+                ScreenOn = screenOn,
+                ResumeOnLeave = resumeOnLeave,
+                ScreenY0 = panel.Y0,
+                ScreenPitch = panel.Pitch,
+                ScreenX0 = panel.X0,
+                ScreenX1 = panel.X1,
+                ScreenEdge = panel.Edge,
                 GameLogPath = gameLogPath,
                 IgnoreList = ignoreList,
                 ApiKey = apiKey,

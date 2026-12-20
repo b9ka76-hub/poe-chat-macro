@@ -26,6 +26,8 @@ namespace PoeChatMacro
             PartyFilledIsAnnounced();
             ArrivalsFillTheParty();
             ARealEveningFromTheLog();
+            TheScreenDecides();
+            TheScreenOutranksArrivals();
         }
 
         private static Vocabulary Fresh()
@@ -274,7 +276,9 @@ namespace PoeChatMacro
             e.Feed(ChatLog.Parse("@From Bob: +"), t0);
             TestKit.Eq(e.InvitesSent, 1, "the '+' invites once");
             e.Feed(ChatLog.Parse(": Bob has left the area."), t0.AddSeconds(5));
-            e.Feed(ChatLog.Parse("@From Bob: ок"), t0.AddSeconds(25));
+            // "хм", not "ок": a bare "ок" is agreement and invites on purpose
+            // now, which would hide what this case is about.
+            e.Feed(ChatLog.Parse("@From Bob: хм"), t0.AddSeconds(25));
             TestKit.Eq(e.InvitesSent, 1, "a neutral word after leaving does not invite him again");
 
             // 2. A zone load clears the answered-topic memory, so the context
@@ -677,6 +681,140 @@ namespace PoeChatMacro
             // round must not re-open on it.
             TestKit.Ok(e.PartyFull, "somebody walking out of the hideout does not re-open it");
             TestKit.Eq(e.Arrived, 5, "nor change the count");
+        }
+
+        // The party panel is the only count that knows about a player invited
+        // by hand and the only one that notices a player leaving. These are the
+        // rules the owner chose for it: full stops the round, and leaving does
+        // NOT restart it unless he asks.
+        private static void TheScreenDecides()
+        {
+            TestKit.Suite("What the screen says about the party");
+
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 5;
+            cfg.Voc = v;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            e.NewRound(t0);
+
+            // Nobody invited by the program, yet the screen shows four: he
+            // invited them himself. The round is not over, but the count is
+            // known.
+            List<InviteAction> four = e.SeeParty(4, t0.AddSeconds(30));
+            TestKit.Eq(e.Seen, 4, "it believes the screen");
+            TestKit.Eq(four.Count, 0, "four of five is not an ending");
+            TestKit.Ok(!e.PartyFull, "and the party is not full");
+
+            // The fifth appears. That is the round, whoever invited him.
+            List<InviteAction> five = e.SeeParty(5, t0.AddSeconds(72));
+            TestKit.Eq(Kinds(five, ActionKind.PartyFilled), 1, "the fifth ends the round");
+            TestKit.Eq(Text(five, ActionKind.PartyFilled), "72", "timed from START");
+            TestKit.Eq(Kinds(five, ActionKind.StopCycle), 1, "and the spam stops");
+            TestKit.Ok(e.PartyFull, "the party is full");
+
+            // Reading it again says nothing new.
+            TestKit.Eq(e.SeeParty(5, t0.AddSeconds(80)).Count, 0, "and it is not announced twice");
+
+            // Somebody leaves. By default that changes nothing: "по факту мы
+            // должны остановить набор как только набролось 5 человек".
+            List<InviteAction> left = e.SeeParty(4, t0.AddSeconds(120));
+            TestKit.Eq(left.Count, 0, "somebody leaving does not restart it");
+            TestKit.Ok(e.PartyFull, "the round stays finished");
+            TestKit.Eq(e.Seen, 4, "though the count is still believed");
+
+            // With his switch on, it does restart.
+            InviteConfig on = new InviteConfig();
+            on.Slots = 5;
+            on.Voc = v;
+            on.ResumeOnLeave = true;
+            // The setting he actually runs: the invite counter stops nothing,
+            // so the screen is the only thing that can end the round - which
+            // is what makes the second fill below meaningful.
+            on.OnlyGameFull = true;
+            InviteEngine r = new InviteEngine(on,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            r.NewRound(t0);
+            r.SeeParty(5, t0.AddSeconds(60));
+            TestKit.Ok(r.PartyFull, "it filled");
+            List<InviteAction> again = r.SeeParty(3, t0.AddSeconds(200));
+            TestKit.Eq(Kinds(again, ActionKind.ResumeCycle), 1, "two leaving puts it back to work");
+            TestKit.Ok(!r.PartyFull, "the party is not full any more");
+            TestKit.Eq(r.InvitesSent, 3,
+                "and the invite budget follows the truth, not the old counter");
+
+            // Which means two more may be invited, and the fifth ends it again.
+            r.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(210));
+            r.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(211));
+            TestKit.Eq(r.InvitesSent, 5, "two more go out");
+            List<InviteAction> full2 = r.SeeParty(5, t0.AddSeconds(240));
+            TestKit.Eq(Kinds(full2, ActionKind.PartyFilled), 1, "and the party fills again");
+
+            // A reading of -1 means "could not tell" and must change nothing.
+            InviteEngine q = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            q.NewRound(t0);
+            TestKit.Eq(q.SeeParty(-1, t0.AddSeconds(10)).Count, 0, "an unreadable frame does nothing");
+            TestKit.Eq(q.Seen, -1, "and is not remembered as a count");
+        }
+
+        // His question: are the old signals gone now? No - but the one that
+        // can contradict the screen has to stand down, or a round ends with
+        // three people in the party.
+        private static void TheScreenOutranksArrivals()
+        {
+            TestKit.Suite("The screen outranks the arrivals counter");
+
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 3;
+            cfg.OnlyGameFull = true;      // his setting: the invite count stops nothing
+            cfg.Voc = v;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t2) { return Classifier.ByWords(v, h, t2); });
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            e.NewRound(t0);
+
+            // The screen is watching and says one person is in.
+            e.SeeParty(1, t0.AddSeconds(5));
+
+            // Five people are invited; three of them walk in, two of those
+            // leave again, and two more arrive. The arrivals counter now
+            // stands at five - but the party holds three.
+            string[] who = new string[] { "A", "B", "C", "D", "E" };
+            for (int i = 0; i < who.Length; i++)
+                e.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(10 + i));
+            for (int i = 0; i < who.Length; i++)
+                e.Feed(ChatLog.Parse(": " + who[i] + " has joined the area."), t0.AddSeconds(30 + i));
+
+            TestKit.Eq(e.Arrived, 5, "the arrivals counter counted five");
+            TestKit.Ok(!e.PartyFull,
+                "but it does not end the round while the screen is the one watching");
+
+            // Take the screen away and the old rule is back, exactly as it was
+            // for everybody who does not use it.
+            InviteEngine o = new InviteEngine(cfg,
+                delegate(string[] h, string t2) { return Classifier.ByWords(v, h, t2); });
+            o.NewRound(t0);
+            for (int i = 0; i < 3; i++)
+                o.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(10 + i));
+            for (int i = 0; i < 3; i++)
+                o.Feed(ChatLog.Parse(": " + who[i] + " has joined the area."), t0.AddSeconds(30 + i));
+            TestKit.Ok(o.PartyFull, "with no screen, three arrivals still end the round");
+
+            // And the game's own refusal keeps working either way: it is the
+            // game's truth, not a count of ours.
+            InviteEngine g = new InviteEngine(cfg,
+                delegate(string[] h, string t2) { return Classifier.ByWords(v, h, t2); });
+            g.NewRound(t0);
+            g.SeeParty(2, t0.AddSeconds(5));
+            List<InviteAction> said = g.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(40));
+            TestKit.Eq(Kinds(said, ActionKind.PartyFilled), 1,
+                "the game's refusal still ends the round with the screen on");
         }
 
         // The clock he reads under the feed: it starts with Start, ticks while

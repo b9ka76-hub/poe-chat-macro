@@ -75,6 +75,7 @@ namespace PoeChatMacro
             APushFromAFinishedRoundIsTakenAway();
             ProfileIdsDoNotClobberLiveOnes();
             AFailedEditIsTriedAgain();
+            ScreenSettingsSurvive();
             TenBuyersAtOnce();
             OnePersonStaysInOrder();
             RowsDoNotCrossOver();
@@ -120,6 +121,8 @@ namespace PoeChatMacro
                 SetF(f, "vocab", voc);
                 SetF(f, "askPriceDiv", 5.0);
                 SetF(f, "onlyGameFull", true);
+                SetF(f, "screenOn", true);
+                SetF(f, "resumeOnLeave", true);
 
                 Settings snap = (Settings)Call(f, "CaptureSettings");
 
@@ -141,6 +144,8 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.AskPriceDiv, 5.0, "CaptureSettings keeps AskPriceDiv");
                 TestKit.Eq(snap.InviteOnlyGameFull, true,
                     "CaptureSettings keeps InviteOnlyGameFull");
+                TestKit.Eq(snap.ScreenOn, true, "CaptureSettings keeps ScreenOn");
+                TestKit.Eq(snap.ResumeOnLeave, true, "CaptureSettings keeps ResumeOnLeave");
 
                 // The second half of the theme switch: BuildUi(snapshot) must
                 // put every value back into the live fields, or the capture was
@@ -164,6 +169,8 @@ namespace PoeChatMacro
                     "BuildUi restores the English answer");
                 TestKit.Eq(F(f, "askPriceDiv"), 5.0, "BuildUi restores askPriceDiv");
                 TestKit.Eq(F(f, "onlyGameFull"), true, "BuildUi restores onlyGameFull");
+                TestKit.Eq(F(f, "screenOn"), true, "BuildUi restores screenOn");
+                TestKit.Eq(F(f, "resumeOnLeave"), true, "BuildUi restores resumeOnLeave");
 
                 // Carry-over 1: the asking price is no longer hardcoded in the
                 // classifier. Adopting the settings must move it, or "за 4
@@ -1341,6 +1348,50 @@ namespace PoeChatMacro
                 try { listener.Stop(); } catch (Exception) { }
                 try { listener.Close(); } catch (Exception) { }
             }
+        }
+
+        // The calibrated geometry is worthless if it does not survive a theme
+        // switch or a restart: without it the program would quietly go back to
+        // measuring a panel it has never seen.
+        private static void ScreenSettingsSurvive()
+        {
+            TestKit.Suite("Screen: the calibration survives");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ShadCheck box = (ShadCheck)F(f, "chkScreen");
+                ShadCheck res = (ShadCheck)F(f, "chkResume");
+                TestKit.Ok(box != null && res != null, "both switches exist");
+                TestKit.Ok(!box.Checked, "reading the screen is off until he turns it on");
+                TestKit.Ok(!res.Checked, "and so is carrying on after somebody leaves");
+
+                PanelShape shape = new PanelShape();
+                shape.Y0 = 204; shape.Pitch = 70; shape.X0 = 0; shape.X1 = 120; shape.Edge = 2300;
+                SetF(f, "panel", shape);
+                SetF(f, "screenOn", true);
+
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.ScreenY0, 204, "the first row is saved");
+                TestKit.Eq(snap.ScreenPitch, 70, "the pitch is saved");
+                TestKit.Eq(snap.ScreenEdge, 2300, "and the threshold with it");
+
+                Call(f, "BuildUi", snap);
+                PanelShape back = (PanelShape)F(f, "panel");
+                TestKit.Eq(back.Pitch, 70, "BuildUi puts the pitch back");
+                TestKit.Eq(back.Y0, 204, "and the first row");
+                TestKit.Eq(back.Edge, 2300, "and the threshold");
+                TestKit.Ok(((Label)F(f, "lblScreen")).Text.IndexOf("70") >= 0,
+                    "the status line says what it is calibrated to");
+
+                // Resuming a round must not start a new one: the clock, the
+                // counters and the Telegram message belong to the round that
+                // is still running.
+                SetF(f, "stopPending", true);
+                Call(f, "ResumeMacro", "3 of 5 on screen");
+                TestKit.Ok(!(bool)F(f, "stopPending"), "resuming clears the pending stop");
+            }
+            finally { f.Dispose(); }
         }
 
         private static Panel adv0(Form f) { return (Panel)F(f, "pageAdvanced"); }

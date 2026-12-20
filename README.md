@@ -254,6 +254,55 @@ every one previously ignored. The junk list gained `не кидай`, `не зо
 `не прими`, `не надо`, `не нужно`, checked first, because "спс не кидай пати
 мне" is in that log too and reading it as a request would spend a slot.
 
+## Counting the party from the screen
+
+The log can only count people the program invited and saw walk into the area.
+It cannot see a player the owner invited by hand, and it cannot see one who
+leaves. The party panel at the top-left of the screen knows both, exactly, and
+reading it is passive: a screenshot, no injection and no memory access.
+
+Measured on the owner's machine (1920x1080, Windowed Fullscreen):
+
+- a 160x900 strip grabs in 11-18 ms, and counting it costs 1-2 ms;
+- the portrait frames give sharp horizontal edges - occupied rows measured
+  3997..5160 on the top edge against 1430 for the hottest empty one, over four
+  live frames at party sizes 0, 1, 2 and 5 and scene brightness from 23 to 57;
+- the panel lists the OTHER members, so a full six-man party is five rows -
+  exactly his `Slots = 5`.
+
+**The grid is re-locked on every frame**, not taken from the calibration. In
+the Trial of the Sekhemas the panel sits about half a row lower than in the
+hideout, and a fixed anchor read that as nonsense: the "bottom" window landed
+on the next frame's top line. Live, the locked row wandered between 200 and 204
+even between two readings in the same hideout.
+
+**Calibrate** (Advanced) finds the first row, the pitch, the band and the
+threshold from a frame with at least two people in the party, so nothing is
+hardcoded to one monitor or one UI scale. It refuses, in plain Russian, rather
+than inventing a pitch from a single row.
+
+Two rules keep a bad frame from doing damage:
+
+- The panel is read only while a round is live and only while the game is the
+  foreground window. Alt-tab to read Telegram and the capture holds whatever is
+  on screen instead - believing that frame would say the party emptied.
+- A black capture (what exclusive fullscreen gives), an uncalibrated shape, or
+  a gap in the run - a later row occupied while an earlier one is not, which
+  means a window is covering the panel - all report "cannot tell", and the last
+  count stands. Only a frame that is genuinely readable may say zero.
+
+**It outranks the arrivals counter, and nothing else.** Once a readable count
+has arrived this round, `Arrived >= Slots` stands down: that counter can only
+grow, so two players who joined and left would still be counted and the round
+would end with three people in the party. The game's own refusal keeps working
+either way - it is the game's truth, not a count of ours - and the invite cap
+stays whatever the owner set it to.
+
+What it decides: `count >= Slots` ends the round, exactly as the log signals
+do. Somebody leaving does **not** restart it - his call - unless **"Снова
+набирать, если кто-то вышел"** is on, and then the invite budget is set to what
+is actually in the party rather than to what the old counter said.
+
 ## Several buyers at once
 
 Whispers are read by a pool of up to ten threads, because the reading is a
@@ -367,7 +416,7 @@ app, not a rebuild.
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform:x64 /optimize+ ^
   /out:PoEChatMacro.exe /win32manifest:src\app.manifest ^
   /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll ^
-  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs src\Telegram.cs src\VocabEditor.cs
+  src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs src\Telegram.cs src\ScreenGrab.cs src\PartyPanel.cs src\VocabEditor.cs
 ```
 
 ```
