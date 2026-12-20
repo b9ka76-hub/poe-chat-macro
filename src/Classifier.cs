@@ -123,7 +123,11 @@ namespace PoeChatMacro
             v.JunkParts = new string[]
             {
                 "сучар", "сука", "пидор", "даун", "лох", "иди спать", "долбо",
-                "мраз", "хуй", "нищеб", "еблан", "idiot", "noob"
+                "мраз", "хуй", "нищеб", "еблан", "idiot", "noob",
+                // Checked before anything else, so these win over the words
+                // above them: "спс не кидай пати мне" is a real line from that
+                // same log, and reading it as a request would burn a slot.
+                "не кидай", "не зови", "не прими", "не надо", "не нужно"
             };
 
             // Gear and uniques carry a possessive or a base-type word; the
@@ -152,6 +156,12 @@ namespace PoeChatMacro
             // as junk and ignored.
             "давай", "погнали", "поехали",
                 "готов", "ready", "запиши", "собираеш", "хочу",
+                // Measured on 1451 real whispers from a seller's own log
+                // (2026-11-26..12-20): these were being ignored. Each one is
+                // somebody asking to be let in, in his own words.
+                "зов",        // "зови", "позови", "зовите"
+                "прими", "принима",   // "прими", "принимай"
+                "кидай", "кинь",
                 // His advert asks buyers to link currency, so the link is the request.
                 "orb", "divine", "exalt", "annul", "дивайн"
             };

@@ -233,6 +233,27 @@ here too. Measured from the owner's machine on 2026-12-18: the API answers in
 0.37 s, and a bad token comes back as `Unauthorized` through the error path
 rather than as an exception.
 
+## Measured on a real week
+
+A seller's own `Client.txt`, 2026-11-26 to 2026-12-20, read with the shipped
+word list: **1451 whispers**, 863 of them a request to join, 192 a question,
+42 haggling, 311 nothing worth answering.
+
+Two numbers from it shaped the code:
+
+- **23% of whispers land within five seconds of the one before**, and the
+  busiest ten seconds held six. Read one at a time at a median 4 s a call, the
+  sixth buyer waits half a minute - which is the pool below.
+- The log carries the game's refusal **30 times** over those weeks, so that
+  line is real; but it only ever appears where the macro tried to invite into a
+  party that was already full, which is why arrivals decide the round.
+
+The word list gained `зов`, `прими`/`принима`, `кидай`, `кинь` from the same
+pass - every one of them somebody asking to be let in, in his own words, and
+every one previously ignored. The junk list gained `не кидай`, `не зови`,
+`не прими`, `не надо`, `не нужно`, checked first, because "спс не кидай пати
+мне" is in that log too and reading it as a request would spend a slot.
+
 ## Several buyers at once
 
 Whispers are read by a pool of up to ten threads, because the reading is a

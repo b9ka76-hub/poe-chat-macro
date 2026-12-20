@@ -25,6 +25,19 @@ namespace PoeChatMacro
             Buy("+++");
             Buy("го");
             Buy("инв");
+            // Measured on 1451 real whispers from a seller's log
+            // (2026-11-26..12-20): these were being ignored.
+            Buy("зови");
+            Buy("позови");
+            Buy("принимай");
+            Buy("кидай");
+            Buy("кинь инв");
+            // ...and the one that must NOT flip with them. His own words,
+            // from the same log.
+            // "спс" makes it a thank-you, which is just as safe: the one
+            // thing it must not be is an invite.
+            NotBuy("спс не кидай пати мне");
+            Junk("не зови меня");
             Buy("инвайт");
             Buy("пати");
             Buy("я");
@@ -116,6 +129,15 @@ namespace PoeChatMacro
         private static void Haggle(string text) { Expect(text, ChatLabel.Haggle, TopicId.None, false); }
         private static void Thanks(string text) { Expect(text, ChatLabel.Thanks, TopicId.None, false); }
         private static void Junk(string text) { Expect(text, ChatLabel.Junk, TopicId.None, false); }
+
+        // For a line whose exact label does not matter as long as it never
+        // spends a slot.
+        private static void NotBuy(string text)
+        {
+            Verdict v = Classifier.ByWords(text);
+            TestKit.Check(v.Label != ChatLabel.Buy, "\"" + text + "\" is not an invite",
+                "got " + v.Label);
+        }
         private static void Question(string text, string topic) { Expect(text, ChatLabel.Question, topic, true); }
 
         private static void Expect(string text, ChatLabel label, string topic, bool checkTopic)
