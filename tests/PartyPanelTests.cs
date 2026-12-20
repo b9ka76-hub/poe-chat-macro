@@ -28,6 +28,63 @@ namespace PoeChatMacro
             LiveThresholds();
             SmallPartyBeatsADecoy();
             DescribesWhatItSaw();
+            NoPartyIsRefused();
+        }
+
+        // The frame the owner photographed while ALONE in his hideout, read off
+        // his own screen: 160x900, max 6530 at y=11 and 4522 at y=57 (the buff
+        // icon strip), 3960 at y=853, and the loudest row under the bar at
+        // y=34 with 2574. There is no party panel on it at all.
+        //
+        // Calibrate used to answer "готово ... pitch40 y831 n2 ... ok": two
+        // rows of ordinary game scenery in the lower half of the band, forty
+        // pixels apart, each barely over a bar that is itself only 40% of a
+        // buff icon. Count then reported «сейчас в пати 2» for an empty party,
+        // and that number goes straight into a live round.
+        private const int EmptyTop = 831;      // where the phantom locked
+        private const int EmptyPitch = 40;     // at the smallest pitch allowed
+
+        private static byte[] EmptyHideoutFrame()
+        {
+            byte[] g = ExactFrame(FrameW, FrameH, FrameBg);
+
+            // the buff-icon strip at the top, which sets max and therefore bar
+            ExactLine(g, FrameW, FrameH, 11, MeasuredX0, MeasuredX1, FrameBg, 6530);
+            ExactLine(g, FrameW, FrameH, 57, MeasuredX0, MeasuredX1, FrameBg, 4522);
+            ExactLine(g, FrameW, FrameH, 34, MeasuredX0, MeasuredX1, FrameBg, 2574);
+
+            // scenery in the lower part of the band: two lines just over the
+            // bar, each with a faint line in the next row's bottom window
+            ExactLine(g, FrameW, FrameH, EmptyTop, MeasuredX0, MeasuredX1, FrameBg, 2976);
+            ExactLine(g, FrameW, FrameH, EmptyTop + EmptyPitch - 10, MeasuredX0, MeasuredX1,
+                      FrameBg, 1400);
+            ExactLine(g, FrameW, FrameH, EmptyTop + EmptyPitch, MeasuredX0, MeasuredX1,
+                      FrameBg, 2976);
+            ExactLine(g, FrameW, FrameH, EmptyTop + EmptyPitch * 2 - 15, MeasuredX0,
+                      MeasuredX1, FrameBg, 1400);
+            ExactLine(g, FrameW, FrameH, 853, MeasuredX0, MeasuredX1, FrameBg, 3960);
+            return g;
+        }
+
+        private static void NoPartyIsRefused()
+        {
+            TestKit.Suite("Party: an empty hideout is not a party of two");
+
+            string error;
+            PanelShape s = PartyPanel.Calibrate(EmptyHideoutFrame(), FrameW, FrameH, out error);
+            TestKit.Ok(error != null,
+                "no panel on screen is refused, not calibrated   ["
+                    + PartyPanel.Describe(EmptyHideoutFrame(), FrameW, FrameH) + "]");
+            TestKit.Eq(s.Pitch, 0, "and comes back zeroed");
+            TestKit.Ok(error != null && error.IndexOf("панел") >= 0,
+                "and says the panel is not there, got '" + error + "'");
+
+            // The refusal must not come from the scenery being quiet: it is
+            // loud enough to clear the bar. It is the gap between it and the
+            // panel's own contrast that tells them apart.
+            bool readable;
+            TestKit.Eq(PartyPanel.Count(EmptyHideoutFrame(), FrameW, FrameH, s, 5,
+                out readable), 0, "an uncalibrated shape counts nobody");
         }
 
         // ------------------------------------------------------------ frames

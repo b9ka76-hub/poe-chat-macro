@@ -650,7 +650,7 @@ namespace PoeChatMacro
             Panel adv = (Panel)F(f, "pageAdvanced");
             TestKit.Ok(adv != null && adv.Controls.Contains(btn),
                 "it sits on the Advanced page");
-            TestKit.Ok(btn != null && btn.Text == "Check for updates", "and says so");
+            TestKit.Ok(btn != null && btn.Text == "Проверить", "and says so");
 
             // Pressing it mid-run must decline instead of restarting.
             SetF(f, "running", true);

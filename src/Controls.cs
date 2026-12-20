@@ -1384,6 +1384,49 @@ namespace PoeChatMacro
             };
         }
 
+        // A section heading: a muted caption with a hairline under it.
+        // Returns the y the first row of the section starts at, so the caller
+        // never counts pixels for the gap by hand.
+        public static int Section(Control parent, string text, int x, int y, int w)
+        {
+            parent.Controls.Add(Small(text, x, y, w, 16));
+            parent.Controls.Add(new Panel
+            {
+                Location = new Point(x, y + 19),
+                Size = new Size(w, 1),
+                BackColor = Theme.P.Border
+            });
+            return y + 30;
+        }
+
+        // A checkbox drawn exactly as wide as its own caption. Pinned to the
+        // panel width it told you nothing about where the text ended, and the
+        // "?" that belongs to it had nowhere to sit.
+        public static void FitCheck(ShadCheck c)
+        {
+            c.Size = new Size(CheckTextStart + TextRenderer.MeasureText(c.Text, c.Font).Width + 6, 22);
+        }
+
+        // ShadCheck draws its caption after the 16 px box plus 10 px of air.
+        public const int CheckTextStart = 26;
+
+        // The "?" that belongs to one row sits right after that row's own
+        // caption. Pinned to the right edge of the panel it lined up with
+        // nothing, and the owner could not tell which row it explained.
+        public static HelpBadge HelpAfter(Control parent, Control row, int textStart,
+                                          int bubbleWidth, string help)
+        {
+            int tw = TextRenderer.MeasureText(row.Text, row.Font).Width;
+            var b = new HelpBadge
+            {
+                Location = new Point(row.Left + textStart + tw + 8, row.Top + (row.Height - 18) / 2),
+                BubbleWidth = bubbleWidth,
+                Help = help
+            };
+            parent.Controls.Add(b);
+            return b;
+        }
+
         public static Label Small(string s, int x, int y, int w, int h)
         {
             return new Label

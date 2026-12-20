@@ -555,7 +555,24 @@ namespace PoeChatMacro
         // The screen line is three lines tall now: calibration answers with
         // what it measured, and that is the whole point of pressing it.
         private const int ScreenNoteLines = 3;
-        private const int AdvancedHeight = 976 + (ScreenNoteLines - 1) * 18;
+        // The Advanced page is now a page of sections, taller than any screen
+        // it opens on: the window takes the whole working area and the rest is
+        // reached by the wheel (the panel has AutoScroll).
+        private const int AdvancedHeight = 1032;
+
+        // ---- the Advanced page grid ----
+        // The wandering rhythm was the bug: one caption column, one control
+        // column, one row step. Nothing on that page may place a control by a
+        // number of its own.
+        private const int AdvPadX = 16;          // captions and switches start here
+        private const int AdvColX = 360;         // every control lines up here
+        private const int AdvRowStep = 36;       // caption + control row to the next
+        private const int AdvCheckStep = 30;     // one switch to the next
+        private const int AdvSectionGap = 22;    // blank space before a heading
+        // The page scrolls, so the vertical scrollbar eats into the width. A
+        // full-width control measured against the whole panel pushed a
+        // horizontal scrollbar in as well and cost 14 px of height with it.
+        private const int AdvScrollbar = 20;
         private const int MacrosHeight = 520;
         // The Invites page is the tallest; it also scrolls, so a shorter screen
         // still reaches the panes at the bottom.
@@ -908,8 +925,8 @@ namespace PoeChatMacro
                 Size = new Size(ClientSize.Width, AdvancedHeight - 104),
                 BackColor = Color.Transparent,
                 Visible = false,
-                // The working area is 1032 px tall and this page is 976: it
-                // cannot grow any further, so new rows scroll instead.
+                // The working area is 1032 px tall and the page is taller
+                // than that, so everything past the fold scrolls.
                 AutoScroll = true
             };
             pageMacros = new Panel
@@ -947,6 +964,21 @@ namespace PoeChatMacro
                          : (idx == 2 ? MacrosHeight : InvitesHeight));
                 if (Height < want) Height = want;
                 LayoutPages();
+                // The page scrolls now, and showing it put the focus on a
+                // control half-way down: the tab opened in its own middle.
+                // The scroll has to be reset AFTER that focus settles, so it
+                // goes behind the current message rather than inline.
+                // Without a window handle there is nothing to post to and
+                // nothing has stolen the focus yet either, so do it inline.
+                if (idx == 1)
+                {
+                    MethodInvoker toTop = delegate
+                    {
+                        if (pageAdvanced != null && !pageAdvanced.IsDisposed)
+                            pageAdvanced.AutoScrollPosition = new Point(0, 0);
+                    };
+                    if (IsHandleCreated) BeginInvoke(toTop); else toTop();
+                }
             };
 
             BuildBasic(cfg);
@@ -1240,33 +1272,33 @@ namespace PoeChatMacro
         private void BuildAdvanced(Settings cfg)
         {
             var pg = pageAdvanced;
-            int w = ClientSize.Width - 32;
+            int w = ClientSize.Width - 32 - AdvScrollbar;
 
             // ---- profiles ----
-            pg.Controls.Add(Ui.Small("Profile", 16, 12, 70, 18));
+            pg.Controls.Add(Ui.Small("Профиль", AdvPadX, 12, 90, 18));
 
             selProfile = new ShadSelect
             {
                 Location = new Point(16, 32),
                 Size = new Size(220, Theme.ControlHeight),
-                Placeholder = "(unsaved)"
+                Placeholder = "(не сохранён)"
             };
             selProfile.SetItems(ProfileStore.List());
             selProfile.SelectedItem = currentProfile;
             selProfile.SelectedChanged += delegate { LoadProfile(selProfile.SelectedItem); };
             pg.Controls.Add(selProfile);
 
-            inpProfileName = new ShadInput(false) { Location = new Point(248, 32), Size = new Size(190, Theme.ControlHeight) };
+            inpProfileName = new ShadInput(false) { Location = new Point(248, 32), Size = new Size(160, Theme.ControlHeight) };
             inpProfileName.Text = currentProfile;
-            inpProfileName.SetPlaceholder("new profile name");
+            inpProfileName.SetPlaceholder("имя нового профиля");
             pg.Controls.Add(inpProfileName);
 
             var btnProfSave = new ShadButton
             {
                 Variant = ShadVariant.Outline,
-                Text = "Save as",
-                Location = new Point(450, 32),
-                Size = new Size(100, Theme.ControlHeight)
+                Text = "Сохранить как",
+                Location = new Point(416, 32),
+                Size = new Size(126, Theme.ControlHeight)
             };
             btnProfSave.Click += delegate { SaveProfile(); };
             pg.Controls.Add(btnProfSave);
@@ -1274,47 +1306,48 @@ namespace PoeChatMacro
             var btnProfDel = new ShadButton
             {
                 Variant = ShadVariant.Ghost,
-                Text = "Delete",
-                Location = new Point(558, 32),
-                Size = new Size(96, Theme.ControlHeight)
+                Text = "Удалить",
+                Location = new Point(550, 32),
+                Size = new Size(80, Theme.ControlHeight)
             };
             btnProfDel.Click += delegate { DeleteProfile(); };
             pg.Controls.Add(btnProfDel);
 
             // ---- channel ----
-            pg.Controls.Add(Ui.Small("Channel command", 16, 84, 200, 18));
-            inpCommand = new ShadInput(false) { Location = new Point(16, 104), Size = new Size(200, Theme.ControlHeight) };
+            pg.Controls.Add(Ui.Small("Команда канала", AdvPadX, 84, 200, 18));
+            inpCommand = new ShadInput(false) { Location = new Point(AdvPadX, 104), Size = new Size(200, Theme.ControlHeight) };
             inpCommand.Text = presets[activePreset].Command;
             inpCommand.Inner.TextChanged += delegate { presets[activePreset].Command = inpCommand.Text; };
             pg.Controls.Add(inpCommand);
 
-            pg.Controls.Add(Ui.Small("Chat language", 232, 84, 160, 18));
+            pg.Controls.Add(Ui.Small("Язык чата", 232, 84, 160, 18));
             inpLang = new ShadInput(false) { Location = new Point(232, 104), Size = new Size(190, Theme.ControlHeight) };
             inpLang.Text = presets[activePreset].Language;
             inpLang.SetPlaceholder("en");
             inpLang.Inner.TextChanged += delegate { presets[activePreset].Language = inpLang.Text; };
             pg.Controls.Add(inpLang);
 
-            pg.Controls.Add(Ui.Small("Message tag", 438, 84, 86, 18));
+            pg.Controls.Add(Ui.Small("Метка сообщения", 438, 84, 140, 18));
             inpTag = new ShadInput(false) { Location = new Point(438, 104), Size = new Size(80, Theme.ControlHeight) };
             inpTag.Text = cfg.MessageTag;
             pg.Controls.Add(inpTag);
 
-            // ---- delays ----
-            int y = 152;
-            numCycle = AddRow(pg, "Delay between channels (ms)", ref y, 0, 600000, cfg.CycleDelayMs, 500);
-            numOpenDelay = AddRow(pg, "Delay after opening chat (ms)", ref y, 0, 5000, cfg.OpenChatDelay, 10);
-            numPreSend = AddRow(pg, "Delay before pressing Enter (ms)", ref y, 0, 5000, cfg.PreSendDelay, 10);
-            numJitter = AddRow(pg, "Random jitter added to each wait (ms)", ref y, 0, 2000, cfg.JitterMs, 10);
-            numCharDelay = AddRow(pg, "Typing mode: per-character delay (ms)", ref y, 0, 200, cfg.CharDelayMs, 1);
-            numCounter = AddRow(pg, "Counter {n} start value", ref y, -99999, 99999, cfg.Counter, 1);
-            numCounterStep = AddRow(pg, "Counter {n} step per cycle", ref y, -999, 999, cfg.CounterStep, 1);
+            // ---- ОТПРАВКА ----
+            int y = Ui.Section(pg, "ОТПРАВКА", AdvPadX, 152, w);
+
+            numCycle = AddRow(pg, "Задержка между каналами (мс)", ref y, 0, 600000, cfg.CycleDelayMs, 500);
+            numOpenDelay = AddRow(pg, "Задержка после открытия чата (мс)", ref y, 0, 5000, cfg.OpenChatDelay, 10);
+            numPreSend = AddRow(pg, "Задержка перед Enter (мс)", ref y, 0, 5000, cfg.PreSendDelay, 10);
+            numJitter = AddRow(pg, "Случайный разброс к каждой паузе (мс)", ref y, 0, 2000, cfg.JitterMs, 10);
+            numCharDelay = AddRow(pg, "Набор текста: задержка на символ (мс)", ref y, 0, 200, cfg.CharDelayMs, 1);
+            numCounter = AddRow(pg, "Счётчик {n}: с какого числа", ref y, -99999, 99999, cfg.Counter, 1);
+            numCounterStep = AddRow(pg, "Счётчик {n}: шаг за круг", ref y, -999, 999, cfg.CounterStep, 1);
 
             // ---- the steps themselves, each line "text|delay in ms" ----
-            pg.Controls.Add(Ui.Small("Delay between steps  (text|ms)", 16, y + 4, 300, 18));
-            y += 26;
+            pg.Controls.Add(Ui.Small("Шаги и паузы  (текст|мс)", AdvPadX, y + 2, 300, 18));
+            y += 24;
 
-            inpSteps = new ShadInput(true) { Location = new Point(16, y), Size = new Size(w, 74) };
+            inpSteps = new ShadInput(true) { Location = new Point(AdvPadX, y), Size = new Size(w, 74) };
             inpSteps.Text = cfg.Steps;
             pg.Controls.Add(inpSteps);
             y += 86;
@@ -1323,71 +1356,75 @@ namespace PoeChatMacro
             var btnTiming = new ShadButton
             {
                 Variant = ShadVariant.Outline,
-                Text = "Total delay",
-                Location = new Point(16, y),
-                Size = new Size(130, Theme.ControlHeight)
+                Text = "Итого задержка",
+                Location = new Point(AdvPadX, y),
+                Size = new Size(140, Theme.ControlHeight)
             };
             btnTiming.Click += delegate { RefreshTiming(); };
             pg.Controls.Add(btnTiming);
 
-            lblTiming = Ui.Small("", 160, y - 2, w - 144, 40);
+            lblTiming = Ui.Small("", AdvPadX + 152, y - 2, w - 168, 40);
             lblTiming.Font = Theme.FontMono;
             pg.Controls.Add(lblTiming);
             y += 44;
 
-            // ---- switches ----
-            chkClipboard = AddCheck(pg, "Send text via clipboard + Ctrl+V (needed for Cyrillic)", ref y, cfg.UseClipboard);
-            chkClear = AddCheck(pg, "Ctrl+A first (clears text the chat box kept)", ref y, cfg.ClearChatBox);
-            chkClose = AddCheck(pg, "Escape after sending (leave the chat box closed)", ref y, cfg.CloseChatAfter);
+            chkClipboard = AddCheck(pg, "Через буфер обмена + Ctrl+V (нужно для кириллицы)", ref y, cfg.UseClipboard);
+            chkClear = AddCheck(pg, "Ctrl+A перед вводом (очищает строку чата)", ref y, cfg.ClearChatBox);
+            chkClose = AddCheck(pg, "Escape после отправки (оставить чат закрытым)", ref y, cfg.CloseChatAfter);
 
-            y += 6;
+            // ---- ОКНО И КЛАВИШИ ----
+            y = Ui.Section(pg, "ОКНО И КЛАВИШИ", AdvPadX, y + AdvSectionGap, w);
+
             chkFocus = new ShadCheck
             {
-                Text = "Only send while this window is active",
-                Location = new Point(16, y + 4),
-                Size = new Size(300, 22),
+                Text = "Слать, только когда это окно активно",
+                Location = new Point(AdvPadX, y + 5),
                 Checked = cfg.OnlyWhenFocused
             };
+            Ui.FitCheck(chkFocus);
             pg.Controls.Add(chkFocus);
 
-            inpWindow = new ShadInput(false) { Location = new Point(330, y), Size = new Size(240, Theme.ControlHeight) };
+            inpWindow = new ShadInput(false) { Location = new Point(AdvColX, y), Size = new Size(240, Theme.ControlHeight) };
             inpWindow.Inner.TextChanged += delegate { RememberWantedTitle(); };
             inpWindow.Text = cfg.WindowTitle;
             RememberWantedTitle();
             pg.Controls.Add(inpWindow);
-            y += 44;
+            y += 40;
 
             // ---- hotkeys ----
-            pg.Controls.Add(Ui.Small("Start", 16, y + 7, 44, 18));
-            hkStart = new HotkeyBox { Location = new Point(60, y), Width = 92, Key = (Keys)cfg.StartKey };
+            pg.Controls.Add(Ui.Small("Старт", AdvPadX, y + 8, 44, 18));
+            hkStart = new HotkeyBox { Location = new Point(AdvPadX + 46, y), Width = 92, Key = (Keys)cfg.StartKey };
             hkStart.KeyChanged += delegate { RebindHotkeys(); };
             pg.Controls.Add(hkStart);
 
-            pg.Controls.Add(Ui.Small("Stop", 168, y + 7, 44, 18));
-            hkStop = new HotkeyBox { Location = new Point(208, y), Width = 92, Key = (Keys)cfg.StopKey };
+            pg.Controls.Add(Ui.Small("Стоп", AdvPadX + 156, y + 8, 44, 18));
+            hkStop = new HotkeyBox { Location = new Point(AdvPadX + 196, y), Width = 92, Key = (Keys)cfg.StopKey };
             hkStop.KeyChanged += delegate { RebindHotkeys(); };
             pg.Controls.Add(hkStop);
 
             chkTop = new ShadCheck
             {
-                Text = "Always on top",
-                Location = new Point(330, y + 5),
-                Size = new Size(200, 22),
+                Text = "Поверх всех окон",
+                Location = new Point(AdvColX, y + 5),
                 Checked = cfg.AlwaysOnTop
             };
+            Ui.FitCheck(chkTop);
             chkTop.CheckedChanged += delegate { TopMost = chkTop.Checked; };
             pg.Controls.Add(chkTop);
 
-            y += 44;
+            y += 36;
+
+            // ---- ПАТИ ----
+            y = Ui.Section(pg, "ПАТИ", AdvPadX, y + AdvSectionGap, w);
 
             // ---- what counts as a full party ----
             chkGameFull = new ShadCheck
             {
-                Text = "Full party = only the game says so",
-                Location = new Point(16, y + 5),
-                Size = new Size(320, 22),
+                Text = "Пати полная только по слову игры",
+                Location = new Point(AdvPadX, y + 4),
                 Checked = onlyGameFull
             };
+            Ui.FitCheck(chkGameFull);
             chkGameFull.CheckedChanged += delegate
             {
                 onlyGameFull = chkGameFull.Checked;
@@ -1395,91 +1432,86 @@ namespace PoeChatMacro
             };
             pg.Controls.Add(chkGameFull);
 
-            pg.Controls.Add(new HelpBadge
-            {
-                Location = new Point(w - 8, y + 6),
-                BubbleWidth = 460,
-                Help =
-                    "Что считать полной пати.\r\n\r\n"
-                    + "Выключено (как было): программа считает свои инвайты и "
-                    + "на пятом (сколько стоит в Slots на вкладке Invites) "
-                    + "останавливает спам и инвайты.\r\n\r\n"
-                    + "Включено: счёт инвайтов больше ничего не останавливает. "
-                    + "Программа зовёт дальше, пока игра сама не ответит "
-                    + "\"your party is already full\" - только это и считается "
-                    + "полной пати.\r\n\r\n"
-                    + "Зачем: пять инвайтов - это не пять человек. Кто-то "
-                    + "отказался, кто-то не нажал, и ты остаёшься с неполной "
-                    + "пати и макросом, который считает, что всё готово.\r\n\r\n"
-                    + "Каждого зовёт по одному разу, так что лишних инвайтов "
-                    + "одному и тому же человеку не будет. Таймер и строка "
-                    + "PARTY FULL тоже ждут слова игры."
-            });
+            Ui.HelpAfter(pg, chkGameFull, Ui.CheckTextStart, 460,
+                "Что считать полной пати.\r\n\r\n"
+                + "Выключено (как было): программа считает свои инвайты и "
+                + "на пятом (сколько стоит в Slots на вкладке Invites) "
+                + "останавливает спам и инвайты.\r\n\r\n"
+                + "Включено: счёт инвайтов больше ничего не останавливает. "
+                + "Программа зовёт дальше, пока игра сама не ответит "
+                + "\"your party is already full\" - только это и считается "
+                + "полной пати.\r\n\r\n"
+                + "Зачем: пять инвайтов - это не пять человек. Кто-то "
+                + "отказался, кто-то не нажал, и ты остаёшься с неполной "
+                + "пати и макросом, который считает, что всё готово.\r\n\r\n"
+                + "Каждого зовёт по одному разу, так что лишних инвайтов "
+                + "одному и тому же человеку не будет. Таймер и строка "
+                + "PARTY FULL тоже ждут слова игры.");
 
-            y += 36;
-
-            // ---- update ----
-            pg.Controls.Add(Ui.Small("Version " + Updater.Version, 16, y + 7, 150, 18));
-
-            btnUpdate = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Check for updates",
-                Location = new Point(168, y),
-                Size = new Size(160, Theme.ControlHeight)
-            };
-            btnUpdate.Click += delegate { CheckForUpdate(); };
-            pg.Controls.Add(btnUpdate);
-
-            lblUpdate = Ui.Text("", 338, y + 7, w - 354, true);
-            pg.Controls.Add(lblUpdate);
-
-            pg.Controls.Add(new HelpBadge
-            {
-                Location = new Point(w - 8, y + 6),
-                BubbleWidth = 460,
-                Help =
-                    "Check for updates: спрашивает у GitHub, есть ли сборка новее "
-                    + "этой, и если есть - качает её и ставит.\r\n\r\n"
-                    + "Как это проходит: программа закрывается, поверх папки "
-                    + "распаковывается новый exe со шрифтами, программа "
-                    + "запускается снова. Твои настройки, профили и ключ от "
-                    + "gateway лежат в poe-chat-macro.json - этого файла в "
-                    + "обновлении нет, его не трогают.\r\n\r\n"
-                    + "Пока макрос или авто-инвайт работают, кнопка ничего не "
-                    + "делает: перезапуск в середине спама оборвал бы цикл."
-            });
-
-            y += 44;
+            y += AdvCheckStep;
 
             // ---- the party panel, read off the screen ----
             chkScreen = new ShadCheck
             {
                 Text = "Считать пати по экрану",
-                Location = new Point(16, y + 5),
-                Size = new Size(210, 22),
+                Location = new Point(AdvPadX, y + 4),
                 Checked = screenOn
             };
+            Ui.FitCheck(chkScreen);
             chkScreen.CheckedChanged += delegate { screenOn = chkScreen.Checked; };
             pg.Controls.Add(chkScreen);
 
+            Ui.HelpAfter(pg, chkScreen, Ui.CheckTextStart, 480,
+                "Считает людей в пати прямо по панели участников в левом "
+                + "верхнем углу экрана. Это надёжнее лога: в панели виден "
+                + "и тот, кого ты позвал руками, и сразу видно, когда "
+                + "кто-то вышел.\r\n\r\n"
+                + "Работает только в оконном и безрамочном режиме. В "
+                + "эксклюзивном полноэкранном снимок экрана приходит "
+                + "чёрным - программа это поймёт и скажет, а не будет "
+                + "считать, что пати пустая.\r\n\r\n"
+                + "Калибровка: собери пати хотя бы из двух человек и нажми "
+                + "\"Калибровать\". Программа сама найдёт, где стоят "
+                + "строки и какой между ними шаг - под твой монитор и твой "
+                + "масштаб интерфейса. Повтори её, если поменяешь "
+                + "разрешение или масштаб.\r\n\r\n"
+                + "Тебя самого в панели нет, поэтому полная пати из шести - "
+                + "это пять строк. Больше пяти в Slots экран показать не "
+                + "сможет.");
+
+            y += 28;
+
+            // The button and the status line belong to the switch above, so
+            // they are indented under it instead of sharing its row.
             var btnCal = new ShadButton
             {
                 Variant = ShadVariant.Outline,
                 Text = "Калибровать",
-                Location = new Point(236, y),
+                Location = new Point(AdvPadX + 26, y),
                 Size = new Size(120, Theme.ControlHeight)
             };
             btnCal.Click += delegate { CalibratePanel(); };
             pg.Controls.Add(btnCal);
 
+            y += 38;
+
+            lblScreen = Ui.Text(ScreenStatus(), AdvPadX, y, w, true);
+            // Calibrating now answers with what the detector measured on the
+            // frame, which is a long line on purpose - he pastes it into chat
+            // when it refuses. Three lines of room so it wraps instead of
+            // being cut off in the middle of the numbers that matter.
+            lblScreen.Size = new Size(w, ScreenNoteLines * 18);
+            pg.Controls.Add(lblScreen);
+
+            y += ScreenNoteLines * 18 + 8;
+
             chkResume = new ShadCheck
             {
                 Text = "Снова набирать, если кто-то вышел",
-                Location = new Point(368, y + 5),
-                Size = new Size(280, 22),
+                Location = new Point(AdvPadX, y + 4),
                 Checked = resumeOnLeave
             };
+            Ui.FitCheck(chkResume);
             chkResume.CheckedChanged += delegate
             {
                 resumeOnLeave = chkResume.Checked;
@@ -1487,86 +1519,82 @@ namespace PoeChatMacro
             };
             pg.Controls.Add(chkResume);
 
-            y += 32;
-            lblScreen = Ui.Text(ScreenStatus(), 16, y, w - 32, true);
-            // Calibrating now answers with what the detector measured on the
-            // frame, which is a long line on purpose - he pastes it into chat
-            // when it refuses. Three lines of room so it wraps instead of
-            // being cut off in the middle of the numbers that matter.
-            lblScreen.Size = new Size(w - 32, ScreenNoteLines * 18);
-            pg.Controls.Add(lblScreen);
+            Ui.HelpAfter(pg, chkResume, Ui.CheckTextStart, 460,
+                "Если кто-то вышел посреди круга - снова включить спам и "
+                + "звать следующего.\r\n\r\n"
+                + "По умолчанию - нет: набрали пятерых, остановились. С "
+                + "галочкой макрос продолжает круг с того места, где он "
+                + "стоял: таймер, счётчики и сообщение в Telegram остаются "
+                + "от того же круга, нового не начинается.\r\n\r\n"
+                + "Работает по панели участников, так что галочка выше - "
+                + "\"Считать пати по экрану\" - должна быть включена: "
+                + "уход из пати в логе чата не виден.");
 
-            pg.Controls.Add(new HelpBadge
-            {
-                Location = new Point(w - 8, y - 2),
-                BubbleWidth = 480,
-                Help =
-                    "Считает людей в пати прямо по панели участников в левом "
-                    + "верхнем углу экрана. Это надёжнее лога: в панели виден "
-                    + "и тот, кого ты позвал руками, и сразу видно, когда "
-                    + "кто-то вышел.\r\n\r\n"
-                    + "Работает только в оконном и безрамочном режиме. В "
-                    + "эксклюзивном полноэкранном снимок экрана приходит "
-                    + "чёрным - программа это поймёт и скажет, а не будет "
-                    + "считать, что пати пустая.\r\n\r\n"
-                    + "Калибровка: собери пати хотя бы из двух человек и нажми "
-                    + "\"Калибровать\". Программа сама найдёт, где стоят "
-                    + "строки и какой между ними шаг - под твой монитор и твой "
-                    + "масштаб интерфейса. Повтори её, если поменяешь "
-                    + "разрешение или масштаб.\r\n\r\n"
-                    + "Тебя самого в панели нет, поэтому полная пати из шести - "
-                    + "это пять строк. Больше пяти в Slots экран показать не "
-                    + "сможет.\r\n\r\n"
-                    + "Галочка справа: если кто-то вышел посреди круга, снова "
-                    + "включить спам и звать следующего. По умолчанию - нет: "
-                    + "набрали пятерых, остановились."
-            });
+            y += AdvCheckStep;
 
-            y += 26 + (ScreenNoteLines - 1) * 18;
+            // ---- ТЕЛЕГРАМ ----
+            y = Ui.Section(pg, "ТЕЛЕГРАМ", AdvPadX, y + AdvSectionGap, w);
 
-            // ---- telegram notice ----
             chkTg = new ShadCheck
             {
-                Text = "Telegram when the party is full",
-                Location = new Point(16, y + 5),
-                Size = new Size(260, 22),
+                Text = "Писать, когда пати собрана",
+                Location = new Point(AdvPadX, y + 4),
                 Checked = tgOn
             };
+            Ui.FitCheck(chkTg);
             chkTg.CheckedChanged += delegate { tgOn = chkTg.Checked; };
             pg.Controls.Add(chkTg);
 
+            Ui.HelpAfter(pg, chkTg, Ui.CheckTextStart, 480,
+                "Пишет тебе в Telegram одну строку, когда пати собралась: "
+                + "\"Пати собрана за 1:12\". Больше ничего и никогда - ни "
+                + "вопросов, ни ников.\r\n\r\n"
+                + "Как настроить, один раз:\r\n"
+                + "1) в Telegram найди @BotFather, /newbot, он выдаст токен "
+                + "вида 8123456789:AAH...;\r\n"
+                + "2) вставь токен сюда;\r\n"
+                + "3) напиши своему боту любое сообщение (иначе он не имеет "
+                + "права тебе писать);\r\n"
+                + "4) нажми \"Найти мой чат\" - программа сама подхватит "
+                + "твой чат и пришлёт проверочное сообщение.\r\n\r\n"
+                + "Телефон получит уведомление, даже если Telegram на компе "
+                + "закрыт. Токен лежит в poe-chat-macro.json рядом с ключом "
+                + "gateway и в обновлениях не передаётся.");
+
+            y += AdvCheckStep;
+
+            pg.Controls.Add(Ui.Text("Токен бота", AdvPadX, y + 6, AdvColX - AdvPadX - 8, true));
             inpTgToken = new ShadInput(false)
             {
-                Location = new Point(284, y),
-                Size = new Size(230, Theme.ControlHeight)
+                Location = new Point(AdvColX, y),
+                Size = new Size(240, Theme.ControlHeight)
             };
             inpTgToken.Text = tgToken;
-            inpTgToken.SetPlaceholder("bot token");
+            inpTgToken.SetPlaceholder("8123456789:AAH...");
             inpTgToken.Inner.TextChanged += delegate { tgToken = inpTgToken.Text; };
             pg.Controls.Add(inpTgToken);
+
+            y += AdvRowStep + 4;
 
             var btnTgChat = new ShadButton
             {
                 Variant = ShadVariant.Outline,
                 Text = "Найти мой чат",
-                Location = new Point(522, y),
-                Size = new Size(126, Theme.ControlHeight)
+                Location = new Point(AdvPadX, y),
+                Size = new Size(140, Theme.ControlHeight)
             };
             btnTgChat.Click += delegate { FindTgChat(); };
             pg.Controls.Add(btnTgChat);
 
-            y += 32;
-            lblTg = Ui.Text(TgStatus(), 16, y, 490, true);
-            pg.Controls.Add(lblTg);
-
             // The memo, because the help bubble is only found by somebody who
-            // already knows to look under the question mark.
+            // already knows to look under the question mark. It sits beside
+            // the button, not under it.
             var btnTgHelp = new ShadButton
             {
                 Variant = ShadVariant.Ghost,
                 Text = "Как настроить",
-                Location = new Point(522, y - 4),
-                Size = new Size(126, 24)
+                Location = new Point(AdvPadX + 148, y),
+                Size = new Size(130, Theme.ControlHeight)
             };
             btnTgHelp.Click += delegate
             {
@@ -1575,29 +1603,46 @@ namespace PoeChatMacro
             };
             pg.Controls.Add(btnTgHelp);
 
-            pg.Controls.Add(new HelpBadge
+            y += 38;
+
+            lblTg = Ui.Text(TgStatus(), AdvPadX, y, w, true);
+            pg.Controls.Add(lblTg);
+
+            y += 24;
+
+            // ---- ОБНОВЛЕНИЯ ----
+            // Not a setting, so it no longer sits in the middle of the ones
+            // that are: its own block, at the bottom of the page.
+            y = Ui.Section(pg, "ОБНОВЛЕНИЯ", AdvPadX, y + AdvSectionGap, w);
+
+            Label lblVersion = Ui.Text("Версия " + Updater.Version, AdvPadX, y + 7, 110, true);
+            pg.Controls.Add(lblVersion);
+
+            btnUpdate = new ShadButton
             {
-                Location = new Point(w - 8, y - 2),
-                BubbleWidth = 480,
-                Help =
-                    "Пишет тебе в Telegram одну строку, когда пати собралась: "
-                    + "\"Пати собрана за 1:12\". Больше ничего и никогда - ни "
-                    + "вопросов, ни ников.\r\n\r\n"
-                    + "Как настроить, один раз:\r\n"
-                    + "1) в Telegram найди @BotFather, /newbot, он выдаст токен "
-                    + "вида 8123456789:AAH...;\r\n"
-                    + "2) вставь токен сюда;\r\n"
-                    + "3) напиши своему боту любое сообщение (иначе он не имеет "
-                    + "права тебе писать);\r\n"
-                    + "4) нажми \"Найти мой чат\" - программа сама подхватит "
-                    + "твой чат и пришлёт проверочное сообщение.\r\n\r\n"
-                    + "Телефон получит уведомление, даже если Telegram на компе "
-                    + "закрыт. Токен лежит в poe-chat-macro.json рядом с ключом "
-                    + "gateway и в обновлениях не передаётся."
-            });
+                Variant = ShadVariant.Outline,
+                Text = "Проверить",
+                Location = new Point(AdvPadX + 140, y),
+                Size = new Size(120, Theme.ControlHeight)
+            };
+            btnUpdate.Click += delegate { CheckForUpdate(); };
+            pg.Controls.Add(btnUpdate);
 
-            y += 26;
+            lblUpdate = Ui.Text("", AdvPadX + 272, y + 7, w - 288, true);
+            pg.Controls.Add(lblUpdate);
 
+            Ui.HelpAfter(pg, lblVersion, 0, 460,
+                "\"Проверить\" спрашивает у GitHub, есть ли сборка новее "
+                + "этой, и если есть - качает её и ставит.\r\n\r\n"
+                + "Как это проходит: программа закрывается, поверх папки "
+                + "распаковывается новый exe со шрифтами, программа "
+                + "запускается снова. Твои настройки, профили и ключ от "
+                + "gateway лежат в poe-chat-macro.json - этого файла в "
+                + "обновлении нет, его не трогают.\r\n\r\n"
+                + "Пока макрос или авто-инвайт работают, кнопка ничего не "
+                + "делает: перезапуск в середине спама оборвал бы цикл.");
+
+            y += 48;
             // keep the total honest as soon as anything feeding it changes
             foreach (ShadNumeric n in new[] { numCycle, numOpenDelay, numPreSend, numJitter,
                                               numCharDelay, numMaxTrade, numTradeStart })
@@ -1606,6 +1651,7 @@ namespace PoeChatMacro
             chkClipboard.CheckedChanged += delegate { RefreshTiming(); };
             chkClose.CheckedChanged += delegate { RefreshTiming(); };
             RefreshTiming();
+            FitScreenNote();
         }
 
 
@@ -3127,10 +3173,10 @@ namespace PoeChatMacro
 
         private ShadNumeric AddRow(Panel pg, string label, ref int y, int min, int max, int val, int step)
         {
-            pg.Controls.Add(Ui.Text(label, 16, y + 6, 310, true));
+            pg.Controls.Add(Ui.Text(label, AdvPadX, y + 6, AdvColX - AdvPadX - 8, true));
             var n = new ShadNumeric
             {
-                Location = new Point(330, y),
+                Location = new Point(AdvColX, y),
                 Width = 140,
                 Minimum = min,
                 Maximum = max,
@@ -3138,7 +3184,7 @@ namespace PoeChatMacro
             };
             n.Value = val;
             pg.Controls.Add(n);
-            y += 40;
+            y += AdvRowStep;
             return n;
         }
 
@@ -3147,12 +3193,12 @@ namespace PoeChatMacro
             var c = new ShadCheck
             {
                 Text = label,
-                Location = new Point(16, y),
+                Location = new Point(AdvPadX, y),
                 Size = new Size(ClientSize.Width - 32, 22),
                 Checked = value
             };
             pg.Controls.Add(c);
-            y += 28;
+            y += AdvCheckStep;
             return c;
         }
 
@@ -3312,7 +3358,7 @@ namespace PoeChatMacro
         private void LayoutAdvanced(int pw)
         {
             if (inpSteps == null) return;
-            int w = pw - 32;
+            int w = pw - 32 - AdvScrollbar;
             inpSteps.Width = w;
             foreach (Control c in pageAdvanced.Controls)
             {
@@ -3523,10 +3569,10 @@ namespace PoeChatMacro
         private static string FormatSpan(double ms)
         {
             double sec = ms / 1000.0;
-            if (sec < 60) return sec.ToString("0.0", CultureInfo.InvariantCulture) + " s";
+            if (sec < 60) return sec.ToString("0.0", CultureInfo.InvariantCulture) + " с";
             int min = (int)(sec / 60);
             double rest = sec - min * 60;
-            return min + " min " + rest.ToString("0", CultureInfo.InvariantCulture) + " s";
+            return min + " мин " + rest.ToString("0", CultureInfo.InvariantCulture) + " с";
         }
 
         private void RefreshTiming()
@@ -3534,7 +3580,7 @@ namespace PoeChatMacro
             if (lblTiming == null || inpSteps == null || numCycle == null) return;
 
             List<Step> st = ParseSteps(inpSteps.Text);
-            if (st.Count == 0) { lblTiming.Text = "No steps defined - nothing to time."; return; }
+            if (st.Count == 0) { lblTiming.Text = "шагов нет - считать нечего."; return; }
 
             // The engine replaces the LAST step's own delay with the channel gap,
             // so one lap on its own does not include that gap.
@@ -3550,7 +3596,7 @@ namespace PoeChatMacro
             double ten = 10.0 * lap + 9.0 * gap;   // nine gaps sit between ten laps
 
             lblTiming.Text = string.Format(CultureInfo.InvariantCulture,
-                "1 lap  ~ {0}   (without the channel gap){1}10 laps ~ {2}   (plus 9 gaps of {3})",
+                "1 круг   ~ {0}   (без паузы между каналами){1}10 кругов ~ {2}   (плюс 9 пауз по {3})",
                 FormatSpan(lap), "\r\n", FormatSpan(ten), FormatSpan(gap));
         }
         private void RefreshChips()
@@ -4460,6 +4506,31 @@ namespace PoeChatMacro
             SaveQuietly();
         }
 
+        // The calibration line is one short line most of the time and three
+        // long ones right after a refusal. Reserving three lines left an empty
+        // hole in the middle of the section, so the label takes the height it
+        // needs and everything below it moves with it.
+        private void FitScreenNote()
+        {
+            if (lblScreen == null || pageAdvanced == null) return;
+
+            int want = TextRenderer.MeasureText(
+                lblScreen.Text, lblScreen.Font,
+                new Size(lblScreen.Width, int.MaxValue),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 4;
+
+            if (want < 20) want = 20;
+            if (want > ScreenNoteLines * 18) want = ScreenNoteLines * 18;
+
+            int delta = want - lblScreen.Height;
+            if (delta == 0) return;
+
+            int below = lblScreen.Bottom;
+            lblScreen.Height = want;
+            foreach (Control c in pageAdvanced.Controls)
+                if (c != lblScreen && c.Top >= below) c.Top += delta;
+        }
+
         private void SayScreen(string text)
         {
             screenNote = text;
@@ -4472,6 +4543,7 @@ namespace PoeChatMacro
                     return;
                 }
                 lblScreen.Text = "Экран: " + text;
+                FitScreenNote();
             }
             catch (ObjectDisposedException) { }
             catch (InvalidOperationException) { }

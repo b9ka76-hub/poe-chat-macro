@@ -41,6 +41,20 @@ namespace PoeChatMacro
         // 1430, which leaves far more room than the first synthetic numbers
         // suggested - 45% sat barely 1% above an empty row.
         public const int EdgePercent = 55;
+        // EVERY row of the panel is one of the loudest lines in the band, not
+        // just the best of them. The frames are identical stone squares, so
+        // their top lines come out within a per cent of each other: measured on
+        // the owner's two-man frame, 6763 and 6714 against a strip maximum of
+        // 6763 (99.3% of it at the weakest row), and every full-party frame
+        // measured has its rows equal to the maximum.
+        //
+        // Scenery never manages that. Three real frames with no party on them:
+        // his hideout at 46% of the maximum at the weakest row of the winning
+        // run, and two desktop captures at 55% and 64%. Gating on the BEST row
+        // instead of the weakest does not work - a run only has to swallow the
+        // single loudest line in the band to pass, which is what a stray run
+        // through a window border does.
+        public const int PanelPercent = 85;
         public const int BlankMean = 2;        // below this the capture came back black
         public const int SampleStep = 7;       // every 7th pixel is enough to tell
         public const int MaxTaps = 8;          // rows a calibration pass looks at
@@ -280,6 +294,10 @@ namespace PoeChatMacro
 
             // A line has to carry this much to count as a frame edge at all.
             int bar = max * 2 / 5;
+            // And a run has to carry THIS much somewhere in it to be the panel
+            // rather than the game world behind it. See PanelPercent.
+            int panelBar = max * PanelPercent / 100;
+            bool sawFaintRun = false;
 
             // Candidates are ranked by the RUN of occupied rows they explain,
             // exactly the way Count/RowsFrom reads the panel, and only then by
@@ -313,11 +331,15 @@ namespace PoeChatMacro
                                   0, x1) < bar / 2) continue;
 
                     long en;
-                    int run = RunAt(gray, w, h, top, p, bar, x1, out en);
+                    int trough;
+                    int run = RunAt(gray, w, h, top, p, bar, x1, out en, out trough);
                     // Two rows is the minimum that says anything about a pitch,
                     // and a strictly better candidate keeps the topmost one -
                     // the row's top line, not its bottom one.
                     if (run < 2) continue;
+                    // Two rows of scenery forty pixels apart are still two rows.
+                    // Every row of the panel is loud; scenery has a quiet one.
+                    if (trough < panelBar) { sawFaintRun = true; continue; }
                     if (run > bestRun || (run == bestRun && en > bestEnergy))
                     {
                         bestRun = run;
@@ -327,7 +349,11 @@ namespace PoeChatMacro
                     }
                 }
             }
-            if (bestTop < 0) { error = NotEnoughRows(); return zero; }
+            if (bestTop < 0)
+            {
+                error = sawFaintRun ? NoPanel() : NotEnoughRows();
+                return zero;
+            }
 
             // The coarse pitch is only accurate to +-TopWindow per row, because
             // the top-line window forgives that much: on the two-man frame the
@@ -382,6 +408,13 @@ namespace PoeChatMacro
             return "Вижу меньше двух строк в пати. Собери хотя бы двух человек и откалибруй заново.";
         }
 
+        // Rows were found, but they are the game world, not the panel: the
+        // owner is looking at a screen with nobody in his party.
+        private static string NoPanel()
+        {
+            return "Не вижу панели пати - собери хотя бы двух человек и откалибруй заново.";
+        }
+
         // The pitch the run's own lines sit at, rather than the one the search
         // settled for. Every tap is read exactly where it lands and the window
         // is deliberately not used: the right pitch is the one whose taps all
@@ -415,7 +448,17 @@ namespace PoeChatMacro
         private static int RunAt(byte[] gray, int w, int h, int top0, int pitch,
                                  int bar, int x1, out long energy)
         {
+            int trough;
+            return RunAt(gray, w, h, top0, pitch, bar, x1, out energy, out trough);
+        }
+
+        // Same, and says how loud the run's WEAKEST row was, which is what
+        // tells a panel apart from scenery that merely clears the bar.
+        private static int RunAt(byte[] gray, int w, int h, int top0, int pitch,
+                                 int bar, int x1, out long energy, out int trough)
+        {
             energy = 0;
+            trough = 0;
             if (pitch <= 0) return 0;
 
             int run = 0;
@@ -430,6 +473,7 @@ namespace PoeChatMacro
                               top + pitch - BottomFront, 0, x1) < bar / 2) break;
 
                 energy += topEdge;
+                if (run == 0 || topEdge < trough) trough = topEdge;
                 run++;
             }
             return run;
@@ -470,6 +514,8 @@ namespace PoeChatMacro
             }
             if (max <= 0) return size + " max0 why=flat";
             int bar = max * 2 / 5;
+            int panelBar = max * PanelPercent / 100;
+            bool sawFaintRun = false;
 
             // The loudest rows, one per frame line rather than one per pixel: a
             // line's energy bleeds a few rows either side, so a row already
@@ -506,8 +552,10 @@ namespace PoeChatMacro
                     any = true;
 
                     long en;
-                    int run = RunAt(gray, w, h, top, p, bar, x1, out en);
+                    int trough;
+                    int run = RunAt(gray, w, h, top, p, bar, x1, out en, out trough);
                     if (run < 2) continue;
+                    if (trough < panelBar) { sawFaintRun = true; continue; }
                     if (run > bestRun || (run == bestRun && en > bestEnergy))
                     {
                         bestRun = run;
@@ -534,7 +582,8 @@ namespace PoeChatMacro
             if (bestTop < 0)
             {
                 line += " pitch- why="
-                    + (anchors == 0 ? "noanchor" : (withBottom == 0 ? "nobottom" : "run<2"));
+                    + (sawFaintRun ? "faint"
+                       : (anchors == 0 ? "noanchor" : (withBottom == 0 ? "nobottom" : "run<2")));
             }
             else
             {

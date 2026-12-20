@@ -274,7 +274,7 @@ namespace PoeChatMacro
             string m = Tg.Howto;
             TestKit.Ok(m.IndexOf("@BotFather") >= 0, "it names BotFather");
             TestKit.Ok(m.IndexOf("/newbot") >= 0, "and the command to send him");
-            TestKit.Ok(m.IndexOf("bot token") >= 0, "it says where the token goes");
+            TestKit.Ok(m.IndexOf("Токен бота") >= 0, "it says where the token goes");
             TestKit.Ok(m.IndexOf("напиши") >= 0 || m.IndexOf("Напиши") >= 0,
                 "it tells him to write to the bot first");
             TestKit.Ok(m.IndexOf("Найти мой чат") >= 0, "it names the button to press");
