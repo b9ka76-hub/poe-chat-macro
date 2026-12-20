@@ -1527,6 +1527,38 @@ namespace PoeChatMacro
             Recompute(newContentHeight);
         }
 
+        /// How tall the page's content actually is: the lowest child's bottom
+        /// plus the page's bottom gutter. A constant was used here instead, and
+        /// nobody bumped it when a row was added, so the bar clamped the offset
+        /// short of the page and the last two sections could not be reached at
+        /// all. Children carry whatever scroll is already baked into their Top,
+        /// so `applied` is added back to get unscrolled content coordinates.
+        /// Visibility is deliberately not consulted: Control.Visible is false
+        /// for every child of a hidden page, and a page off the screen is
+        /// exactly when the owner switches to it.
+        public int MeasureContentHeight(int gutter)
+        {
+            int lowest = 0;
+            for (int i = 0; i < page.Controls.Count; i++)
+            {
+                Control c = page.Controls[i];
+                if (c == this || c.IsDisposed) continue;
+                int bottom = c.Bottom + applied;
+                if (bottom > lowest) lowest = bottom;
+            }
+            return lowest > 0 ? lowest + gutter : 0;
+        }
+
+        /// AfterLayout against the page's own children rather than a constant.
+        /// `applied` is deliberately NOT reset: the pages that scroll re-lay
+        /// only their WIDTHS, so their children still carry the current offset
+        /// in their Top. Zeroing it here would apply the same offset a second
+        /// time and the page would jump every time the window was resized.
+        public void AfterLayoutMeasured(int gutter)
+        {
+            Recompute(MeasureContentHeight(gutter));
+        }
+
         public void ScrollTo(int newOffset)
         {
             Apply(ClampOffset(newOffset, contentHeight, ViewHeight));
@@ -1850,8 +1882,34 @@ namespace PoeChatMacro
         // The title bar and the tab strip own this band; a page panel starts
         // under it, and every y inside a Build* method is relative to the page.
         public const int TabBand = 104;
-        // The shipped window is 681 x 1012, so a page gets this much room.
-        public const int ContentBudget = 1012 - TabBand;                          // 908
+        // The shipped window is 681 x 1012 - which is the window's MINIMUM, not
+        // its size. docs/FRONTEND.md §0 always defined the budget as
+        // ClientSize.Height - 104; the constant was the thing that disagreed,
+        // and every page was laid out against a number the window did not have.
+        // So the budget is a function of the RUNNING client height, and the
+        // literal survives only as the floor the window is never shorter than.
+        public const int DesignClientH = 1012;
+        public const int MinContentBudget = DesignClientH - TabBand;              // 908
+
+        public static int ContentBudget(int clientHeight)
+        {
+            int b = clientHeight - TabBand;
+            return b > 0 ? b : 0;
+        }
+
+        // ---- the chrome row, which is what really sets the window's floor ----
+        // The tab strip is a fixed width and the two chrome buttons are packed
+        // to the right edge, so below this width they collide. MinimumSize used
+        // to be a literal picked by eye - and an OUTER size at that - which is
+        // how the window got narrow enough to eat the Lock caption.
+        public const int TabStripW = 440;
+        public const int ChromeLockW = 80;
+        public const int ChromeThemeW = 94;
+
+        public static int MinClientWidth()
+        {
+            return PageX + TabStripW + Gap12 + ChromeLockW + Gap8 + ChromeThemeW + PageX;
+        }
 
         public static int Round4Up(int v) { return (v + 3) / 4 * 4; }
 
@@ -1878,8 +1936,9 @@ namespace PoeChatMacro
         }
 
         // The one pane per page that soaks up the slack, so the page ends
-        // exactly on the budget instead of overflowing it.
-        public static int FillPaneHeight(int y) { return FillPaneHeight(y, ContentBudget); }
+        // exactly on the budget instead of overflowing it. The budget is always
+        // passed in: there is no such thing as "the" budget any more, only the
+        // one the running window has.
 
         public static int FillPaneHeight(int y, int budget)
         {

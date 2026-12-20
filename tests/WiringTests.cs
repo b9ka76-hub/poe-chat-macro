@@ -90,6 +90,8 @@ namespace PoeChatMacro
             TheCursorAlwaysGoesBack();
             NothingIsClickedBlind();
             AMissedStepStopsAndSaysSo();
+            ScrollingPagesMeasureTheirOwnContent();
+            NothingClipsAtAnyWidth();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -1578,8 +1580,14 @@ namespace PoeChatMacro
                 int lowest = 0;
                 foreach (Control c in pg.Controls)
                     if (!(c is ShadScroll) && c.Bottom > lowest) lowest = c.Bottom;
-                TestKit.Ok(lowest <= Ui.ContentBudget,
-                    "Basic lands on the budget, lowest " + lowest + " of " + Ui.ContentBudget);
+                // Against the budget the window REALLY has, not a constant that
+                // was 25 px looser than the page and made this assertion weaker
+                // than it reads.
+                int budget = Ui.ContentBudget(f.ClientSize.Height);
+                TestKit.Eq(budget, pg.Height,
+                    "the page is exactly the budget tall");
+                TestKit.Ok(lowest <= budget,
+                    "Basic lands on the budget, lowest " + lowest + " of " + budget);
                 TestKit.Ok(!pg.AutoScroll, "and it does not scroll");
             }
             finally { f.Dispose(); }
@@ -2918,6 +2926,144 @@ namespace PoeChatMacro
             int run = poll.IndexOf("InviteBackSequence(");
             TestKit.Ok(stamp >= 0 && run > stamp,
                 "the attempt is stamped before the sequence runs, not after");
+        }
+
+        private static string OneLine(string s)
+        {
+            if (s == null) return "";
+            return s.Replace("\r", " ").Replace("\n", " ");
+        }
+
+        // The lowest child of a page, in the page's own unscrolled coordinates.
+        // The scrollbar itself is full page height and is not content.
+        private static int LowestChild(Panel page)
+        {
+            int lowest = 0;
+            foreach (Control c in page.Controls)
+            {
+                if (c is ShadScroll) continue;
+                if (c.Bottom > lowest) lowest = c.Bottom;
+            }
+            return lowest;
+        }
+
+        // ---------------------------------------------------------------
+        // A scrolling page's content height was a const that nobody bumped
+        // when a row was added, so the bar clamped the offset short of the
+        // page and the last sections were simply unreachable. The height has
+        // to be MEASURED off the children every time they are laid out.
+        // ---------------------------------------------------------------
+        private static void ScrollingPagesMeasureTheirOwnContent()
+        {
+            TestKit.Suite("Scrolling pages measure their own content");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Call(f, "LayoutPages");
+
+                string[] pages = { "pageAdvanced", "pageInvites" };
+                string[] bars = { "advScroll", "invScroll" };
+                for (int i = 0; i < pages.Length; i++)
+                {
+                    Panel pg = (Panel)F(f, pages[i]);
+                    ShadScroll bar = (ShadScroll)F(f, bars[i]);
+                    int lowest = LowestChild(pg);
+
+                    TestKit.Eq(bar.ContentHeight, lowest + Ui.Gap16,
+                        pages[i] + " reports the height it really has, lowest child "
+                            + lowest + " plus the bottom gutter");
+
+                    // And that height is enough to bring the lowest child into
+                    // view: content - view is how far the bar will ever travel.
+                    int reach = pg.Height + ShadScroll.MaxOffset(bar.ContentHeight, pg.Height);
+                    TestKit.Ok(reach >= lowest,
+                        pages[i] + " scrolls all the way to its lowest child, reach "
+                            + reach + " of " + lowest);
+
+                    // And it scrolls with the themed bar only: Invites turned
+                    // AutoScroll back on at the end of its own build, which is
+                    // the native white column down the right edge.
+                    TestKit.Ok(!pg.AutoScroll,
+                        pages[i] + " creates no native scrollbar");
+                }
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
+        // Every control packed from the right edge was placed at build time,
+        // against the width the constructor asked for rather than the width
+        // the window got. Narrow the window and they walk off the page.
+        // docs/FRONTEND.md rule 13: width-dependent placement is recomputed
+        // at layout time, never frozen.
+        // ---------------------------------------------------------------
+        private static void NothingClipsAtAnyWidth()
+        {
+            TestKit.Suite("Nothing clips at any width");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                int[] widths = { Ui.MinClientWidth(), 674, 681, 900 };
+                string[] names = { "pageBasic", "pageAdvanced", "pageMacros", "pageInvites" };
+                bool[] scrolls = { false, true, false, true };
+
+                for (int wi = 0; wi < widths.Length; wi++)
+                {
+                    int cw = widths[wi];
+                    f.ClientSize = new System.Drawing.Size(cw, f.ClientSize.Height);
+                    Call(f, "LayoutPages");
+                    string at = " at client width " + cw;
+
+                    for (int pi = 0; pi < names.Length; pi++)
+                    {
+                        Panel pg = (Panel)F(f, names[pi]);
+                        int right = Ui.PageX + Ui.ContentW(cw, scrolls[pi]);
+                        foreach (Control c in pg.Controls)
+                        {
+                            if (c is ShadScroll) continue;
+                            string who = names[pi] + ": " + c.GetType().Name + " '"
+                                       + OneLine(c.Text) + "'";
+                            TestKit.Ok(c.Left >= 0, who + " starts at " + c.Left + at);
+                            TestKit.Ok(c.Left < right, who + " starts at " + c.Left
+                                + ", past the content edge " + right + at);
+
+                            // A Label and a ShadCheck are a transparent box
+                            // around text that is far shorter than the box; a
+                            // box wider than its column paints nothing and
+                            // narrowing it would cut the words instead. They
+                            // are held to their LEFT edge only - unless they
+                            // were sized to the whole column, in which case
+                            // the column is exactly what they must be.
+                            bool textSized = (c is Label || c is ShadCheck)
+                                             && !(c.Left == Ui.PageX && c.Width > 400);
+                            if (textSized) continue;
+                            TestKit.Ok(c.Right <= right,
+                                who + " ends at " + c.Right + " of " + right + at);
+                        }
+                    }
+
+                    // The chrome is not on a page, and it is the row that sets
+                    // the minimum: the tab strip cannot shrink.
+                    Control tabs = null;
+                    foreach (Control c in f.Controls) if (c is ShadTabs) tabs = c;
+                    ShadButton lockBtn = (ShadButton)F(f, "btnLock");
+                    TestKit.Ok(tabs != null, "the tab strip is there" + at);
+                    TestKit.Ok(lockBtn.Left >= tabs.Right + Ui.Gap8,
+                        "Lock clears the tab strip, " + lockBtn.Left + " after "
+                            + tabs.Right + at);
+                    foreach (Control c in f.Controls)
+                    {
+                        ShadButton b = c as ShadButton;
+                        if (b == null) continue;
+                        TestKit.Ok(b.Right <= cw - Ui.PageX,
+                            "chrome button '" + b.Text + "' ends at " + b.Right
+                                + " of " + (cw - Ui.PageX) + at);
+                    }
+                }
+            }
+            finally { f.Dispose(); }
         }
     }
 }

@@ -560,14 +560,17 @@ namespace PoeChatMacro
         // Basic is laid out to the budget in docs/FRONTEND.md §0: the page is
         // exactly ContentBudget tall and the decision log is the fill pane that
         // absorbs the remainder, so neither has a number of its own any more.
-        private const int BasicHeight = Ui.TabBand + Ui.ContentBudget;
+        private const int BasicHeight = Ui.TabBand + Ui.MinContentBudget;
         // The screen line is three lines tall now: calibration answers with
         // what it measured, and that is the whole point of pressing it.
         private const int ScreenNoteLines = 3;
-        // The Advanced page is now a page of sections, taller than any screen
-        // it opens on: the window takes the whole working area and the rest is
-        // reached by the wheel (the panel has AutoScroll).
-        private const int AdvancedHeight = 1136;
+        // The Advanced page is a page of sections, taller than any screen it
+        // opens on; the rest is reached by the wheel. It no longer has a height
+        // constant: the one that was here was 1136 while the page had grown to
+        // 1401, so the scrollbar clamped 353 px short and the last two sections
+        // could not be reached at all. The height is measured off the children.
+        // The gutter a page keeps under its lowest control.
+        private const int PageBottomGutter = Ui.Gap16;
 
         // ---- the Advanced page grid ----
         // The wandering rhythm was the bug: one caption column, one control
@@ -583,9 +586,6 @@ namespace PoeChatMacro
         // horizontal scrollbar in as well and cost 14 px of height with it.
         private const int AdvScrollbar = 20;
         private const int MacrosHeight = 520;
-        // The Invites page is the tallest; it also scrolls, so a shorter screen
-        // still reaches the panes at the bottom.
-        private const int InvitesHeight = 782;
         private const int HK_MACRO_BASE = 10;
 
         private const int WM_HOTKEY = 0x0312;
@@ -598,6 +598,9 @@ namespace PoeChatMacro
         private ShadSelect selProfile;
         private ShadInput inpProfileName;
         private string currentProfile = "";
+        // The client size the window asked for, kept so the frame can be
+        // argued with once it exists.
+        private Size wantedClient;
         private bool suppressProfileEvents;
         private MessagePreset[] presets;
         private int activePreset;
@@ -835,12 +838,24 @@ namespace PoeChatMacro
 
             Text = "PoE Chat Macro";   // taskbar / alt-tab; the bar itself is drawn
             FormBorderStyle = FormBorderStyle.None;
-            ClientSize = new Size(
-                cfg.WindowWidth  > 600 ? cfg.WindowWidth  : 690,
+            // What the window is ASKED for, remembered: CreateParams adds
+            // WS_THICKFRAME to this borderless form, and that frame does not
+            // exist until the handle does, so the ClientSize set here is
+            // quietly short by the frame in BOTH directions. OnHandleCreated
+            // asks again once the frame is real.
+            wantedClient = new Size(
+                Math.Max(cfg.WindowWidth > 600 ? cfg.WindowWidth : 690,
+                         Ui.MinClientWidth()),
                 // Never shorter than the Basic tab needs: a window saved before the
                 // decision pane existed would open with the pane clipped off.
                 Math.Max(cfg.WindowHeight, BasicHeight));
-            MinimumSize = new Size(620, 520);
+            ClientSize = wantedClient;
+            // MinimumSize is an OUTER size, and it was a literal 620 - fourteen
+            // pixels of frame below it, so the window could be dragged down to a
+            // 606 px client and the chrome buttons went under the tab strip.
+            // The real floor is the chrome row, measured; the frame is added to
+            // it in OnHandleCreated, where the frame is finally known.
+            MinimumSize = new Size(Ui.MinClientWidth(), BasicHeight);
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = cfg.AlwaysOnTop;
             KeyPreview = true;
@@ -861,13 +876,18 @@ namespace PoeChatMacro
             base.OnHandleCreated(e);
             Theme.ApplyWindowChrome(this, darkTheme);
             RebindHotkeys();
-            // CreateParams adds WS_THICKFRAME, and that frame only exists
-            // once the handle does - so the ClientSize set in the ctor was
-            // quietly 14 px short of what it asked for, and every page was
-            // laid out against a budget the window never had. Ask again now
-            // that the frame is real.
-            if (ClientSize.Height < BasicHeight)
-                ClientSize = new Size(ClientSize.Width, BasicHeight);
+            // The frame is real now, so the sizes can be. Both are re-asserted
+            // against what was asked for, not against a floor: the old test was
+            // "shorter than Basic needs", which a restored window was not, so
+            // it never fired and the window stayed short of its own request.
+            if (ClientSize != wantedClient) ClientSize = wantedClient;
+            // And the minimum is a client floor plus the frame that was just
+            // measured off this very window - no literal 14 anywhere.
+            Size frame = new Size(Size.Width - ClientSize.Width,
+                                  Size.Height - ClientSize.Height);
+            MinimumSize = new Size(Ui.MinClientWidth() + frame.Width,
+                                   BasicHeight + frame.Height);
+            LayoutPages();
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
@@ -894,6 +914,9 @@ namespace PoeChatMacro
 
             SuspendLayout();
             Controls.Clear();
+            // Every registration below belongs to the controls that are about
+            // to be thrown away; a theme switch rebuilds the lot.
+            elastics.Clear();
 
             titleBar = new ShadTitleBar(this)
             {
@@ -939,30 +962,37 @@ namespace PoeChatMacro
             btnTheme.Click += delegate { ToggleTheme(); };
             Controls.Add(btnTheme);
 
+            // The chrome is the row that sets the window's minimum width: the
+            // tab strip cannot shrink and these two are packed to the right
+            // edge, so in a narrower window they slid under the tabs and the
+            // owner read "k" where it said "Lock".
+            Fits(btnTheme, Fit.PackRight);
+            Fits(btnLock, Fit.LeftOf, btnTheme, Ui.Gap8, 0);
+
             pageBasic = new Panel
             {
                 Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, BasicHeight - 104),
+                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
                 BackColor = Color.Transparent
             };
             pageAdvanced = new Panel
             {
                 Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, AdvancedHeight - 104),
+                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
                 BackColor = Color.Transparent,
                 Visible = false
             };
             pageMacros = new Panel
             {
                 Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, MacrosHeight - 104),
+                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
                 BackColor = Color.Transparent,
                 Visible = false
             };
             pageInvites = new Panel
             {
                 Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, InvitesHeight - 104),
+                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
                 BackColor = Color.Transparent,
                 Visible = false
             };
@@ -1321,7 +1351,8 @@ namespace PoeChatMacro
 
             // The fill pane: last control on the page, and the only one whose
             // height is not a token. It is what makes Basic end on the budget.
-            inpDecisions = MonoPane(Ui.PageX, y, contentW, Ui.FillPaneHeight(y));
+            inpDecisions = MonoPane(Ui.PageX, y, contentW,
+                Ui.FillPaneHeight(y, Ui.ContentBudget(ClientSize.Height)));
             pg.Controls.Add(inpDecisions);
             basicWide.Add(inpDecisions);
             Ui.Empty(inpDecisions,
@@ -1433,6 +1464,13 @@ namespace PoeChatMacro
             };
             btnProfDel.Click += delegate { DeleteProfile(); };
             pg.Controls.Add(btnProfDel);
+
+            // Delete sat at a literal 550 and walked off the page as soon as
+            // the window was narrower than the constructor assumed; the name
+            // field is what gives way instead.
+            Fits(btnProfDel, Fit.PackRight);
+            Fits(btnProfSave, Fit.LeftOf, btnProfDel, Ui.Gap8, 0);
+            Fits(inpProfileName, Fit.FillTo, btnProfSave, Ui.Gap8, 80);
 
             // ---- channel ----
             pg.Controls.Add(Ui.Small("Channel command", AdvPadX, 84, 200, 18));
@@ -2161,6 +2199,11 @@ namespace PoeChatMacro
             };
             pg.Controls.Add(inpMacroSteps);
 
+            // Clear was pinned at a literal 574 and lost its caption to the
+            // window edge; Run now follows it.
+            Fits(btnClearMacro, Fit.PackRight);
+            Fits(btnRun, Fit.LeftOf, btnClearMacro, Ui.Gap8, 0);
+            Fits(inpMacroSteps, Fit.Wide);
         }
 
         // ------------------------------------------------------- Invites tab
@@ -2458,8 +2501,9 @@ namespace PoeChatMacro
             };
             lblCounters = Ui.Text("invited 0, arrived 0", 14, 12, Math.Max(180, w - 342), false);
             card.Controls.Add(lblCounters);
-            card.Controls.Add(Ui.Small("the cap counts invites sent",
-                14, 38, Math.Max(180, w - 342), 30));
+            Label lblCardNote = Ui.Small("the cap counts invites sent",
+                14, 38, Math.Max(180, w - 342), 30);
+            card.Controls.Add(lblCardNote);
             pg.Controls.Add(card);
 
             int askTop = paneTop + 100;
@@ -2506,15 +2550,29 @@ namespace PoeChatMacro
             btnMake.Click += delegate { MakeTopic(); };
             pg.Controls.Add(btnMake);
 
+            // Everything on this page was sized off a `w` frozen at build time.
+            // Same shapes, re-applied against the running width at layout.
+            Fits(chkInvite, Fit.Wide);
+            Fits(btnBrowse, Fit.PackRight);
+            Fits(inpLogPath, Fit.FillTo, btnBrowse, Ui.Gap8, 200);
+            Fits(selModel, Fit.Wide);
+            Fits(btnShowKey, Fit.PackRight);
+            Fits(inpApiKey, Fit.FillTo, btnShowKey, Ui.Gap8, 200);
+            Fits(chkApi, Fit.Wide);
+            Fits(btnVocab, Fit.PackRight);
+            Fits(card, Fit.Wide);
+            Fits(lblCounters, Fit.InParent, null, 0, 180);
+            Fits(lblCardNote, Fit.InParent, null, 0, 180);
+            Fits(selTopic, Fit.PackRight);
+            Fits(btnMake, Fit.PackRight);
+            Fits(inpPending, Fit.FillTo, selTopic, Ui.Gap8, 200);
+
             RefreshInvitePanes();
 
             // A theme switch rebuilds this page; the watcher is not restarted,
             // and it only starts at all for a log file that exists.
             if (inviteOn) StartWatcher();
 
-            pg.HorizontalScroll.Enabled = false;
-            pg.HorizontalScroll.Visible = false;
-            pg.AutoScroll = true;
         }
 
         private static ShadInput ReadOnlyPane(int x, int y, int w, int h)
@@ -3503,12 +3561,84 @@ namespace PoeChatMacro
             gripCorner.BringToFront();
         }
 
+        // ---- rule 13, made mechanical (docs/FRONTEND.md) -------------------
+        // "No control's width is derived from ClientSize at build time." The
+        // rule was there; the code froze a width anyway, on every page, and a
+        // window narrower than the constructor assumed packed Lock, Delete and
+        // Clear off their own right edge. So a control that depends on the
+        // window width now records HOW it depends, once, and LayoutElastic
+        // re-applies that against the RUNNING client width.
+        private enum Fit
+        {
+            Wide,        // full-bleed from its own left to the content right edge
+            PackRight,   // keeps its width, flush to the content right edge
+            LeftOf,      // keeps its width, sits a gap left of another control
+            FillTo,      // grows up to a gap before another control
+            InParent     // full-bleed inside its own parent, minus the card padding
+        }
+
+        private sealed class Elastic
+        {
+            public Control C;
+            public Fit How;
+            public Control Other;
+            public int Gap;
+            public int MinW;
+        }
+
+        private readonly List<Elastic> elastics = new List<Elastic>();
+
+        private void Fits(Control c, Fit how) { Fits(c, how, null, 0, 0); }
+
+        private void Fits(Control c, Fit how, Control other, int gap, int minW)
+        {
+            elastics.Add(new Elastic { C = c, How = how, Other = other, Gap = gap, MinW = minW });
+        }
+
+        // Registered right-to-left, applied in the same order, so a control
+        // that fills up to another one reads a Left that is already correct.
+        private void LayoutElastic(int pw)
+        {
+            for (int i = 0; i < elastics.Count; i++)
+            {
+                Elastic e = elastics[i];
+                Control c = e.C;
+                if (c == null || c.IsDisposed || c.Parent == null) continue;
+
+                if (e.How == Fit.InParent)
+                {
+                    c.Width = Math.Max(e.MinW, c.Parent.Width - Ui.CardPad - c.Left);
+                    continue;
+                }
+
+                bool scrolling = c.Parent == pageAdvanced || c.Parent == pageInvites;
+                int right = Ui.PageX + Ui.ContentW(pw, scrolling);
+                switch (e.How)
+                {
+                    case Fit.Wide:
+                        c.Width = Math.Max(e.MinW, right - c.Left);
+                        break;
+                    case Fit.PackRight:
+                        c.Left = Math.Max(Ui.PageX, right - c.Width);
+                        break;
+                    case Fit.LeftOf:
+                        if (e.Other != null)
+                            c.Left = Math.Max(Ui.PageX, e.Other.Left - e.Gap - c.Width);
+                        break;
+                    case Fit.FillTo:
+                        if (e.Other != null)
+                            c.Width = Math.Max(e.MinW, e.Other.Left - e.Gap - c.Left);
+                        break;
+                }
+            }
+        }
+
         private void LayoutPages()
         {
             if (pageBasic == null) return;
 
             int pw = ClientSize.Width;
-            int ph = ClientSize.Height - 104;
+            int ph = Ui.ContentBudget(ClientSize.Height);
             pageBasic.SetBounds(0, 104, pw, ph);
             pageAdvanced.SetBounds(0, 104, pw, ph);
             pageMacros.SetBounds(0, 104, pw, ph);
@@ -3517,18 +3647,20 @@ namespace PoeChatMacro
             // Content taller than the window scrolls instead of being cut off.
             LayoutBasic(pw, ph);
             LayoutAdvanced(pw);
+            LayoutElastic(pw);
 
-            // The children were just placed at their unscrolled y, so the bars
-            // recompute from scratch rather than keeping a reading position.
+            // The two bars measure the page they own rather than trusting a
+            // constant: a row added to a page used to make its last sections
+            // unreachable until someone remembered to bump a number.
             if (advScroll != null)
             {
                 advScroll.BringToFront();
-                advScroll.AfterLayout(AdvancedHeight - Ui.TabBand);
+                advScroll.AfterLayoutMeasured(PageBottomGutter);
             }
             if (invScroll != null)
             {
                 invScroll.BringToFront();
-                invScroll.AfterLayout(InvitesHeight - Ui.TabBand);
+                invScroll.AfterLayoutMeasured(PageBottomGutter);
             }
         }
 
@@ -3543,7 +3675,11 @@ namespace PoeChatMacro
             for (int i = 0; i < basicWide.Count; i++)
             {
                 Control c = basicWide[i];
-                if (c != null && !c.IsDisposed) c.Width = contentW;
+                if (c == null || c.IsDisposed) continue;
+                // Full-bleed means "to the content right edge", which for a
+                // description indented under its checkbox is NOT the whole
+                // column: they were all given contentW and hung 26 px over.
+                c.Width = Math.Max(1, contentW - (c.Left - Ui.PageX));
             }
 
             RefreshChips();
@@ -3574,12 +3710,20 @@ namespace PoeChatMacro
         private void LayoutAdvanced(int pw)
         {
             if (inpSteps == null) return;
-            int w = pw - 32 - AdvScrollbar;
+            int w = Ui.ContentW(pw, true);
             inpSteps.Width = w;
             foreach (Control c in pageAdvanced.Controls)
             {
-                var lab = c as Label;
-                if (lab != null && lab.Left == 16 && lab.Width > 400) lab.Width = w;
+                if (c.Left != Ui.PageX) continue;
+                // A section hairline is a 1 px panel; it was built against the
+                // constructor's width and stuck out of every narrower window.
+                var rule = c as Panel;
+                if (rule != null && rule.Height == 1) { rule.Width = w; continue; }
+                // A control sized to the whole column - a description, or a
+                // switch whose hit box spans the row - is re-sized to the
+                // column the window actually has. A text-sized one (FitCheck,
+                // a caption) is left alone: shrinking it would cut the words.
+                if (c.Width > 400 && (c is Label || c is ShadCheck)) c.Width = w;
             }
         }
 
