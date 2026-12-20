@@ -18,6 +18,7 @@ namespace PoeChatMacro
             TooMuchChangedIsRefused();
             HarvestRefusesRubbish();
             SocialKeyIsAScancode();
+            TheGateHoldsEveryWayRound();
         }
 
         // 0 is the left edge, the last pixel is the right edge, and the
@@ -186,6 +187,59 @@ namespace PoeChatMacro
             TestKit.Eq(InviteBack.ScanForKey("7"), 0, "a digit is not a letter we know");
             TestKit.Eq(InviteBack.ScanForKey("\u0436"), 0, "and neither is a Cyrillic one");
             TestKit.Eq(InviteBack.ScanForKey("jk"), 0, "two letters are not a key");
+        }
+    
+
+        // ---- the gate ---------------------------------------------------
+        //
+        // Six conditions, every one of them a way this feature could move the
+        // mouse when it must not. They are one pure function precisely so the
+        // whole thing can be stated here instead of being read out of a
+        // sequence that needs the game running.
+        public static void TheGateHoldsEveryWayRound()
+        {
+            DateTime now = new DateTime(2026, 12, 20, 18, 0, 0, DateTimeKind.Utc);
+            DateTime old = now.AddSeconds(-30);
+            double every = InviteBack.InviteBackEverySeconds;
+
+            TestKit.Ok(InviteBack.MayRun(true, true, false, true, true, now, old, every),
+                "everything clear and it may run");
+
+            TestKit.Ok(!InviteBack.MayRun(false, true, false, true, true, now, old, every),
+                "the switch is off");
+            TestKit.Ok(!InviteBack.MayRun(true, false, false, true, true, now, old, every),
+                "no round is live - he is not recruiting");
+            TestKit.Ok(!InviteBack.MayRun(true, true, true, true, true, now, old, every),
+                "the party is full: a sixth invite must not go out");
+            TestKit.Ok(!InviteBack.MayRun(true, true, false, false, true, now, old, every),
+                "the game is not in front - he alt-tabbed");
+            TestKit.Ok(!InviteBack.MayRun(true, true, false, true, false, now, old, every),
+                "there is no notice to look for");
+
+            // Too soon. A step that fails sets lastTry, so this is also what
+            // keeps a broken sequence from running flat out.
+            TestKit.Ok(!InviteBack.MayRun(true, true, false, true, true,
+                now, now.AddSeconds(-1), every), "one second after the last try is too soon");
+            TestKit.Ok(!InviteBack.MayRun(true, true, false, true, true,
+                now, now.AddSeconds(-(every - 0.5)), every), "and so is half a second short");
+            TestKit.Ok(InviteBack.MayRun(true, true, false, true, true,
+                now, now.AddSeconds(-every), every), "exactly the interval is long enough");
+
+            // A never-run feature has lastTry at its zero value, and that must
+            // not read as "just tried".
+            TestKit.Ok(InviteBack.MayRun(true, true, false, true, true,
+                now, DateTime.MinValue, every), "the very first pass may run");
+
+            // A clock that went backwards (he changed the time, or the machine
+            // resumed) must not lock the feature out for hours.
+            TestKit.Ok(InviteBack.MayRun(true, true, false, true, true,
+                now, now.AddHours(3), every), "a last try in the future is not a lock-out");
+
+            // And the interval itself is sane: often enough to catch an invite
+            // before the buyer gives up, rare enough not to grab the screen
+            // every frame.
+            TestKit.Ok(every >= 2.0 && every <= 10.0,
+                "the retry interval is between 2 and 10 seconds: " + every);
         }
     }
 }

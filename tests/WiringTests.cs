@@ -85,6 +85,10 @@ namespace PoeChatMacro
             ASecondRoundHearsFromTheScreen();
             ThePanelShapeIsOnlyReadUnderItsLock();
             OldProfilesStayOff();
+            TheSequenceIsWired();
+            TheCursorAlwaysGoesBack();
+            NothingIsClickedBlind();
+            AMissedStepStopsAndSaysSo();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -2497,6 +2501,302 @@ namespace PoeChatMacro
                     "and the rebuilt switch shows it on");
             }
             finally { if (f != null) f.Dispose(); }
+        }
+    
+
+        // ---------------------------------------------------------------
+        // Task 5, the anti-goals. This is the first feature in the program
+        // that moves the owner's mouse, on his own machine, while he is
+        // playing for money. None of the four can be staged without the game
+        // running - a MainForm built here has no watcher, no screen to grab
+        // and no cursor worth moving - so the honest pin is the shape of the
+        // source. Each of these goes red the moment the sequence grows a
+        // blind click, a missing restore or a second path out.
+        // ---------------------------------------------------------------
+
+        // Every identifier that a method fills in through an `out` parameter
+        // of one of the named calls. This is how "the number came from a Find"
+        // is checked: a coordinate is trusted only if some Find-shaped call
+        // produced it.
+        private static List<string> OutParamsOf(string code, string[] calls)
+        {
+            var names = new List<string>();
+            for (int c = 0; c < calls.Length; c++)
+            {
+                int at = 0;
+                while (true)
+                {
+                    at = code.IndexOf(calls[c], at);
+                    if (at < 0) break;
+                    int open = code.IndexOf('(', at);
+                    int close = open < 0 ? -1 : code.IndexOf(')', open);
+                    at += calls[c].Length;
+                    if (open < 0 || close < 0) continue;
+                    string[] args = code.Substring(open + 1, close - open - 1).Split(',');
+                    for (int i = 0; i < args.Length; i++)
+                    {
+                        string a = args[i].Trim();
+                        if (!a.StartsWith("out ")) continue;
+                        string n = a.Substring(4).Trim();
+                        if (n.Length > 0 && !names.Contains(n)) names.Add(n);
+                    }
+                }
+            }
+            return names;
+        }
+
+        private static string InviteSrc()
+        {
+            string src = Src("Program.cs");
+            return src == null ? null : src;
+        }
+
+        // The sequence runs on the watcher thread next to the party count, and
+        // the decision to invite is taken TWICE: once before the panel opens
+        // and once in the instant before the click that sends the invite. The
+        // party can fill while the menu is opening, and a sixth invite is a
+        // wasted slot he paid for.
+        private static void TheSequenceIsWired()
+        {
+            TestKit.Suite("Invite back: the sequence is wired");
+
+            string src = InviteSrc();
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+            string code = CodeOnly(src);
+            TestKit.Ok(code.IndexOf("private void PollInvites(") >= 0,
+                "the scanner still sees real code");
+
+            string watcher = CodeOnly(Body(src, "private void WatcherLoop(") ?? "");
+            TestKit.Ok(watcher.IndexOf("PollInvites(") >= 0,
+                "the watcher loop calls PollInvites");
+            TestKit.Ok(watcher.IndexOf("PollPanel(") >= 0,
+                "next to the party count it already polls");
+
+            string poll = CodeOnly(Body(src, "private void PollInvites(") ?? "");
+            TestKit.Ok(poll.IndexOf("InviteBack.MayRun(") >= 0,
+                "the poll asks the gate before it does anything");
+            TestKit.Ok(poll.IndexOf("lastInviteTry = now") >= 0,
+                "and stamps the attempt, so a failure waits out the interval");
+
+            string seq = CodeOnly(Body(src, "private void InviteBackSequence(") ?? "");
+            TestKit.Ok(seq.Length > 0, "the sequence is a method of its own");
+
+            // The second gate, in the same method, before the click that
+            // invites. Both halves are asserted: that it is there, and that
+            // the invite click comes after it.
+            int second = seq.IndexOf("InviteBack.MayRun(");
+            TestKit.Ok(second >= 0, "the sequence re-checks the gate itself");
+            int inviteClick = seq.IndexOf("ClickAt(inviteX");
+            TestKit.Ok(inviteClick >= 0, "and clicks INVITE TO PARTY where it found it");
+            TestKit.Ok(second >= 0 && inviteClick > second,
+                "the re-check comes BEFORE the click that sends the invite");
+
+            // Every outcome reaches the feed he reads when he asks why it did
+            // nothing.
+            TestKit.Ok(seq.IndexOf("SayInviteBack(") >= 0,
+                "and every outcome is written down");
+            string say = CodeOnly(Body(src, "private void SayInviteBack(") ?? "");
+            TestKit.Ok(say.IndexOf("LogGameSaid(") >= 0,
+                "which goes to the decision feed");
+        }
+
+        // The cursor is his. Every way out of the sequence puts it back, and
+        // the single exception - he alt-tabbed, so the cursor is already
+        // somewhere he put it - is the only path that skips the restore.
+        private static void TheCursorAlwaysGoesBack()
+        {
+            TestKit.Suite("Invite back: the cursor always goes back");
+
+            string src = InviteSrc();
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string seq = CodeOnly(Body(src, "private void InviteBackSequence(") ?? "");
+            TestKit.Ok(seq.Length > 0, "the sequence is there to read");
+
+            // Where it was, before anything moved.
+            TestKit.Ok(seq.IndexOf("PoeMouse.Where(out backX, out backY)") >= 0,
+                "it remembers where the cursor was first");
+
+            // A finally block, so a throw on any step still restores. Without
+            // it, an exception mid-sequence leaves the cursor on the menu.
+            int fin = seq.IndexOf("finally");
+            TestKit.Ok(fin > 0, "the restore hangs off a finally, not off the happy path");
+            string tail = seq.Substring(fin);
+            TestKit.Ok(tail.IndexOf("PoeMouse.MoveTo(backX, backY") >= 0,
+                "and the finally is what moves it back");
+
+            // Exactly one place moves the cursor without clicking, so there is
+            // exactly one restore to get right - and it is inside the finally.
+            int moves = 0, from = 0;
+            while (true)
+            {
+                int at = seq.IndexOf("PoeMouse.MoveTo(", from);
+                if (at < 0) break;
+                moves++;
+                from = at + 1;
+            }
+            TestKit.Eq(moves, 1, "one restore, in one place");
+            TestKit.Ok(seq.IndexOf("PoeMouse.MoveTo(") > fin,
+                "and it is the one in the finally");
+
+            // The single exception: the game stopped being in front, so the
+            // cursor is his again. It is a condition ON the restore rather
+            // than a branch somewhere up the sequence, which is what keeps it
+            // to one path instead of one per step.
+            TestKit.Ok(tail.IndexOf("StillTheGame()") >= 0,
+                "the restore is skipped when the game is no longer in front");
+            TestKit.Ok(tail.IndexOf("haveCursor") >= 0,
+                "and when there was no cursor to remember");
+
+            // Same rule for the key that closes the panel: pressed into the
+            // game or not at all, never into whatever he alt-tabbed to.
+            string close = CodeOnly(Body(src, "private void ClosePanel(") ?? "");
+            TestKit.Ok(close.IndexOf("StillTheGame()") >= 0,
+                "and the closing keypress is held back the same way");
+
+            // The foreground check is a real check and not a constant.
+            string still = CodeOnly(Body(src, "private bool StillTheGame(") ?? "");
+            TestKit.Ok(still.IndexOf("ForegroundTitle()") >= 0,
+                "StillTheGame asks the desktop who is in front");
+            TestKit.Ok(still.IndexOf("WindowTitleWanted()") >= 0,
+                "and compares it with the title he configured");
+        }
+
+        // Nothing is clicked at a number somebody typed. Every coordinate the
+        // program clicks was produced by a match on the frame it is looking at
+        // right now - and the two offsets that are measured rather than found
+        // are applied to a found point, never used on their own.
+        private static void NothingIsClickedBlind()
+        {
+            TestKit.Suite("Invite back: nothing is clicked blind");
+
+            string src = InviteSrc();
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string seq = CodeOnly(Body(src, "private void InviteBackSequence(") ?? "");
+            TestKit.Ok(seq.Length > 0, "the sequence is there to read");
+
+            // Everything a match handed back, plus the row point, which is the
+            // measured offset applied to a matched header.
+            string[] producers = new string[]
+            {
+                "WaitForText(", "Stencil.Find(", "Stencil.RowBelowHeader("
+            };
+            List<string> trusted = OutParamsOf(seq, producers);
+            TestKit.Ok(trusted.Count >= 4,
+                "the matches hand back coordinates: " + string.Join(", ", trusted.ToArray()));
+
+            // And the waiter's numbers really do come from a match, or the
+            // whole chain above rests on nothing.
+            string wait = CodeOnly(Body(src, "private bool WaitForText(") ?? "");
+            TestKit.Ok(wait.IndexOf("Stencil.Find(") >= 0,
+                "WaitForText is a Find in a loop");
+            TestKit.Ok(wait.IndexOf("GreyStrip(") >= 0,
+                "that re-grabs the screen each time round");
+
+            // Now every click in the sequence.
+            int clicks = 0, blind = 0;
+            string offenders = "";
+            int from = 0;
+            while (true)
+            {
+                int at = seq.IndexOf("PoeMouse.ClickAt(", from);
+                if (at < 0) break;
+                from = at + 1;
+                clicks++;
+                int open = seq.IndexOf('(', at);
+                int close = seq.IndexOf(')', open);
+                if (open < 0 || close < 0) continue;
+                string[] args = seq.Substring(open + 1, close - open - 1).Split(',');
+                for (int i = 0; i < 2 && i < args.Length; i++)
+                {
+                    string a = args[i].Trim();
+                    if (!trusted.Contains(a))
+                    {
+                        blind++;
+                        offenders += "\n      " + a + "  in  " + seq.Substring(at, Math.Min(60, seq.Length - at));
+                    }
+                }
+            }
+
+            TestKit.Ok(clicks >= 3, "the sequence clicks three times: " + clicks);
+            TestKit.Eq(blind, 0, "and every one of them at a point a match produced" + offenders);
+
+            // The row offsets are measured, so they must not be a literal in
+            // the sequence - they belong to Stencil, next to the stencils
+            // they are measured against.
+            TestKit.Ok(seq.IndexOf("Stencil.RowBelowHeader(") >= 0,
+                "the row point comes from RowBelowHeader");
+            TestKit.Ok(seq.IndexOf("RowDownAt1080") < 0 && seq.IndexOf("RowLeftAt1080") < 0,
+                "and the sequence does not do that arithmetic itself");
+        }
+
+        // A step that does not find what it expects does not carry on and does
+        // not leave the panel open: it closes it, says what was missing, and
+        // the interval keeps it from trying again straight away.
+        private static void AMissedStepStopsAndSaysSo()
+        {
+            TestKit.Suite("Invite back: a missed step stops and says so");
+
+            string src = InviteSrc();
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string seq = CodeOnly(Body(src, "private void InviteBackSequence(") ?? "");
+            string poll = CodeOnly(Body(src, "private void PollInvites(") ?? "");
+            TestKit.Ok(seq.Length > 0 && poll.Length > 0, "both halves are there to read");
+
+            // Every failing step says something. Count the "not found" exits
+            // and check each one closes the panel on the way out.
+            int gaveUp = 0, closed = 0, told = 0, from = 0;
+            while (true)
+            {
+                int at = seq.IndexOf("GiveUp(", from);
+                if (at < 0) break;
+                from = at + 1;
+                gaveUp++;
+            }
+            TestKit.Ok(gaveUp >= 3, "the steps that can miss all go out the same door: " + gaveUp);
+
+            string give = CodeOnly(Body(src, "private void GiveUp(") ?? "");
+            if (give.IndexOf("ClosePanel(") >= 0) closed++;
+            if (give.IndexOf("SayInviteBack(") >= 0) told++;
+            TestKit.Eq(closed, 1, "giving up closes the panel");
+            TestKit.Eq(told, 1, "and writes what was not found");
+
+            // The waiter is a deadline, not a nap: no fixed wait stands in
+            // for an observation.
+            string wait = CodeOnly(Body(src, "private bool WaitForText(") ?? "");
+            TestKit.Ok(wait.IndexOf("while") >= 0 || wait.IndexOf("for") >= 0,
+                "the waiter loops");
+            TestKit.Ok(wait.IndexOf("Environment.TickCount") >= 0 || wait.IndexOf("DateTime") >= 0,
+                "against a clock, so it gives up rather than hanging the watcher");
+
+            // And the sequence itself never sleeps instead of looking.
+            TestKit.Eq(seq.IndexOf("Thread.Sleep("), -1,
+                "the sequence waits on what it sees, never on a fixed sleep");
+
+            // The interval is stamped before the work, so a sequence that
+            // throws still waits its turn.
+            int stamp = poll.IndexOf("lastInviteTry = now");
+            int run = poll.IndexOf("InviteBackSequence(");
+            TestKit.Ok(stamp >= 0 && run > stamp,
+                "the attempt is stamped before the sequence runs, not after");
         }
     }
 }

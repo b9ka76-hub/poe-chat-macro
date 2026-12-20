@@ -2651,6 +2651,7 @@ namespace PoeChatMacro
                     }
                     if (lines.Count > 0) PostInviteRefresh();
                     PollPanel(DateTime.UtcNow);
+                    PollInvites(DateTime.UtcNow);
                 }
                 catch (Exception ex)
                 {
@@ -4562,6 +4563,276 @@ namespace PoeChatMacro
             SaveQuietly();
         }
 
+
+
+        // ---- inviting back whoever invites us -----------------------------
+        //
+        // The one part of this program that moves the owner's mouse. It runs
+        // on the watcher thread next to the party count, at most once every
+        // InviteBackEverySeconds, and only while he is actually recruiting.
+        //
+        // Three rules hold the whole thing up:
+        //   1. nothing is clicked at a number anybody typed - every click goes
+        //      to a point a stencil matched on the frame being looked at;
+        //   2. the gate is asked again in the instant before the invite goes
+        //      out, because the party can fill while the menu is opening;
+        //   3. the cursor goes back on every way out, including a throw - and
+        //      is left alone on the one path where it is his again, because he
+        //      alt-tabbed and has moved it himself since.
+        private DateTime lastInviteTry = DateTime.MinValue;
+        private int invitesBack;
+
+        private bool PartyIsFull()
+        {
+            lock (engineLock)
+            {
+                if (engine == null) return true;    // no engine: do nothing at all
+                return engine.PartyFull;
+            }
+        }
+
+        private bool StillTheGame()
+        {
+            return ScreenGrab.LooksLike(ScreenGrab.ForegroundTitle(), WindowTitleWanted());
+        }
+
+        // Everything this feature does or refuses to do, in the feed he reads
+        // when he asks why it did nothing.
+        private void SayInviteBack(string what)
+        {
+            LogGameSaid("invite-back", what);
+        }
+
+        // Close the Social panel on the way out. Best effort: if the key
+        // itself will not send there is nothing further to try, and leaving
+        // the panel open is a cosmetic problem, not a dangerous one.
+        private void ClosePanel(int scan)
+        {
+            if (scan == 0) return;
+            // Not if he has alt-tabbed: the key would be typed into whatever
+            // he switched to. Checked here rather than at every call site, so
+            // there is one place that can get it wrong.
+            if (!StillTheGame()) return;
+            try { PoeInput.Tap((ushort)scan); }
+            catch (Exception) { }
+        }
+
+        private void GiveUp(int scan, string why)
+        {
+            ClosePanel(scan);
+            SayInviteBack(why);
+        }
+
+        // Wait until a piece of text is on screen, by looking again - not by
+        // sleeping for however long the game usually takes. Re-grabs the box
+        // every LookEveryMs until the deadline, and the box is small because
+        // a whole-frame search is about 1.6 thousand million comparisons.
+        //
+        // The box is in screen pixels; what comes back is in screen pixels
+        // too, so the caller never has to add an origin back on and get it
+        // wrong.
+        private bool WaitForText(Stencil want, int bx, int by, int bw, int bh, int msMax,
+                                 out int foundX, out int foundY, out int score)
+        {
+            foundX = 0;
+            foundY = 0;
+            score = 0;
+            if (want.W <= 0 || bw <= 0 || bh <= 0) return false;
+
+            int deadline = Environment.TickCount + msMax;
+            while (true)
+            {
+                int w, h;
+                string error;
+                byte[] grey = ScreenGrab.GreyStrip(bx, by, bw, bh, out w, out h, out error);
+                if (grey != null)
+                {
+                    int fx, fy, sc;
+                    if (Stencil.Find(grey, w, h, want, 0, 0, w - 1, h - 1, out fx, out fy, out sc))
+                    {
+                        foundX = bx + fx;
+                        foundY = by + fy;
+                        score = sc;
+                        return true;
+                    }
+                }
+
+                // Out of time, or he left: either way stop looking.
+                if (Environment.TickCount >= deadline) return false;
+                if (!StillTheGame()) return false;
+                Thread.Sleep(InviteBack.LookEveryMs);
+            }
+        }
+
+        private void PollInvites(DateTime now)
+        {
+            if (!InviteBack.MayRun(inviteBackOn, RoundLive(), PartyIsFull(), StillTheGame(),
+                                   NoticeStencil().W > 0, now, lastInviteTry,
+                                   InviteBack.InviteBackEverySeconds)) return;
+
+            // Stamped here, before any work: a sequence that fails, or throws,
+            // still waits out the interval before it is tried again.
+            lastInviteTry = now;
+
+            // Is an invite actually pending? Only the right-hand band is read,
+            // and only this one stencil, which is cheap enough to do on every
+            // pass that gets this far.
+            int bx, by, bw, bh;
+            if (!NoticeBand(out bx, out by, out bw, out bh)) return;
+
+            int gw, gh;
+            string grabError;
+            byte[] band = ScreenGrab.GreyStrip(bx, by, bw, bh, out gw, out gh, out grabError);
+            if (band == null) return;
+
+            Stencil notice = NoticeStencil();
+            int nx, ny, ns;
+            if (!Stencil.Find(band, gw, gh, notice, 0, 0, gw - 1, gh - 1, out nx, out ny, out ns))
+                return;      // nobody is inviting us; the common case, and silent
+
+            InviteBackSequence(now);
+        }
+
+        private void InviteBackSequence(DateTime now)
+        {
+            int backX, backY;
+            bool haveCursor = PoeMouse.Where(out backX, out backY);
+            int scan = 0;
+            string error = "";
+
+            try
+            {
+                scan = InviteBack.ScanForKey(socialKey);
+                if (scan == 0)
+                {
+                    SayInviteBack("не понял клавишу соц. панели: \"" + socialKey + "\"");
+                    return;
+                }
+
+                int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
+
+                // Open the panel. If he already has it open this closes it,
+                // which is why the next step OBSERVES the header rather than
+                // assuming the panel is up: a closed panel simply misses and
+                // the next pass, four seconds later, opens it again.
+                try { PoeInput.Tap((ushort)scan); }
+                catch (Exception ex)
+                {
+                    SayInviteBack("не нажалась клавиша соц. панели: " + ex.Message);
+                    return;
+                }
+
+                // 1. the list header. Everything else is measured from it.
+                int lx0 = InviteBack.Scale(InviteBack.ListBoxX0, InviteBack.RefW, sw);
+                int ly0 = InviteBack.Scale(InviteBack.ListBoxY0, InviteBack.RefH, sh);
+                int lx1 = InviteBack.Scale(InviteBack.ListBoxX1, InviteBack.RefW, sw);
+                int ly1 = InviteBack.Scale(InviteBack.ListBoxY1, InviteBack.RefH, sh);
+
+                Stencil listText = Stencil.FromText(Stencil.ListText);
+                int headerX, headerY, headerScore;
+                if (!WaitForText(listText, lx0, ly0,
+                                 lx1 - lx0 + 1, ly1 - ly0 + 1, InviteBack.PanelWaitMs,
+                                 out headerX, out headerY, out headerScore))
+                {
+                    GiveUp(scan, "не нашёл \"Invitation Received\" - панель не открылась?");
+                    return;
+                }
+
+                // 2. the first invite row, a measured offset below the header.
+                //    Only the FIRST row, ever: a second pending invite is the
+                //    next pass's problem, and counting rows is how a party
+                //    member gets right-clicked instead.
+                int rowX, rowY;
+                Stencil.RowBelowHeader(headerX, headerY, sh, InviteBack.RefH, out rowX, out rowY);
+
+                if (!PoeMouse.ClickAt(rowX, rowY, true, out error))
+                {
+                    GiveUp(scan, "не вышло нажать по строке: " + error);
+                    return;
+                }
+
+                // 3. INVITE TO PARTY, in the menu that just opened at the
+                //    cursor. Hunted around the point we clicked, not at a
+                //    fixed place: the menu follows the cursor.
+                int mx0 = rowX - InviteBack.MenuLeftOfClick;
+                int my0 = rowY - InviteBack.MenuAboveClick;
+                if (mx0 < 0) mx0 = 0;
+                if (my0 < 0) my0 = 0;
+                int mw = InviteBack.MenuLeftOfClick + InviteBack.MenuRightOfClick;
+                int mh = InviteBack.MenuAboveClick + InviteBack.MenuBelowClick;
+
+                Stencil inviteText = Stencil.FromText(Stencil.InviteText);
+                int inviteX, inviteY, inviteScore;
+                if (!WaitForText(inviteText, mx0, my0, mw, mh,
+                                 InviteBack.MenuWaitMs,
+                                 out inviteX, out inviteY, out inviteScore))
+                {
+                    GiveUp(scan, "не нашёл \"INVITE TO PARTY\" в меню");
+                    return;
+                }
+
+                // 4. THE gate, again, in the instant before the invite goes
+                //    out. Everything above took time; the party may be full by
+                //    now, and a sixth invite is a slot he paid for.
+                if (!InviteBack.MayRun(inviteBackOn, RoundLive(), PartyIsFull(), StillTheGame(),
+                                       true, now, DateTime.MinValue, 0))
+                {
+                    GiveUp(scan, "пати заполнилась, пока открывалось меню - не зову");
+                    return;
+                }
+
+                if (!PoeMouse.ClickAt(inviteX, inviteY, false, out error))
+                {
+                    GiveUp(scan, "не вышло нажать \"INVITE TO PARTY\": " + error);
+                    return;
+                }
+
+                invitesBack++;
+                SayInviteBack("позвал в ответ (#" + invitesBack + ")");
+
+                // 5. DECLINE, so the handled invite leaves the list and does
+                //    not push every row below it down next time. Scoped to the
+                //    row's own box: DECLINE is on screen twice while a notice
+                //    is up, and a whole-frame search would refuse.
+                int dx0 = headerX + InviteBack.DeclineRightOfHeader;
+                int dy0 = headerY + InviteBack.DeclineBelowHeader;
+                Stencil declineText = Stencil.FromText(Stencil.DeclineText);
+                int declineX, declineY, declineScore;
+                if (!WaitForText(declineText, dx0, dy0,
+                                 InviteBack.DeclineSpanX, InviteBack.DeclineSpanY,
+                                 InviteBack.RowWaitMs,
+                                 out declineX, out declineY, out declineScore))
+                {
+                    GiveUp(scan, "позвал, но не нашёл \"DECLINE\" - приглашение осталось в списке");
+                    return;
+                }
+
+                if (!PoeMouse.ClickAt(declineX, declineY, false, out error))
+                {
+                    GiveUp(scan, "позвал, но не вышло убрать приглашение: " + error);
+                    return;
+                }
+
+                ClosePanel(scan);
+            }
+            catch (Exception ex)
+            {
+                // The watcher thread must survive anything that happens here.
+                SayInviteBack("сорвалось: " + ex.Message);
+            }
+            finally
+            {
+                // The cursor goes back on every way out of this method,
+                // including a throw - except one: the moment the game stopped
+                // being the window in front, the cursor is his again. He
+                // alt-tabbed and has moved it himself since, so putting it
+                // back where it was would be fighting him. That exception is
+                // decided here, once, and this is the only place in the
+                // program that moves the cursor without clicking.
+                if (haveCursor && StillTheGame())
+                    PoeMouse.MoveTo(backX, backY, out error);
+            }
+        }
 
         // ---- learning the invite notification -----------------------------
         //

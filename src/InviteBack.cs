@@ -249,5 +249,87 @@ namespace PoeChatMacro
             int at = Letters.IndexOf(k[0]);
             return at < 0 ? 0 : LetterScans[at];
         }
+    
+
+        // ---- the gate -----------------------------------------------------
+        //
+        // Every reason the program must not touch the mouse, in one pure
+        // function, because this is the decision that matters and a decision
+        // spread over a sequence cannot be tested at all.
+        //
+        // It is asked TWICE per invite: once before the panel is opened, and
+        // once in the instant before the click that sends the invite. The
+        // party can fill while the context menu is opening, and the sixth
+        // invite is a slot he paid for.
+        public const double InviteBackEverySeconds = 4.0;
+
+        public static bool MayRun(bool on, bool roundLive, bool partyFull, bool foreground,
+                                  bool haveNotice, DateTime now, DateTime lastTry,
+                                  double everySeconds)
+        {
+            if (!on) return false;              // he has not asked for this
+            if (!roundLive) return false;       // not recruiting: no reason to click
+            if (partyFull) return false;        // a sixth invite is a wasted slot
+            if (!foreground) return false;      // he is reading Telegram, not playing
+            if (!haveNotice) return false;      // nothing to look for
+
+            if (everySeconds <= 0) return true;
+            double since = (now - lastTry).TotalSeconds;
+            // A clock that went backwards - he changed the time, or the machine
+            // came back from sleep - must not lock the feature out for hours.
+            if (since < 0) return true;
+            return since >= everySeconds;
+        }
+
+        // ---- where to look --------------------------------------------------
+        //
+        // A whole-frame search costs about 1.6 thousand million byte
+        // comparisons, which is not a thing that may happen on the watcher
+        // thread of a program running beside the game. Every search is a small
+        // box instead, and a box also settles the one real ambiguity: DECLINE
+        // genuinely appears twice when a notification is up - once on the
+        // panel row, once in the notice - and a whole-frame Find therefore
+        // refuses, correctly. Scoped to the row, there is one.
+        //
+        // The numbers are measured at 1920x1080 and scaled for another screen.
+        // Scaling is a best effort: PoE's UI does not scale linearly with
+        // resolution, so at another size the search box is a starting point,
+        // and a miss shows up in the decision feed as "not found" rather than
+        // as a click in the wrong place.
+        public const int RefW = 1920;
+        public const int RefH = 1080;
+
+        // "Invitation Received", top-left of the match, generous either way.
+        public const int ListBoxX0 = 215, ListBoxY0 = 165;
+        public const int ListBoxX1 = 300, ListBoxY1 = 250;
+
+        // DECLINE, measured 149 right and 124 below the header's top-left.
+        // Anchored on the header rather than on the screen, so it follows the
+        // panel instead of assuming where the panel is.
+        public const int DeclineRightOfHeader = 100, DeclineBelowHeader = 80;
+        public const int DeclineSpanX = 100, DeclineSpanY = 90;
+
+        // The context menu opens AT the cursor, so INVITE TO PARTY is hunted
+        // around the point that was right-clicked. Measured 247 right and 91
+        // below that point on the owner's frame, so the box reaches well past
+        // both.
+        public const int MenuLeftOfClick = 40, MenuAboveClick = 40;
+        public const int MenuRightOfClick = 320, MenuBelowClick = 160;
+
+        // How long each step is given before the whole thing is abandoned.
+        // Observed, not slept through: the waiter re-grabs the screen until
+        // one of these runs out.
+        public const int PanelWaitMs = 2000;
+        public const int MenuWaitMs = 1000;
+        public const int RowWaitMs = 1000;
+        public const int LookEveryMs = 60;
+
+        // A measured pixel on another monitor. Pure so the arithmetic can be
+        // read back; a span of 0 or less is the reference size, not a crash.
+        public static int Scale(int v, int from, int to)
+        {
+            if (from <= 0 || to <= 0 || from == to) return v;
+            return (int)((long)v * to / from);
+        }
     }
 }
