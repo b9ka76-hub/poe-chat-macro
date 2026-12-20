@@ -19,6 +19,12 @@ namespace PoeChatMacro
             NoiseHasALimit();
             TwoMatchesAreRefused();
             NothingFitsNothing();
+            TheShippedStencilsDecode();
+            TheShippedStencilsAreFindable();
+            AnEmptyConstantIsNeverAvailable();
+            TheRowSitsBelowTheHeader();
+            TheOffsetsScale();
+            DeclineIsRefusedWholeScreenAndFoundInTheRow();
         }
 
         // A deterministic, high-contrast background. Real UI text sits on
@@ -140,11 +146,16 @@ namespace PoeChatMacro
         // resolved by taking the first.
         public static void TwoMatchesAreRefused()
         {
+            // 40 px apart and not overlapping, so both copies are whole -
+            // an overlapping second paste would damage the first and the
+            // refusal would be measuring the wrong thing.
             byte[] g = Canvas(W, H, 17);
             Paste(g, W, H, 40, 30, 60, 12);
-            Paste(g, W, H, 80, 30, 60, 12);
+            Paste(g, W, H, 40, 70, 60, 12);
 
             Stencil s = Stencil.Crop(g, W, H, 40, 30, 60, 12);
+            TestKit.Eq(Stencil.Score(g, W, H, s, 40, 70), 1000, "the second copy is identical");
+
             int fx, fy, sc;
             bool got = Stencil.Find(g, W, H, s, 0, 0, W - 1, H - 1, out fx, out fy, out sc);
             TestKit.Ok(!got, "two matches 40 px apart are refused");
@@ -154,6 +165,7 @@ namespace PoeChatMacro
             bool one = Stencil.Find(g, W, H, s, 30, 25, 50, 35, out fx, out fy, out sc);
             TestKit.Ok(one, "with one match in the box it is found again");
             TestKit.Eq(fx, 40, "and at the first paste's x");
+            TestKit.Eq(fy, 30, "and at the first paste's y");
         }
 
         // Nothing that does not fit throws: it comes back as a W == 0 stencil
@@ -177,6 +189,141 @@ namespace PoeChatMacro
             TestKit.Eq(sc, 0, "and scores nothing");
             TestKit.Eq(Stencil.Score(g, W, H, huge, 0, 0), 0, "Score of an oversized stencil is 0");
             TestKit.Eq(Stencil.Score(g, W, H, Stencil.FromText(""), 0, 0), 0, "Score of nothing is 0");
+        }
+
+        // ---- the shipped stencils -------------------------------------
+
+        private static string[] Shipped()
+        {
+            return new string[] { Stencil.ListText, Stencil.InviteText,
+                                  Stencil.DeclineText, Stencil.NoticeText };
+        }
+
+        private static string[] ShippedNames()
+        {
+            return new string[] { "ListText", "InviteText", "DeclineText", "NoticeText" };
+        }
+
+        // Each baked constant decodes to a stencil of a sane size.
+        public static void TheShippedStencilsDecode()
+        {
+            string[] all = Shipped();
+            string[] names = ShippedNames();
+            for (int i = 0; i < all.Length; i++)
+            {
+                Stencil s = Stencil.FromText(all[i]);
+                TestKit.Ok(s.W >= 40 && s.W <= 400, names[i] + " is 40..400 wide");
+                TestKit.Ok(s.H >= 8 && s.H <= 40, names[i] + " is 8..40 tall");
+                TestKit.Eq(s.Ink == null ? -1 : s.Ink.Length, s.W * s.H,
+                           names[i] + " carries W * H bytes");
+            }
+        }
+
+        // Pasted into a canvas at a known point, each one is found there -
+        // and nowhere else, so none of them is ambiguous against itself.
+        public static void TheShippedStencilsAreFindable()
+        {
+            string[] all = Shipped();
+            string[] names = ShippedNames();
+            for (int i = 0; i < all.Length; i++)
+            {
+                Stencil s = Stencil.FromText(all[i]);
+                int cw = s.W + 120, ch = s.H + 80;
+                byte[] g = Canvas(cw, ch, 31 + i);
+                for (int y = 0; y < s.H; y++)
+                    Array.Copy(s.Ink, y * s.W, g, (40 + y) * cw + 60, s.W);
+
+                int fx, fy, sc;
+                bool got = Stencil.Find(g, cw, ch, s, 0, 0, cw - 1, ch - 1, out fx, out fy, out sc);
+                TestKit.Ok(got, names[i] + " is found where it was pasted");
+                TestKit.Eq(fx, 60, names[i] + " at the pasted x");
+                TestKit.Eq(fy, 40, names[i] + " at the pasted y");
+            }
+        }
+
+        // A constant that has not been filled in yet is "not available": it
+        // decodes to nothing, scores nothing and matches nothing, rather than
+        // matching everywhere. Every stencil the program ships through has to
+        // survive being absent - the harvested notice starts out exactly so.
+        public static void AnEmptyConstantIsNeverAvailable()
+        {
+            Stencil none = Stencil.FromText("");
+            TestKit.Eq(none.W, 0, "an empty constant is a W == 0 stencil");
+            TestKit.Eq(none.H, 0, "and has no height");
+            TestKit.Ok(none.Ink == null, "and no ink");
+            TestKit.Eq(Stencil.ToText(none), "", "and writes itself back as empty");
+
+            byte[] g = Canvas(W, H, 37);
+            TestKit.Eq(Stencil.Score(g, W, H, none, 0, 0), 0, "an empty stencil scores 0");
+            int fx, fy, sc;
+            bool got = Stencil.Find(g, W, H, none, 0, 0, W - 1, H - 1, out fx, out fy, out sc);
+            TestKit.Ok(!got, "an empty stencil is never found");
+            TestKit.Eq(fx, -1, "and reports no x");
+            TestKit.Eq(sc, 0, "and no score");
+
+            // the same, on a blank canvas, where "matches everything" would
+            // be the easy mistake
+            byte[] flat = new byte[W * H];
+            TestKit.Ok(!Stencil.Find(flat, W, H, none, 0, 0, W - 1, H - 1, out fx, out fy, out sc),
+                       "an empty stencil does not match a blank screen either");
+        }
+
+        // From a header found at (255, 205) on a 1920x1080 frame, the point to
+        // right-click is inside the first invite row.
+        public static void TheRowSitsBelowTheHeader()
+        {
+            int nx, ny;
+            Stencil.RowBelowHeader(255, 205, 1, 1, out nx, out ny);
+            TestKit.Ok(nx >= 145 && nx <= 315, "the right-click x is on the row");
+            TestKit.Ok(ny >= 236 && ny <= 260, "the right-click y is on the row");
+        }
+
+        // At 1.5x the offsets scale with the UI, and a nonsense scale falls
+        // back to 1:1 rather than dividing by zero.
+        public static void TheOffsetsScale()
+        {
+            int nx, ny, bx, by;
+            Stencil.RowBelowHeader(0, 0, 1, 1, out bx, out by);
+            Stencil.RowBelowHeader(0, 0, 3, 2, out nx, out ny);
+            TestKit.Eq(nx, bx * 3 / 2, "the x offset scales by 1.5");
+            TestKit.Eq(ny, by * 3 / 2, "the y offset scales by 1.5");
+
+            Stencil.RowBelowHeader(100, 100, 0, 0, out nx, out ny);
+            TestKit.Eq(nx, 100 + bx, "a zero scale is read as 1:1 in x");
+            TestKit.Eq(ny, 100 + by, "a zero scale is read as 1:1 in y");
+
+            Stencil.RowBelowHeader(10, 20, 2, 1, out nx, out ny);
+            TestKit.Eq(nx, 10 + bx * 2, "the header's own x is not scaled");
+            TestKit.Eq(ny, 20 + by * 2, "the header's own y is not scaled");
+        }
+
+        // DECLINE is on screen TWICE while the sequence runs: once on the
+        // Social panel's invite row and once on the top-right notification.
+        // Measured on a real 1920x1080 frame: the panel's at (404, 329), the
+        // notification's at (1796, 779), and the two score 1000 and 977
+        // against the same stencil. A whole-screen search must therefore
+        // refuse; the row's own box must find the one that matters.
+        public static void DeclineIsRefusedWholeScreenAndFoundInTheRow()
+        {
+            Stencil s = Stencil.FromText(Stencil.DeclineText);
+            TestKit.Ok(s.W > 0, "DECLINE decodes");
+
+            const int FW = 1920, FH = 1080;
+            byte[] g = Canvas(FW, FH, 41);
+            for (int y = 0; y < s.H; y++)
+            {
+                Array.Copy(s.Ink, y * s.W, g, (329 + y) * FW + 404, s.W);
+                Array.Copy(s.Ink, y * s.W, g, (779 + y) * FW + 1796, s.W);
+            }
+
+            int fx, fy, sc;
+            bool whole = Stencil.Find(g, FW, FH, s, 0, 300, FW - 1, 800, out fx, out fy, out sc);
+            TestKit.Ok(!whole, "DECLINE in two places is refused across the screen");
+
+            bool row = Stencil.Find(g, FW, FH, s, 140, 300, 620, 370, out fx, out fy, out sc);
+            TestKit.Ok(row, "and found inside the invite row's own box");
+            TestKit.Eq(fx, 404, "at the panel's DECLINE x");
+            TestKit.Eq(fy, 329, "at the panel's DECLINE y");
         }
     }
 }
