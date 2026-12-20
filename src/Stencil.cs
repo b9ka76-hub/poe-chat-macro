@@ -23,29 +23,42 @@ namespace PoeChatMacro
 
         // A match has to be at least this good, out of 1000, to be believed.
         //
-        // MEASURED, not guessed. The plan proposed 820; the four shipped
-        // stencils were then scored at every position of the 1920x1080 frames
-        // they were cut from. A true match scores 1000. The best WRONG
-        // position scored 934 (ListText), 898 (InviteText) and 944
-        // (NoticeText) - and at 820 over 1.6 million wrong positions per
-        // frame cleared the floor, so every search came back ambiguous and
-        // was refused. These are dim strings on a dark panel: the ink is only
-        // some 60 grey levels above its background, so a mean-absolute-
-        // difference score has very little room between right and wrong.
-        // 950 is the lowest value that clears every measured false position.
-        // NoticeText sets it, with 6 points to spare - which is thin, and the
-        // reason to move to a contrast-normalised score if a live grab ever
-        // misses.
-        public const int MatchFloor = 950;
+        // MEASURED, not guessed, and measured twice. Each shipped stencil was
+        // scored at every position of the real 1920x1080 frame it was cut from,
+        // and "wrong" means at least Apart pixels away from where it was cut.
+        //
+        //   stencil       true match   best wrong position
+        //   ListText         1000         334  (1530,398)
+        //   InviteText       1000         417  (476,417)
+        //   DeclineText      1000         994  (1796,779)  <- the genuine twin
+        //   NoticeText       1000         359  (342,924)
+        //
+        // DeclineText's 994 is the word DECLINE drawn a second time on the
+        // top-right notification. It is not a false match, it is a real one,
+        // and the answer to it is the search box, not the floor: DECLINE is
+        // only ever looked for inside the invite row.
+        //
+        // Setting the floor midway through the worst gap between a true match
+        // and a WRONG position - 1000 against InviteText's 417 - gives 708:
+        // 292 points below any true match, 291 above any wrong one.
+        //
+        // What this replaced: with mean absolute difference the same
+        // measurement gave 898..944 for the best wrong position, so the floor
+        // had to sit at 950 with six points of headroom - too thin for
+        // something that drives a mouse click. The fault was the metric, not
+        // the number. See Score.
+        public const int MatchFloor = 708;
 
         // Two believable matches this far apart (in either axis) make the
         // frame ambiguous, and an ambiguous frame is refused rather than
         // resolved by taking the first one.
         //
         // Measured alongside MatchFloor: a shipped stencil laid over itself
-        // one pixel off still scores 798..943, and never reaches the floor,
-        // so 6 is comfortable. It was 820 that made near-shifts look like
-        // second matches, not this number.
+        // one to five pixels off scores at most 694 (557, 571, 680, 694 for
+        // the four), which is under the floor already - so near-shifts no
+        // longer look like second matches whatever this number is, and 6 is
+        // kept as the belt to that pair of braces. Under the old metric those
+        // same shifts scored 798..943 and this number was load-bearing.
         public const int Apart = 6;
 
         // ---- the text the invite route needs --------------------------
@@ -69,7 +82,7 @@ namespace PoeChatMacro
         // "DECLINE", the button that clears a handled invite off the row.
         // Cut at (404, 329), 65x12. NOTE: the same word is drawn a second
         // time on the top-right notification (measured at (1796, 779), which
-        // scores 977 against this stencil) - so DECLINE is only ever searched
+        // scores 994 against this stencil) - so DECLINE is only ever searched
         // for inside the invite row's own box, never across the frame.
         public const string DeclineText = "65x12:EREZBRMTDwgQDBQQDAgQHBEEHgcWBwYGExcJDxoIFgkYCxISEwoJFRobFQENGRoIDBUKFgEeJw4BHB8HERMUJAFSlMmmmbG6wHohCBR9rruwpcPDEgsUbKevrpy5u72LTKTTnVARESFYo7VuLRhuhzEDFR0GMnrLljBhqbK4m7e/LSJ3vn8VCyODusFwEAuIwngLH3giDV6tizIZCQ0tq5Acis52ExAQByKhwS0CEIDgmS8CFxUBMbibBxOF1WkWNXkYF3LFcRYTEQs0scFaEXm9ehMKOAYYr6g6AhUlEwZ/diGbymUYGBoTC5bKEhcUXtHXpygCIRoYoZ0aE2/HfggBOhEXcdB0FBQmDQ532KUOe8xyEB1FH3HVXhAWGRIVHCMNBJ/VcRcUDh0VmtoSGRpyrojYrTgBFBexnRocdMliHiJCDBNqzm8fCREXEim8shhoyrqozKgWoL8mCCURBiEUERodmMRvEx4SEhSR0RQPDnysHnnZni4TErmYCQ1w1MuavK8eGmzPbBUbFBMUFc+3EnzLbyBwnhWYzFEcEhsdEBUSGReXzXcWDxoSH5fIGhgdY8EbEIfUu2AgrZwcGnDNayl6oA8Hcc5wFgkRFwMayJ4Sa9RyDBoIEYDVjxMGGxQJGQMdB5bSbwwVChQOn8cSDBVmwA8SFFjPwmqumQ8Occ5sDhgSDRJ3xnEKHRYBJ4XMWhRzxncHCh8VH7TSaRMBDRsCPVkflMd0FQsUHAKh0QcVEXWyCg4UIljLw82PGwxx0H0SAhkVHn/EjRYMByqIy4kRFZDKghEkdlINcsW+bycQDh+MfCuWzIcdDneGKZHMJAcPgLcvCwwKG3an25UOFIXLdwwggkdRodfEoKanv6JrGBBerc3StrqsJg0WV6zIura5rpo9Pr7d0Ku2xotcq9yVXXSw0H0oFhcVCjChhClcr9PTt76/JxYfIBVfWSIeDRgNHhghFxoPFC0TIREVHx0VExYbHwUiLAIRHxsaFiAhFxoUFRglJQsTHBcSDC4aBRsVGg4lDiAN";
 
@@ -170,11 +183,57 @@ namespace PoeChatMacro
             return s;
         }
 
-        // How well the stencil sits at one point: 1000 is identical, 0 is as
-        // different as two buffers get. Mean absolute difference, mapped.
+        // How well the stencil sits at one point: 1000 is the same SHAPE of
+        // ink, 0 is no relation at all. Zero-mean normalised cross-correlation
+        // - each window has its own mean subtracted and is divided by its own
+        // standard deviation, so what is compared is the pattern of light and
+        // dark, not its level.
+        //
+        // This replaces a mean-absolute-difference score, which was measured to
+        // leave almost no room between right and wrong here: these are dim
+        // strings on a dark panel, the ink sits some 60 grey levels above its
+        // background, and so any flat dark region scored well against a mostly
+        // dark stencil simply by being dark. Under correlation a flat region
+        // has no variance and therefore no correlation with a glyph at all,
+        // whatever its brightness. The measured gap between a true match and
+        // the best wrong position went from 56 points to 583 (see MatchFloor).
+        //
+        // Two consequences worth knowing at the call sites:
+        //   - the score is invariant to brightness and contrast, so a dimmed
+        //     or brightened UI still matches. That is deliberate.
+        //   - a window of one single value has no variance; it scores 0, not
+        //     1000 and not NaN.
+        //
         // A stencil that does not fit at that point scores 0 - it is not a
         // partial match, it is not a match at all.
         public static int Score(byte[] grey, int w, int h, Stencil s, int atX, int atY)
+        {
+            if (s.W <= 0 || s.H <= 0 || s.Ink == null) return 0;
+            if (s.Ink.Length != s.W * s.H) return 0;
+
+            long sumS, sumS2;
+            InkSums(s, out sumS, out sumS2);
+            return ScoreWith(grey, w, h, s, atX, atY, sumS, sumS2);
+        }
+
+        // The stencil's own totals. They do not depend on where it is laid, so
+        // a search over a box computes them once instead of once per position.
+        private static void InkSums(Stencil s, out long sumS, out long sumS2)
+        {
+            long a = 0, b = 0;
+            byte[] ink = s.Ink;
+            for (int i = 0; i < ink.Length; i++)
+            {
+                int v = ink[i];
+                a += v;
+                b += (long)v * v;
+            }
+            sumS = a;
+            sumS2 = b;
+        }
+
+        private static int ScoreWith(byte[] grey, int w, int h, Stencil s, int atX, int atY,
+                                     long sumS, long sumS2)
         {
             if (grey == null || w <= 0 || h <= 0) return 0;
             if (grey.Length < w * h) return 0;
@@ -182,20 +241,42 @@ namespace PoeChatMacro
             if (s.Ink.Length != s.W * s.H) return 0;
             if (atX < 0 || atY < 0 || atX + s.W > w || atY + s.H > h) return 0;
 
-            long sum = 0;
+            long sumG = 0, sumG2 = 0, sumGS = 0;
             for (int ty = 0; ty < s.H; ty++)
             {
                 int gi = (atY + ty) * w + atX;
                 int si = ty * s.W;
                 for (int tx = 0; tx < s.W; tx++)
                 {
-                    int d = grey[gi + tx] - s.Ink[si + tx];
-                    sum += d < 0 ? -d : d;
+                    int g = grey[gi + tx];
+                    int k = s.Ink[si + tx];
+                    sumG += g;
+                    sumG2 += (long)g * g;
+                    sumGS += (long)g * k;
                 }
             }
 
-            long count = (long)s.W * s.H;
-            int score = (int)(1000L - (sum * 1000L) / (255L * count));
+            // n * covariance and n * variance, kept as exact integers: at the
+            // sizes here (a 1920x1080 window is the worst case) these stay
+            // well inside a long.
+            long n = (long)s.W * s.H;
+            long cov = n * sumGS - sumG * sumS;
+            long varG = n * sumG2 - sumG * sumG;
+            long varS = n * sumS2 - sumS * sumS;
+
+            // No variance on either side: a flat window, or a flat stencil.
+            // There is no shape to agree with, so nothing is matched. This is
+            // the case a correlation written as cov / (sdG * sdS) returns NaN
+            // for, and NaN compares false against the floor in a way that is
+            // only accidentally safe.
+            if (varG <= 0 || varS <= 0) return 0;
+
+            // Negative correlation is ink where the stencil has background.
+            // That is not a worse match, it is a different thing entirely.
+            if (cov <= 0) return 0;
+
+            double r = cov / Math.Sqrt((double)varG * (double)varS);
+            int score = (int)(r * 1000.0 + 0.5);
             if (score < 0) score = 0;
             if (score > 1000) score = 1000;
             return score;
@@ -223,12 +304,17 @@ namespace PoeChatMacro
             if (y1 > h - s.H) y1 = h - s.H;
             if (x1 < x0 || y1 < y0) return false;
 
+            // once for the whole box, not once per position
+            long sumS, sumS2;
+            if (s.Ink.Length != s.W * s.H) return false;
+            InkSums(s, out sumS, out sumS2);
+
             int bestX = -1, bestY = -1, best = 0;
             for (int y = y0; y <= y1; y++)
             {
                 for (int x = x0; x <= x1; x++)
                 {
-                    int sc = Score(grey, w, h, s, x, y);
+                    int sc = ScoreWith(grey, w, h, s, x, y, sumS, sumS2);
                     if (sc > best) { best = sc; bestX = x; bestY = y; }
                 }
             }
@@ -244,7 +330,7 @@ namespace PoeChatMacro
                     int dx = x - bestX; if (dx < 0) dx = -dx;
                     int dy = y - bestY; if (dy < 0) dy = -dy;
                     if (dx < Apart && dy < Apart) continue;
-                    if (Score(grey, w, h, s, x, y) >= MatchFloor) return false;
+                    if (ScoreWith(grey, w, h, s, x, y, sumS, sumS2) >= MatchFloor) return false;
                 }
             }
 
