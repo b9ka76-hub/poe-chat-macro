@@ -15,7 +15,9 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -119,20 +121,40 @@ namespace PoeChatMacro
 
         // Inter is what the kit specifies; JetBrains Mono reads better than Consolas
         // for the status line. Both are OFL and ship next to the exe in fonts\.
-        // AddFontResourceEx with FR_PRIVATE registers them for THIS process only -
-        // nothing is installed into Windows, and TextRenderer (GDI) can still see
-        // them, which a PrivateFontCollection alone would not give us.
+        //
+        // TWO mechanisms draw text in this app and they see different font worlds:
+        //   * GDI   - TextRenderer (Theme.DrawText, and every WinForms control's own
+        //             painting). Sees only faces registered with AddFontResourceEx.
+        //   * GDI+  - Graphics.DrawString, and `new Font("name", ...)` family lookup.
+        //             Sees only installed faces plus a PrivateFontCollection's own.
+        //
+        // The old code did the GDI half (AddFontResourceEx with FR_PRIVATE) and then
+        // asked GDI+ whether the family existed. GDI+ cannot see a privately registered
+        // GDI font, so the probe answered "no" for every bundled family and the whole
+        // app silently fell back to Segoe UI with FontStyle.Bold standing in for both
+        // weights. Nobody has ever run this program on the fonts it ships.
+        //
+        // So: register BOTH ways, and probe the PrivateFontCollection - the one that
+        // decides what GDI+ can render - rather than a third, disagreeing mechanism.
+        // Fonts are built from the collection's FontFamily so GDI+ renders them, and
+        // AddFontResourceEx makes GDI resolve the same face name for TextRenderer.
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
         private static extern int AddFontResourceExW(string file, uint flags, IntPtr reserved);
 
         private const uint FR_PRIVATE = 0x10;
 
-        private static readonly string Body = Register();
+        // Never disposed: a FontFamily taken from a PrivateFontCollection dies with it,
+        // and the cached Fonts below hold those families for the life of the process.
+        private static readonly PrivateFontCollection Bundled = new PrivateFontCollection();
+
+        private static string body = "Segoe UI";
         private static string bodyMedium = "Segoe UI";
         private static FontStyle bodyMediumStyle = FontStyle.Bold;
         private static string bodySemi = "Segoe UI";
         private static FontStyle bodySemiStyle = FontStyle.Bold;
         private static string mono = "Consolas";
+
+        static Theme() { Register(); }
 
         // Asking for a weight by FAMILY NAME ("Geist Medium") silently hands back the
         // plain weight when that family is not installed, so emphasis just vanishes.
@@ -160,44 +182,99 @@ namespace PoeChatMacro
             style = FontStyle.Bold;                  // explicit, visible fallback
         }
 
-        private static string Register()
+        // Where the .ttf files are. Beside the exe when shipped; the test suites compile
+        // to %TEMP%, so fall back to the source tree the file was compiled from, which
+        // is the only way a TEMP-built test can see the fonts it is asserting about.
+        private static string FontDir([CallerFilePath] string self = null)
+        {
+            string beside = Path.Combine(
+                Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "fonts");
+            if (File.Exists(Path.Combine(beside, "Inter-Regular.ttf"))) return beside;
+
+            if (!string.IsNullOrEmpty(self))
+            {
+                string src = Path.GetDirectoryName(self);              // ...\src
+                string root = src == null ? null : Path.GetDirectoryName(src);
+                if (!string.IsNullOrEmpty(root))
+                {
+                    string tree = Path.Combine(root, "fonts");
+                    if (File.Exists(Path.Combine(tree, "Inter-Regular.ttf"))) return tree;
+                }
+            }
+            return beside;
+        }
+
+        private static void Register()
         {
             try
             {
-                string dir = Path.Combine(
-                    Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "fonts");
+                string dir = FontDir();
                 if (Directory.Exists(dir))
                 {
                     foreach (string file in Directory.GetFiles(dir, "*.ttf"))
+                    {
+                        // GDI, for TextRenderer and the WinForms controls.
                         AddFontResourceExW(file, FR_PRIVATE, IntPtr.Zero);
+                        // GDI+, for Graphics.DrawString and for the family lookup below.
+                        try { Bundled.AddFontFile(file); } catch { }
+                    }
                 }
             }
             catch { /* fall back to system fonts */ }
 
-            string body = Have("Geist") ? "Geist" : Have("Inter") ? "Inter"
-                        : Have("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+            // Inter over Geist for the body: both carry full Cyrillic, but Inter's is
+            // the mature one (2821 glyphs vs 728) and its stems stay even at 9-10.5pt,
+            // where Geist's Cyrillic goes visibly uneven. The app's UI is Russian.
+            body = Have("Inter") ? "Inter" : Have("Geist") ? "Geist"
+                 : Have("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
 
             // Only real weight families go in these lists. "Segoe UI Variable Text" is a
             // regular weight, so using it as "medium" is the very collapse we are fixing.
             Func<string, bool> have = Have;
-            ResolveWeight(new[] { "Geist Medium", "Inter Medium" }, body, have,
+            ResolveWeight(new[] { "Inter Medium", "Geist Medium" }, body, have,
                           out bodyMedium, out bodyMediumStyle);
-            ResolveWeight(new[] { "Geist SemiBold", "Inter SemiBold", "Segoe UI Variable Display Semib" },
+            ResolveWeight(new[] { "Inter SemiBold", "Geist SemiBold", "Segoe UI Variable Display Semib" },
                           body, have, out bodySemi, out bodySemiStyle);
 
-            mono = Have("Geist Mono") ? "Geist Mono" : Have("JetBrains Mono") ? "JetBrains Mono" : "Consolas";
-
-            return body;
+            mono = Have("JetBrains Mono") ? "JetBrains Mono" : Have("Geist Mono") ? "Geist Mono" : "Consolas";
         }
 
+        // True if `name` will really render under BOTH mechanisms: it is either a face
+        // we bundled (registered into GDI and into the collection together) or a family
+        // GDI+ already resolves to itself. The old version only asked GDI+, which cannot
+        // see a privately registered GDI font, so it said "no" to everything we ship.
         private static bool Have(string name)
         {
+            if (IsBundled(name)) return true;
             try
             {
                 using (var f = new Font(name, 9f))
                     return string.Equals(f.FontFamily.Name, name, StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }
+        }
+
+        // Did this family come out of fonts\, rather than off the machine? The test for
+        // "we are not silently on a system fallback" needs exactly this question.
+        public static bool IsBundled(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            FontFamily[] families = Bundled.Families;
+            for (int i = 0; i < families.Length; i++)
+                if (string.Equals(families[i].Name, name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // The FontFamily to build a Font from. Taking it out of the collection is what
+        // lets GDI+ draw the face; a Font built from the NAME alone would silently be
+        // Microsoft Sans Serif, because GDI+ cannot resolve a private GDI registration.
+        private static FontFamily Family(string name)
+        {
+            FontFamily[] families = Bundled.Families;
+            for (int i = 0; i < families.Length; i++)
+                if (string.Equals(families[i].Name, name, StringComparison.OrdinalIgnoreCase)) return families[i];
+            try { return new FontFamily(name); }
+            catch { return FontFamily.GenericSansSerif; }
         }
 
         // text sm = 14px, text xs = 12px. WinForms wants points: px * 72 / 96.
@@ -218,23 +295,23 @@ namespace PoeChatMacro
 
         public static Font FontSm
         {
-            get { return fontSm ?? (fontSm = new Font(Body, 10.5f, FontStyle.Regular, GraphicsUnit.Point)); }
+            get { return fontSm ?? (fontSm = new Font(Family(body), 10.5f, FontStyle.Regular, GraphicsUnit.Point)); }
         }
         public static Font FontSmMedium
         {
-            get { return fontSmMedium ?? (fontSmMedium = new Font(bodyMedium, 10.5f, bodyMediumStyle, GraphicsUnit.Point)); }
+            get { return fontSmMedium ?? (fontSmMedium = new Font(Family(bodyMedium), 10.5f, bodyMediumStyle, GraphicsUnit.Point)); }
         }
         public static Font FontXs
         {
-            get { return fontXs ?? (fontXs = new Font(Body, 9f, FontStyle.Regular, GraphicsUnit.Point)); }
+            get { return fontXs ?? (fontXs = new Font(Family(body), 9f, FontStyle.Regular, GraphicsUnit.Point)); }
         }
         public static Font FontTitle
         {
-            get { return fontTitle ?? (fontTitle = new Font(bodySemi, 12f, bodySemiStyle, GraphicsUnit.Point)); }
+            get { return fontTitle ?? (fontTitle = new Font(Family(bodySemi), 12f, bodySemiStyle, GraphicsUnit.Point)); }
         }
         public static Font FontMono
         {
-            get { return fontMono ?? (fontMono = new Font(mono, 9.5f, FontStyle.Regular, GraphicsUnit.Point)); }
+            get { return fontMono ?? (fontMono = new Font(Family(mono), 9.5f, FontStyle.Regular, GraphicsUnit.Point)); }
         }
 
         public static GraphicsPath RoundRect(Rectangle r, int radius)

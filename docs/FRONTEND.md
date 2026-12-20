@@ -332,15 +332,15 @@ Without them the rules above are not enforceable and the screen will drift again
 
 ## 4. Copy rules
 
-- **One language per app. These apps are Russian.** Every user-visible string in `src/` is Russian. Before shipping a UI change, grep the touched file for `"[A-Za-z]` inside `Text=`, `Ui.Text`, `Ui.Small`, `SetPlaceholder`, `UpdateStatus` and translate every hit. The only permitted Latin: product names (Path of Exile), hotkey names (F8/F9), placeholders (`{t}`, `{n}`), units (`мс` is preferred, `ms` tolerated in a mono diagnostic line).
+- **Two languages, split by what the string is. The owner decided this, after a translation he never asked for put the whole interface into Russian.** A **control caption is English**: tab names, buttons, checkbox and radio captions, field labels, section captions, placeholders. The **prose he reads is Russian**: help-badge bubbles, the one-line descriptions under a setting, empty states, the decision feed and its log lines, status notes («Экран: ...», «Пати собрана за ...») and the Telegram messages. The line is the control versus the sentence: if he clicks it or it names a box, it is English; if he reads it to understand something, it is Russian. When Russian prose quotes a control, it quotes the English caption as drawn: `нажми "Find my chat"`.
 - Sentence case everywhere except section captions, which are UPPERCASE in `FontXs` muted. No Title Case.
 - No exclamation marks. No emoji.
-- **A label names the thing**, in two to four words, no parenthetical: `Задержка между сообщениями`, not `Задержка между сообщениями (мс, случайный разброс)`. Units go in the control's suffix or the description.
+- **A label names the thing**, in two to four words, no parenthetical: `Delay between messages`, not `Delay between messages (ms, random jitter)`. Units go in the control's suffix or the description.
 - **A description says what it does to the user**, one line, ends with a full stop: `Проверяет состав пати каждые 5 секунд и приглашает выбывших.` It must fit one line at `ContentW` in `FontXs`; if it does not, it is a help badge instead.
 - **A help badge carries the aside that does not fit** — a caveat, a cost, a reason: `Нужно для кириллицы: PoE не принимает её посимвольным вводом.`
 - **An empty state says what will appear and what to do now**, one or two sentences: `Здесь появятся решения по входящим сообщениям, когда макрос запустится.` / `Напиши сюда сообщение. {t} — номер торгового канала, {n} — счётчик.`
-- **An empty slot chip reads as its number**: `Слот 3`, never `—` or a blank. A named slot shows its name.
-- **A button is a verb**: `Сохранить`, `Калибровать`, `Проверить`. Not `Калибровка`.
+- **An empty slot chip reads as its number**: `Slot 3`, never `—` or a blank. A named slot shows its name.
+- **A button is a verb**: `Save`, `Calibrate`, `Check for updates`. Not `Calibration`.
 - **A status line is a state, not a sentence**: `ОЖИДАНИЕ`, `РАБОТАЕТ`, `ОСТАНОВЛЕН`.
 
 ---

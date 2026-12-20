@@ -656,7 +656,7 @@ namespace PoeChatMacro
             Panel adv = (Panel)F(f, "pageAdvanced");
             TestKit.Ok(adv != null && adv.Controls.Contains(btn),
                 "it sits on the Advanced page");
-            TestKit.Ok(btn != null && btn.Text == "Проверить", "and says so");
+            TestKit.Ok(btn != null && btn.Text == "Check for updates", "and says so");
 
             // Pressing it mid-run must decline instead of restarting.
             SetF(f, "running", true);
@@ -1540,7 +1540,7 @@ namespace PoeChatMacro
                     }
                 }
                 TestKit.Eq(accents, 1, "exactly one accent-filled control on Basic");
-                TestKit.Eq(primary.Text, "Сохранить",
+                TestKit.Eq(primary.Text, "Save",
                     "and it is the primary action, which says Save");
                 TestKit.Eq(primary.Height, Theme.ControlHeightLg,
                     "the one 36 px control on the page");
@@ -1552,7 +1552,7 @@ namespace PoeChatMacro
                 TestKit.Ok(log.Height > 80 && pool.Height > 80, "both panes are sized panes");
                 TestKit.Ok(EmptyText(log).Length > 0,
                     "the empty decision log says what will appear there");
-                TestKit.Ok(EmptyText(log).IndexOf("Старт") >= 0,
+                TestKit.Ok(EmptyText(log).IndexOf("Start") >= 0,
                     "and names the button that makes it appear, got '" + EmptyText(log) + "'");
                 TestKit.Ok(EmptyText(pool).IndexOf("{t}") >= 0,
                     "the empty pool explains the placeholders, got '" + EmptyText(pool) + "'");
@@ -1613,7 +1613,7 @@ namespace PoeChatMacro
                 // The memo must be a button on the page, not only a bubble.
                 bool memo = false;
                 foreach (Control c in adv0(f).Controls)
-                    if (c is ShadButton && ((ShadButton)c).Text == "Как настроить") memo = true;
+                    if (c is ShadButton && ((ShadButton)c).Text == "How to set up") memo = true;
                 TestKit.Ok(memo, "the how-to button is on the page");
 
                 TestKit.Ok(status.Text.IndexOf("токен") >= 0,
@@ -2600,7 +2600,7 @@ namespace PoeChatMacro
                 TestKit.Ok(memo != null, "the switch carries a help badge");
                 TestKit.Ok(memo != null && memo.Help.IndexOf("\u043c\u044b\u0448\u044c") >= 0,
                     "which says the program moves the mouse");
-                TestKit.Ok(memo != null && memo.Help.IndexOf("\u041a\u0430\u043b\u0438\u0431\u0440\u043e\u0432\u0430\u0442\u044c \u043f\u0440\u0438\u0433\u043b\u0430\u0448\u0435\u043d\u0438\u044f") >= 0,
+                TestKit.Ok(memo != null && memo.Help.IndexOf("Calibrate invites") >= 0,
                     "and names the one button he may have to press");
 
                 SetF(f, "inviteBackOn", true);
