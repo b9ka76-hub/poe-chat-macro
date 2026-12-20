@@ -78,6 +78,7 @@ namespace PoeChatMacro
             AFailedEditIsTriedAgain();
             ScreenSettingsSurvive();
             PartyCounterOnBasic();
+            BasicIsBuiltToTheScale();
             TenBuyersAtOnce();
             OnePersonStaysInOrder();
             RowsDoNotCrossOver();
@@ -715,8 +716,10 @@ namespace PoeChatMacro
                         + " of " + adv.ClientSize.Height);
                 // The page is already as tall as the screen allows, so what is
                 // below the fold has to be reachable by scrolling.
-                TestKit.Ok(lowest <= adv.ClientSize.Height || adv.AutoScroll,
+                TestKit.Ok(lowest <= adv.ClientSize.Height || F(f, "advScroll") != null,
                     "and the rest of the page is reachable, lowest " + lowest);
+                TestKit.Ok(!adv.AutoScroll,
+                    "and no native scrollbar is created to paint a white column");
 
                 // Nothing may sit on top of it.
                 ShadButton upd = (ShadButton)F(f, "btnUpdate");
@@ -1437,12 +1440,12 @@ namespace PoeChatMacro
                 // The screen reports three.
                 e.SeeParty(3, DateTime.UtcNow);
                 Call(f, "RefreshDecisionPane");
-                TestKit.Eq(lbl.Text, "party 3/5", "three on screen is three on his screen");
+                TestKit.Eq(lbl.Text, "пати 3/5", "three on screen is three on his screen");
 
                 // And the fifth.
                 e.SeeParty(5, DateTime.UtcNow);
                 Call(f, "RefreshDecisionPane");
-                TestKit.Eq(lbl.Text, "FULL PARTY", "the fifth says it in words");
+                TestKit.Eq(lbl.Text, "ПАТИ ПОЛНАЯ", "the fifth says it in words");
 
                 // With no screen watching it falls back to the arrivals count,
                 // which is what everybody who has not calibrated will see.
@@ -1456,7 +1459,7 @@ namespace PoeChatMacro
                 // Arrived is not the party: it only grows, it misses anyone
                 // invited by hand and anyone who joined while he was in
                 // another zone. So it gets its own word.
-                TestKit.Eq(lbl.Text, "joined 1", "without a screen it says what it knows");
+                TestKit.Eq(lbl.Text, "зашло 1", "without a screen it says what it knows");
 
                 // And a reading that has gone stale must not freeze on screen
                 // as though the party were still being watched. Fifteen
@@ -1472,24 +1475,124 @@ namespace PoeChatMacro
                 q.Feed(ChatLog.Parse(": A has joined the area."), longAgo);
                 SetF(f, "engine", q);
                 Call(f, "RefreshDecisionPane");
-                TestKit.Eq(lbl.Text, "joined 1",
+                TestKit.Eq(lbl.Text, "зашло 1",
                     "a stale reading does not keep standing there as the party");
 
-                // And it has to fit the row it shares with three other things.
+                // It lives in the status card now, on the same mono line as
+                // the state, with the clock to its right. The card is two
+                // lines and no more, so nothing here may overlap anything.
                 Call(f, "LayoutPages");
-                ShadCheck follow = (ShadCheck)F(f, "chkFollow");
                 Label fill = (Label)F(f, "lblFill");
                 Label health = (Label)F(f, "lblHealth");
-                TestKit.Ok(!lbl.Bounds.IntersectsWith(follow.Bounds),
-                    "it does not sit on the auto-scroll switch");
-                TestKit.Ok(!lbl.Bounds.IntersectsWith(fill.Bounds),
-                    "nor on the clock");
-                TestKit.Ok(!lbl.Bounds.IntersectsWith(health.Bounds),
-                    "nor on the health line");
-                TestKit.Ok(lbl.Right <= follow.Left && health.Right <= lbl.Left,
-                    "and the row reads left to right: health, party, switch, clock");
+                Label state = (Label)F(f, "lblState");
+                Label detail = (Label)F(f, "lblDetail");
+                ShadCard card = (ShadCard)F(f, "statusCard");
+                TestKit.Ok(card.Controls.Contains(lbl) && card.Controls.Contains(fill)
+                        && card.Controls.Contains(health),
+                    "the three diagnostics sit in the one status card");
+                TestKit.Ok(!lbl.Bounds.IntersectsWith(fill.Bounds), "it does not sit on the clock");
+                TestKit.Ok(!lbl.Bounds.IntersectsWith(state.Bounds), "nor on the state");
+                TestKit.Ok(state.Right <= lbl.Left && lbl.Right <= fill.Left,
+                    "line one reads left to right: state, party, clock");
+                TestKit.Ok(detail.Right <= health.Left,
+                    "line two reads left to right: last message, gateway health");
+                TestKit.Eq(lbl.Top, state.Top, "the party is on line one");
+                TestKit.Eq(health.Top, detail.Top, "the health is on line two");
+                TestKit.Ok(health.Top > state.Top, "and there are exactly two lines");
+
+                // The auto-scroll switch is the section head's trailing
+                // control now, not a fourth thing pinned into a diagnostic row.
+                ShadCheck follow = (ShadCheck)F(f, "chkFollow");
+                Panel basic = (Panel)F(f, "pageBasic");
+                TestKit.Ok(basic.Controls.Contains(follow),
+                    "the auto-scroll switch is on the page, not in the card");
+                TestKit.Ok(follow.Right <= basic.ClientSize.Width - 16,
+                    "flush right to the content edge");
             }
             finally { f.Dispose(); }
+        }
+
+        // docs/FRONTEND.md is the contract for the Basic tab. Three things
+        // about it are worth pinning in a test, because each one is a complaint
+        // the owner made out loud and each one drifts back silently.
+        private static void BasicIsBuiltToTheScale()
+        {
+            TestKit.Suite("Basic is built to the layout scale");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Call(f, "LayoutPages");
+                Panel pg = (Panel)F(f, "pageBasic");
+
+                // One accent per page, and it is the primary action. The old
+                // page had Start filled blurple AND the selected pool chip.
+                int accents = 0;
+                ShadButton primary = null;
+                foreach (Control c in pg.Controls)
+                {
+                    ShadButton b = c as ShadButton;
+                    if (b == null) continue;
+                    if (b.Variant == ShadVariant.Primary && b.Height >= Theme.ControlHeight)
+                    {
+                        accents++;
+                        primary = b;
+                    }
+                }
+                TestKit.Eq(accents, 1, "exactly one accent-filled control on Basic");
+                TestKit.Eq(primary.Text, "Сохранить",
+                    "and it is the primary action, which says Save");
+                TestKit.Eq(primary.Height, Theme.ControlHeightLg,
+                    "the one 36 px control on the page");
+
+                // Every pane taller than 80 px says what will appear in it.
+                // An empty black rectangle is not shippable.
+                ShadInput log = (ShadInput)F(f, "inpDecisions");
+                ShadInput pool = (ShadInput)F(f, "inpMessage");
+                TestKit.Ok(log.Height > 80 && pool.Height > 80, "both panes are sized panes");
+                TestKit.Ok(EmptyText(log).Length > 0,
+                    "the empty decision log says what will appear there");
+                TestKit.Ok(EmptyText(log).IndexOf("Старт") >= 0,
+                    "and names the button that makes it appear, got '" + EmptyText(log) + "'");
+                TestKit.Ok(EmptyText(pool).IndexOf("{t}") >= 0,
+                    "the empty pool explains the placeholders, got '" + EmptyText(pool) + "'");
+
+                // Every left edge is the page gutter or the right column.
+                int contentW = Ui.ContentW(pg.ClientSize.Width, false);
+                int colRightX = Ui.ColRightX(contentW);
+                foreach (Control c in pg.Controls)
+                {
+                    if (c is ShadScroll) continue;
+                    bool ok = c.Left == Ui.PageX
+                           || c.Left == colRightX
+                           || c.Left == Ui.IndentX
+                           || c.Left == Ui.PageX + Ui.CheckTextStart   // a description
+                           || c.Right == Ui.PageX + contentW          // packed right
+                           || c is ShadButton                          // text-sized row
+                           || c is HelpBadge;                          // after its caption
+                    TestKit.Ok(ok, "left edge of " + c.GetType().Name + " is " + c.Left);
+                }
+
+                // And the page ends on the budget: nothing slides out of view,
+                // because Basic carries a primary action and may not scroll.
+                int lowest = 0;
+                foreach (Control c in pg.Controls)
+                    if (!(c is ShadScroll) && c.Bottom > lowest) lowest = c.Bottom;
+                TestKit.Ok(lowest <= Ui.ContentBudget,
+                    "Basic lands on the budget, lowest " + lowest + " of " + Ui.ContentBudget);
+                TestKit.Ok(!pg.AutoScroll, "and it does not scroll");
+            }
+            finally { f.Dispose(); }
+        }
+
+        private static string EmptyText(ShadInput pane)
+        {
+            foreach (Control c in pane.Controls)
+            {
+                Label l = c as Label;
+                if (l != null) return l.Text;
+            }
+            return "";
         }
 
         private static Panel adv0(Form f) { return (Panel)F(f, "pageAdvanced"); }
@@ -1518,7 +1621,8 @@ namespace PoeChatMacro
 
                 Panel adv = (Panel)F(f, "pageAdvanced");
                 TestKit.Ok(adv.Controls.Contains(box), "it sits on the Advanced page");
-                TestKit.Ok(adv.AutoScroll, "which scrolls, because it no longer fits a screen");
+                TestKit.Ok(F(f, "advScroll") != null,
+                    "which scrolls, on the themed bar, because it no longer fits a screen");
 
                 // No token: the button says so and never touches the network.
                 Call(f, "FindTgChat");
@@ -1584,7 +1688,7 @@ namespace PoeChatMacro
                 SetF(f, "engine", e);
 
                 Call(f, "RefreshDecisionPane");
-                TestKit.Ok(lbl.Text.StartsWith("running 1:0"),
+                TestKit.Ok(lbl.Text.StartsWith("идёт 1:0"),
                     "a started run reads as a running clock, got '" + lbl.Text + "'");
 
                 // Stop freezes it and puts the ticker away.
@@ -1594,7 +1698,7 @@ namespace PoeChatMacro
                     null, new Type[] { typeof(string) }, null)
                     .Invoke(f, new object[] { "Stopped." });
                 TestKit.Ok(!t.Enabled, "Stop stops the ticker");
-                TestKit.Ok(lbl.Text.StartsWith("stopped at 1:0"),
+                TestKit.Ok(lbl.Text.StartsWith("остановлен 1:0"),
                     "and the number freezes where it stood, got '" + lbl.Text + "'");
 
                 string frozen = lbl.Text;

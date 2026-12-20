@@ -1379,8 +1379,367 @@ namespace PoeChatMacro
         }
     }
 
+    // ------------------------------------------------------------- scrollbar
+
+    // A hand-drawn vertical scrollbar for a page that does NOT use AutoScroll.
+    //
+    // Why it exists: a Panel with AutoScroll = true gets the native Win32 bars,
+    // which are light grey on a #0a0a0a page and read as a scar down the side of
+    // the window (plus a second one along the bottom as soon as the content is a
+    // pixel wider than the client area). There is no way to theme them, so the
+    // page keeps AutoScroll = false and this control moves the content instead.
+    //
+    // Scrolling is applied as a DELTA to every child's Top, not by rewriting
+    // absolute coordinates - the page's own layout code keeps setting absolute,
+    // unscrolled y values, and `applied` is what reconciles the two:
+    //   offset  - where the owner wants to be, in content pixels;
+    //   applied - how much of that is already baked into the children's Top.
+    // Recompute keeps a scroll position across a content-height change;
+    // AfterLayout is what a page calls when it has just re-laid its children out
+    // at their unscrolled coordinates, which resets `applied` to zero.
+    internal sealed class ShadScroll : Control
+    {
+        // The column the bar owns. ContentW on a scrolling page loses exactly
+        // this much, which is the only reason a horizontal bar can never appear:
+        // the content is never wider than the client area and no native bar is
+        // ever created in the first place.
+        public const int ColumnW = 20;
+        public const int ThumbW = 6;
+        public const int ThumbMinH = 24;
+        public const int TrackPad = 4;        // dead space above and below the track
+        public const int WheelStep = 48;      // one notch = three 16 px steps
+
+        // ---- arithmetic, pure and static so it is testable without a desktop ----
+
+        public static int MaxOffset(int contentH, int viewH)
+        {
+            int m = contentH - viewH;
+            return m > 0 ? m : 0;
+        }
+
+        public static bool Needed(int contentH, int viewH)
+        {
+            return viewH > 0 && contentH > viewH;
+        }
+
+        public static int ClampOffset(int offset, int contentH, int viewH)
+        {
+            int max = MaxOffset(contentH, viewH);
+            if (offset < 0) return 0;
+            return offset > max ? max : offset;
+        }
+
+        public static int TrackHeight(int barH)
+        {
+            int t = barH - 2 * TrackPad;
+            return t > 0 ? t : 0;
+        }
+
+        public static int ThumbHeight(int trackH, int contentH, int viewH)
+        {
+            if (trackH <= 0 || !Needed(contentH, viewH)) return 0;
+            long h = (long)trackH * viewH / contentH;
+            if (h < ThumbMinH) h = ThumbMinH;
+            if (h > trackH) h = trackH;
+            return (int)h;
+        }
+
+        public static int ThumbTop(int trackH, int contentH, int viewH, int offset)
+        {
+            int thumb = ThumbHeight(trackH, contentH, viewH);
+            int max = MaxOffset(contentH, viewH);
+            int travel = trackH - thumb;
+            if (thumb <= 0 || travel <= 0 || max <= 0) return 0;
+            return (int)((long)travel * ClampOffset(offset, contentH, viewH) / max);
+        }
+
+        public static int OffsetFromThumbTop(int trackH, int contentH, int viewH, int thumbTop)
+        {
+            int thumb = ThumbHeight(trackH, contentH, viewH);
+            int travel = trackH - thumb;
+            int max = MaxOffset(contentH, viewH);
+            if (thumb <= 0 || travel <= 0 || max <= 0) return 0;
+            if (thumbTop < 0) thumbTop = 0;
+            if (thumbTop > travel) thumbTop = travel;
+            return ClampOffset((int)((long)max * thumbTop / travel), contentH, viewH);
+        }
+
+        // A page jump keeps one control of overlap so the eye has an anchor.
+        public static int PageStep(int viewH)
+        {
+            int s = viewH - Theme.ControlHeight;
+            return s > WheelStep ? s : WheelStep;
+        }
+
+        // WinForms hands out e.Delta in multiples of 120, and it is positive
+        // when the wheel goes away from the user, i.e. the content goes UP.
+        public static int WheelOffset(int offset, int wheelDelta, int contentH, int viewH)
+        {
+            int notches = wheelDelta / 120;
+            if (notches == 0 && wheelDelta != 0) notches = wheelDelta > 0 ? 1 : -1;
+            return ClampOffset(offset - notches * WheelStep, contentH, viewH);
+        }
+
+        // ---- instance ----
+
+        private readonly Panel page;
+        private int contentHeight;
+        private int offset;
+        private int applied;
+        private bool hover;
+        private bool dragging;
+        private int dragGrab;              // cursor y inside the thumb when the drag started
+        private WheelFilter filter;
+
+        public ShadScroll(Panel owner)
+        {
+            if (owner == null) throw new ArgumentNullException("owner");
+            page = owner;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                     | ControlStyles.UserPaint | ControlStyles.ResizeRedraw
+                     | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+            BackColor = Color.Transparent;
+            Width = ColumnW;
+            Cursor = Cursors.Default;
+            Visible = false;
+        }
+
+        public int Offset { get { return offset; } }
+        public int ContentHeight { get { return contentHeight; } }
+        public int ViewHeight { get { return page.Height; } }
+
+        /// The page's content height changed; keep the owner where he was reading.
+        public void Recompute(int newContentHeight)
+        {
+            contentHeight = newContentHeight > 0 ? newContentHeight : 0;
+            Place();
+            Apply(ClampOffset(offset, contentHeight, ViewHeight));
+            Invalidate();
+        }
+
+        public void Recompute() { Recompute(contentHeight); }
+
+        /// The page has just re-laid its children out at unscrolled coordinates,
+        /// so nothing of the current offset is baked in any more.
+        public void AfterLayout(int newContentHeight)
+        {
+            applied = 0;
+            Recompute(newContentHeight);
+        }
+
+        public void ScrollTo(int newOffset)
+        {
+            Apply(ClampOffset(newOffset, contentHeight, ViewHeight));
+            Invalidate();
+        }
+
+        public void ScrollBy(int dy) { ScrollTo(offset + dy); }
+        public void ScrollToTop() { ScrollTo(0); }
+
+        public void HandleWheel(int wheelDelta)
+        {
+            ScrollTo(WheelOffset(offset, wheelDelta, contentHeight, ViewHeight));
+        }
+
+        public bool HandleKey(Keys key)
+        {
+            if (!Needed(contentHeight, ViewHeight)) return false;
+            switch (key)
+            {
+                case Keys.PageDown: ScrollBy(PageStep(ViewHeight)); return true;
+                case Keys.PageUp: ScrollBy(-PageStep(ViewHeight)); return true;
+                case Keys.Home: ScrollTo(0); return true;
+                case Keys.End: ScrollTo(MaxOffset(contentHeight, ViewHeight)); return true;
+                case Keys.Down: ScrollBy(WheelStep / 3); return true;
+                case Keys.Up: ScrollBy(-WheelStep / 3); return true;
+            }
+            return false;
+        }
+
+        // Sits in the reserved column at the right edge, full page height.
+        private void Place()
+        {
+            bool need = Needed(contentHeight, ViewHeight);
+            int x = page.Width - Ui.PageX - ColumnW;
+            if (Left != x || Top != 0 || Height != page.Height)
+            {
+                Location = new Point(x, 0);
+                Size = new Size(ColumnW, page.Height);
+            }
+            if (Visible != need) Visible = need;
+            if (need) BringToFront();
+        }
+
+        // The one place children move. Everything else goes through here.
+        private void Apply(int wanted)
+        {
+            offset = wanted;
+            int delta = offset - applied;
+            if (delta == 0) return;
+            page.SuspendLayout();
+            for (int i = 0; i < page.Controls.Count; i++)
+            {
+                Control c = page.Controls[i];
+                if (c == this) continue;
+                c.Top -= delta;
+            }
+            page.ResumeLayout(false);
+            applied = offset;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (filter == null)
+            {
+                filter = new WheelFilter(this);
+                Application.AddMessageFilter(filter);
+            }
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (filter != null) { Application.RemoveMessageFilter(filter); filter = null; }
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (filter != null) { Application.RemoveMessageFilter(filter); filter = null; }
+            base.Dispose(disposing);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            switch (keyData)
+            {
+                case Keys.PageUp: case Keys.PageDown: case Keys.Home:
+                case Keys.End: case Keys.Up: case Keys.Down: return true;
+            }
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (HandleKey(e.KeyCode)) e.Handled = true;
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            int trackH = TrackHeight(Height);
+            int thumb = ThumbHeight(trackH, contentHeight, ViewHeight);
+            int top = TrackPad + ThumbTop(trackH, contentHeight, ViewHeight, offset);
+            if (thumb <= 0) { base.OnMouseDown(e); return; }
+
+            if (e.Y >= top && e.Y < top + thumb)
+            {
+                dragging = true;
+                dragGrab = e.Y - top;
+                Capture = true;
+            }
+            else
+            {
+                // Clicking the empty track pages towards the click.
+                ScrollBy(e.Y < top ? -PageStep(ViewHeight) : PageStep(ViewHeight));
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (dragging)
+            {
+                int trackH = TrackHeight(Height);
+                ScrollTo(OffsetFromThumbTop(trackH, contentHeight, ViewHeight,
+                                            e.Y - TrackPad - dragGrab));
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (dragging) { dragging = false; Capture = false; Invalidate(); }
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            HandleWheel(e.Delta);
+            base.OnMouseWheel(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            int trackH = TrackHeight(Height);
+            int thumb = ThumbHeight(trackH, contentHeight, ViewHeight);
+            if (thumb <= 0) return;
+
+            Theme.Smooth(e.Graphics);
+            int x = (Width - ThumbW) / 2;
+            int radius = ThumbW / 2;
+
+            Theme.FillRound(e.Graphics, new Rectangle(x, TrackPad, ThumbW, trackH),
+                            radius, Theme.P.Muted);
+
+            // Three steps, all tokens: quiet at rest, obvious under the cursor.
+            Color fill = dragging ? Theme.P.MutedForeground
+                       : (hover ? Theme.P.Ring : Theme.P.SecondaryHover);
+            int top = TrackPad + ThumbTop(trackH, contentHeight, ViewHeight, offset);
+            Theme.FillRound(e.Graphics, new Rectangle(x, top, ThumbW, thumb), radius, fill);
+        }
+
+        // WinForms sends the wheel to the focused control, so a text box half-way
+        // down the page would eat it. Route every notch that happens over the page
+        // to the bar instead, and only while the page is actually on screen.
+        private sealed class WheelFilter : IMessageFilter
+        {
+            private const int WM_MOUSEWHEEL = 0x020A;
+            private readonly ShadScroll bar;
+
+            public WheelFilter(ShadScroll owner) { bar = owner; }
+
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (m.Msg != WM_MOUSEWHEEL) return false;
+                if (bar.IsDisposed || !bar.Visible) return false;
+                Panel p = bar.page;
+                if (p == null || p.IsDisposed || !p.Visible || !p.IsHandleCreated) return false;
+                if (!p.RectangleToScreen(p.ClientRectangle).Contains(Control.MousePosition)) return false;
+                bar.HandleWheel((short)((m.WParam.ToInt64() >> 16) & 0xffff));
+                return true;
+            }
+        }
+    }
+
     internal static class Ui
     {
+        // The one left edge (docs/FRONTEND.md §1). Named here so a control can
+        // place itself against the page gutter without Program.cs passing it in.
+        public const int PageX = 16;
+
+        // Give a page a themed scrollbar and take the native ones away. Call it
+        // once, after the page exists; call AfterLayout on the returned control
+        // every time the page re-lays its children out.
+        public static ShadScroll Scroll(Panel page)
+        {
+            page.AutoScroll = false;
+            page.HorizontalScroll.Enabled = false;
+            page.HorizontalScroll.Visible = false;
+            page.VerticalScroll.Enabled = false;
+            page.VerticalScroll.Visible = false;
+            var bar = new ShadScroll(page);
+            page.Controls.Add(bar);
+            page.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (bar.HandleKey(e.KeyCode)) e.Handled = true;
+            };
+            return bar;
+        }
+
         public static Label Text(string s, int x, int y, int w, bool muted)
         {
             return new Label
@@ -1448,6 +1807,193 @@ namespace PoeChatMacro
                 ForeColor = Theme.P.MutedForeground,
                 BackColor = Color.Transparent
             };
+        }
+
+        // ================= the layout scale (docs/FRONTEND.md §1) ============
+        // Placement, not palette, so it lives here rather than in Theme.cs.
+        // Every vertical advance and every horizontal gap on a rebuilt page is
+        // one of these values or a formula over them. A page that types a
+        // number instead is how we ended up with nine left edges and eleven
+        // different row steps.
+
+        public const int Gap4 = 4;
+        public const int Gap8 = 8;
+        public const int Gap12 = 12;
+        public const int Gap16 = 16;
+        public const int Gap32 = 32;
+
+        public const int IndentX = PageX + 24;
+        public const int ScrollbarW = ShadScroll.ColumnW;
+
+        // One line box for every font size: 10.5pt Inter has a ~19 px line and
+        // Cyrillic descenders clip at 18.
+        public const int LineH = 20;
+        public const int CheckH = 24;          // minimum hit target anywhere
+
+        public const int SectionHeadStep = LineH + Gap4 + Gap16;                  // 40
+        public const int RowStep = LineH + Gap8 + Theme.ControlHeight + Gap16;    // 76
+        public const int ControlStep = Theme.ControlHeight + Gap16;               // 48
+        public const int CheckStep = CheckH + Gap16;                              // 40
+        public const int SettingStep = CheckH + Gap4 + LineH + Gap16;             // 64
+        public const int ButtonRowStep = Theme.ControlHeightLg + Gap16;           // 52
+        public const int SectionBreak = Gap16;   // on top of the row's own Gap16
+
+        public const int PaneSm = 96;
+        public const int PaneMd = 160;
+        public const int PaneLg = 240;
+
+        public const int CardPad = Gap12;
+        public const int StatusCardH = CardPad + LineH + Gap4 + LineH + CardPad;  // 68
+        public const int ChipH = Theme.ControlHeight;
+        public const int ButtonMinW = 96;
+
+        // The title bar and the tab strip own this band; a page panel starts
+        // under it, and every y inside a Build* method is relative to the page.
+        public const int TabBand = 104;
+        // The shipped window is 681 x 1012, so a page gets this much room.
+        public const int ContentBudget = 1012 - TabBand;                          // 908
+
+        public static int Round4Up(int v) { return (v + 3) / 4 * 4; }
+
+        public static int ContentW(int clientWidth, bool scrolling)
+        {
+            return clientWidth - 2 * PageX - (scrolling ? ScrollbarW : 0);
+        }
+
+        // Integer maths on purpose: half a pixel of column is a defect, and the
+        // left column rounds DOWN so the right one absorbs the remainder.
+        public static int ColW(int contentW) { return ((contentW - Gap16) / 2) / 4 * 4; }
+        public static int ColRightX(int contentW) { return PageX + ColW(contentW) + Gap16; }
+        public static int ColRightW(int contentW) { return contentW - Gap16 - ColW(contentW); }
+
+        public static int ButtonW(string text)
+        {
+            int t = TextRenderer.MeasureText(text, Theme.FontSmMedium).Width + 32;
+            return Round4Up(t < ButtonMinW ? ButtonMinW : t);
+        }
+
+        public static int ChipW(string text)
+        {
+            return Round4Up(TextRenderer.MeasureText(text, Theme.FontSmMedium).Width + 24);
+        }
+
+        // The one pane per page that soaks up the slack, so the page ends
+        // exactly on the budget instead of overflowing it.
+        public static int FillPaneHeight(int y) { return FillPaneHeight(y, ContentBudget); }
+
+        public static int FillPaneHeight(int y, int budget)
+        {
+            int h = budget - Gap16 - y;
+            if (h < 0) h = 0;
+            return h / 4 * 4;
+        }
+
+        // A section head: caption, hairline, and the y the first row starts at.
+        // There is no closing hairline - the break is air, not a second rule.
+        public static int SectionHead(Control parent, string text, int x, int y, int w)
+        {
+            parent.Controls.Add(Small(text, x, y, w, LineH));
+            parent.Controls.Add(new Panel
+            {
+                Location = new Point(x, y + LineH + Gap4),
+                Size = new Size(w, 1),
+                BackColor = Theme.P.Border
+            });
+            return y + SectionHeadStep;
+        }
+
+        // A label that names the control under it. Never beside it: a left
+        // label makes the control's x depend on the length of a Russian string.
+        public static Label RowLabel(string text, int x, int y, int w)
+        {
+            return Text(text, x, y, w, false);
+        }
+
+        public static void Row(Control parent, string label, Control control,
+                               int x, int w, ref int y)
+        {
+            parent.Controls.Add(RowLabel(label, x, y, w));
+            control.SetBounds(x, y + LineH + Gap8, w, Theme.ControlHeight);
+            parent.Controls.Add(control);
+            y += RowStep;
+        }
+
+        public static void CheckRow(Control parent, ShadCheck c, ref int y)
+        {
+            PlaceCheck(parent, c, y);
+            y += CheckStep;
+        }
+
+        // A setting with the one line that says what it does to him. The line
+        // sits at the CAPTION's x, not the glyph's - under the glyph it reads
+        // as a second setting.
+        public static void SettingRow(Control parent, ShadCheck c, string description,
+                                      int contentW, ref int y)
+        {
+            PlaceCheck(parent, c, y);
+            parent.Controls.Add(Small(description, PageX + CheckTextStart,
+                y + CheckH + Gap4, contentW - CheckTextStart, LineH));
+            y += SettingStep;
+        }
+
+        private static void PlaceCheck(Control parent, ShadCheck c, int y)
+        {
+            FitCheck(c);
+            c.SetBounds(PageX, y, c.Width, CheckH);
+            parent.Controls.Add(c);
+        }
+
+        // One row of buttons sharing a vertical centre. Each button is already
+        // sized from its own text; the primary, when it is last, is packed to
+        // the right edge instead of following its neighbour.
+        public static void ButtonRow(Control parent, int contentW, ref int y,
+                                     params ShadButton[] buttons)
+        {
+            int tallest = 0;
+            for (int i = 0; i < buttons.Length; i++)
+                if (buttons[i].Height > tallest) tallest = buttons[i].Height;
+
+            int left = PageX;
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                ShadButton b = buttons[i];
+                bool packRight = i == buttons.Length - 1 && b.Variant == ShadVariant.Primary;
+                int bx = packRight ? PageX + contentW - b.Width : left;
+                b.Location = new Point(bx, y + (tallest - b.Height) / 2);
+                parent.Controls.Add(b);
+                left = bx + b.Width + Gap12;
+            }
+            y += tallest + Gap16;
+        }
+
+        // What a sized pane says while it is empty. EM_SETCUEBANNER does
+        // nothing on a multiline box, so this is a real label laid over the
+        // pane and taken away the moment there is anything to read.
+        public static Label Empty(ShadInput pane, string text)
+        {
+            var lbl = new Label
+            {
+                Text = text,
+                Font = Theme.FontXs,
+                ForeColor = Theme.P.MutedForeground,
+                BackColor = Theme.P.Input,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Cursor = Cursors.IBeam
+            };
+            EventHandler fit = delegate
+            {
+                lbl.SetBounds(Gap12, Gap8,
+                    Math.Max(10, pane.Width - 2 * Gap12),
+                    Math.Max(10, pane.Height - 2 * Gap8));
+            };
+            lbl.Click += delegate { try { pane.Inner.Focus(); } catch { /* cosmetic */ } };
+            pane.Controls.Add(lbl);
+            lbl.BringToFront();
+            fit(null, EventArgs.Empty);
+            pane.Resize += fit;
+            pane.Inner.TextChanged += delegate { lbl.Visible = pane.Inner.TextLength == 0; };
+            lbl.Visible = pane.Inner.TextLength == 0;
+            return lbl;
         }
     }
 }

@@ -319,7 +319,7 @@ Each one is checkable against a screenshot or a grep.
 14. `Card` + border is used only for the status card and for a scrollable content region, maximum two per tab. Settings groups get no fill and no border. A card is never nested in a card.
 15. A chip or tag sizes to its text (§1 width table), next at `prev.Right + Gap4`. No fixed 60/66 pitch that clips names.
 16. Every owner-drawn control paints a disabled state (`Muted` fill, `MutedForeground` text). Locking is a property (`Ui.SetLocked(page, bool)`), never `if (c is ShadCard)` type-sniffing in Program.cs.
-17. `Theme.Font*` are static readonly fields, not properties, and are never read inside `OnPaint` — they currently leak a GDI handle per repaint.
+17. `Theme.Font*` hand out cached instances and are never constructed inside `OnPaint`. (Measured: this is not a GDI handle leak — handle counts end identical over 200,000 repaints — but it was five finalizable objects per repaint and 44% more gen-0 collections. The cache owns them for the life of the process and nothing disposes them.)
 18. Never write a literal colour or `new Font(...)` outside `Theme.cs`. (Already true — keep it true.)
 19. A page's final `y` lands at or under `ContentBudget`. Check it before you build, not after (§0).
 
