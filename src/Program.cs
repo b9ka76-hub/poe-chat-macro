@@ -648,6 +648,7 @@ namespace PoeChatMacro
         private ShadInput inpQueue, inpPending;
         private Label lblCounters;
         private Label lblFill;
+        private Label lblParty;
         // Ticks the run clock under the decision feed. Nothing else in the form
         // needs a timer: everything else is redrawn when a log line arrives, and
         // a clock has to move on its own.
@@ -1161,6 +1162,11 @@ namespace PoeChatMacro
 
             // How long the party took to fill, to the right of the help badge
             // so neither can run over the other.
+            lblParty = Ui.Small("", 370, decTop, 120, 18);
+            lblParty.Font = Theme.FontMono;
+            lblParty.TextAlign = ContentAlignment.TopRight;
+            pg.Controls.Add(lblParty);
+
             lblFill = Ui.Small("", 494, decTop, Math.Max(120, w - 494), 18);
             lblFill.Font = Theme.FontMono;
             lblFill.TextAlign = ContentAlignment.TopRight;
@@ -2848,6 +2854,8 @@ namespace PoeChatMacro
 
             double elapsed = -1.0;
             bool clockFull = false, clockOn = false;
+            int inParty = -1, slots = 0;
+            bool full = false;
             lock (engineLock)
             {
                 if (engine != null)
@@ -2855,7 +2863,26 @@ namespace PoeChatMacro
                     elapsed = engine.Elapsed(DateTime.UtcNow);
                     clockFull = engine.FillSeconds >= 0;
                     clockOn = engine.ClockRunning;
+                    // The screen when it is watching, the arrivals counter when
+                    // it is not: both answer "how many are in the party", and
+                    // one of them is simply better.
+                    inParty = engine.Seen >= 0 ? engine.Seen : engine.Arrived;
+                    slots = engine.Config.Slots;
+                    full = engine.PartyFull;
                 }
+            }
+
+            if (lblParty != null)
+            {
+                string party = inParty < 0 || slots <= 0
+                    ? ""
+                    : (full || inParty >= slots
+                        ? "FULL PARTY"
+                        : "party " + inParty.ToString(CultureInfo.InvariantCulture)
+                            + "/" + slots.ToString(CultureInfo.InvariantCulture));
+                if (lblParty.Text != party) lblParty.Text = party;
+                Color want = full || (slots > 0 && inParty >= slots) ? Theme.P.Success : Theme.P.MutedForeground;
+                if (lblParty.ForeColor != want) lblParty.ForeColor = want;
             }
 
             string health = "Decisions - " + decisions.Health(apiOn);
@@ -3228,7 +3255,13 @@ namespace PoeChatMacro
                 if (chkFollow != null)
                     chkFollow.SetBounds(fillRight - fillW - 8 - chkW, y - 2, chkW, 22);
 
-                int healthW = (chkFollow != null ? chkFollow.Left : fillRight) - 16 - 10;
+                // The party count sits left of the switch: it is the number he
+                // looks at most, so it gets its own place and its own colour.
+                int partyW = 120;
+                int partyRight = chkFollow != null ? chkFollow.Left : fillRight - fillW;
+                if (lblParty != null) lblParty.SetBounds(partyRight - 8 - partyW, y, partyW, 18);
+
+                int healthW = (lblParty != null ? lblParty.Left : fillRight) - 16 - 10;
                 lblHealth.SetBounds(16, y, Math.Max(120, healthW), 18);
                 y += 20;
             }

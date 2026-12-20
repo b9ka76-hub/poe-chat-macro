@@ -303,6 +303,10 @@ do. Somebody leaving does **not** restart it - his call - unless **"Снова
 набирать, если кто-то вышел"** is on, and then the invite budget is set to what
 is actually in the party rather than to what the old counter said.
 
+The Basic tab carries the count where he looks: `party 3/5` next to the clock,
+and **FULL PARTY** in green when the round is done. It reads the screen when the
+screen is watching and the arrivals counter when it is not.
+
 ## Several buyers at once
 
 Whispers are read by a pool of up to ten threads, because the reading is a

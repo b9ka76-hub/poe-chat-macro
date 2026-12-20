@@ -76,6 +76,7 @@ namespace PoeChatMacro
             ProfileIdsDoNotClobberLiveOnes();
             AFailedEditIsTriedAgain();
             ScreenSettingsSurvive();
+            PartyCounterOnBasic();
             TenBuyersAtOnce();
             OnePersonStaysInOrder();
             RowsDoNotCrossOver();
@@ -1390,6 +1391,70 @@ namespace PoeChatMacro
                 SetF(f, "stopPending", true);
                 Call(f, "ResumeMacro", "3 of 5 on screen");
                 TestKit.Ok(!(bool)F(f, "stopPending"), "resuming clears the pending stop");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // He asked for the count where he actually looks - on Basic, next to
+        // the clock - and for it to say FULL PARTY when the round is done.
+        private static void PartyCounterOnBasic()
+        {
+            TestKit.Suite("The party counter on Basic");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Label lbl = (Label)F(f, "lblParty");
+                TestKit.Ok(lbl != null, "the counter exists");
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(lbl.Text, "", "with no engine it says nothing at all");
+
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 5;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                e.NewRound(DateTime.UtcNow);
+                SetF(f, "engine", e);
+
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(lbl.Text, "party 0/5", "an empty party reads as nought of five");
+
+                // The screen reports three.
+                e.SeeParty(3, DateTime.UtcNow);
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(lbl.Text, "party 3/5", "three on screen is three on his screen");
+
+                // And the fifth.
+                e.SeeParty(5, DateTime.UtcNow);
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(lbl.Text, "FULL PARTY", "the fifth says it in words");
+
+                // With no screen watching it falls back to the arrivals count,
+                // which is what everybody who has not calibrated will see.
+                InviteEngine o = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                o.NewRound(DateTime.UtcNow);
+                o.Feed(ChatLog.Parse("@From A: +"), DateTime.UtcNow);
+                o.Feed(ChatLog.Parse(": A has joined the area."), DateTime.UtcNow);
+                SetF(f, "engine", o);
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(lbl.Text, "party 1/5", "one arrival, one in the party");
+
+                // And it has to fit the row it shares with three other things.
+                Call(f, "LayoutPages");
+                ShadCheck follow = (ShadCheck)F(f, "chkFollow");
+                Label fill = (Label)F(f, "lblFill");
+                Label health = (Label)F(f, "lblHealth");
+                TestKit.Ok(!lbl.Bounds.IntersectsWith(follow.Bounds),
+                    "it does not sit on the auto-scroll switch");
+                TestKit.Ok(!lbl.Bounds.IntersectsWith(fill.Bounds),
+                    "nor on the clock");
+                TestKit.Ok(!lbl.Bounds.IntersectsWith(health.Bounds),
+                    "nor on the health line");
+                TestKit.Ok(lbl.Right <= follow.Left && health.Right <= lbl.Left,
+                    "and the row reads left to right: health, party, switch, clock");
             }
             finally { f.Dispose(); }
         }
