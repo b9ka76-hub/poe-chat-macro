@@ -29,6 +29,177 @@ namespace PoeChatMacro
             SmallPartyBeatsADecoy();
             DescribesWhatItSaw();
             NoPartyIsRefused();
+            FourManBothZones();
+            DesktopIsNotAParty();
+        }
+
+        // The four frames that decided the rule, all measured off the owner's
+        // own screen. The two real parties are the SAME four people - once in a
+        // different zone (grey portraits, no health bars) and once in his own
+        // (coloured, with bars) - and the gate that shipped read the first as 4
+        // and the second as 2.
+        //
+        // The numbers below are the edge profile of the portrait band, read off
+        // his captures: rows at y 200/271/341/411, pitch 71.
+        //
+        //   out of zone  6758 / 6723 / 6756 / 6757, band max 6758 at y=200
+        //   in zone      6449 / 6400 / 6446 / 6451, band max 7533 at y=782
+        //
+        // Three of the four out-of-zone numbers and the Edge they produce are
+        // his Describe line verbatim ("max6758 ... ink 6758/6757/6756 ...
+        // edge3716"), which is how this reconstruction was checked: the fixture
+        // reproduces that 3716 exactly. The second row is the one his line does
+        // not name, so it is the ratio measured off the capture, 99.5%.
+        //
+        // In zone the same holds for max7533 and the 6446 at y=341. The 6400 at
+        // y=271 is the one value chosen rather than read: the capture puts it at
+        // 85.1% of the band maximum and the gate sat at 85.0%, so the two are
+        // within measurement error of each other and only the outcome he saw -
+        // two rows at pitch 135 - says which side it fell on. It is set to the
+        // low side, because that is the frame that has to stay fixed.
+        //
+        // y=782 is nowhere near the panel - it is the bottom third of the
+        // screen - and it is what broke the count: against it the four
+        // identical rows measure 85.6/84.9/85.5/85.6 per cent and straddle an
+        // 85% gate, so every second row failed and the search locked 135.
+        // Against the loudest line inside the panel's own span they measure
+        // 99.9/99.2/99.9/100 per cent, which is what identical stone frames
+        // look like.
+        private const int FourTop = 200;
+        private const int FourPitch = 71;
+
+        private static byte[] FourManFrame(bool inZone)
+        {
+            byte[] g = ExactFrame(FrameW, FrameH, FrameBg);
+            int[] tops = inZone ? new int[] { 6449, 6400, 6446, 6451 }
+                                : new int[] { 6758, 6723, 6756, 6757 };
+            for (int i = 0; i < 4; i++)
+                ExactLine(g, FrameW, FrameH, FourTop + FourPitch * i,
+                          MeasuredX0, MeasuredX1, FrameBg, tops[i]);
+
+            // the buff-icon strip, on both frames
+            ExactLine(g, FrameW, FrameH, 14, MeasuredX0, MeasuredX1, FrameBg,
+                      inZone ? 6598 : 6599);
+
+            if (inZone)
+            {
+                // The line that set the band maximum and broke the gate, far
+                // below the panel, plus the health bars inside the stack - the
+                // loudest of them is 5099, well under the portrait frames.
+                ExactLine(g, FrameW, FrameH, 782, MeasuredX0, MeasuredX1, FrameBg, 7533);
+                ExactLine(g, FrameW, FrameH, 261, MeasuredX0, MeasuredX1, FrameBg, 3500);
+                ExactLine(g, FrameW, FrameH, 314, MeasuredX0, MeasuredX1, FrameBg, 5080);
+                ExactLine(g, FrameW, FrameH, 332, MeasuredX0, MeasuredX1, FrameBg, 3500);
+                ExactLine(g, FrameW, FrameH, 384, MeasuredX0, MeasuredX1, FrameBg, 5099);
+                ExactLine(g, FrameW, FrameH, 402, MeasuredX0, MeasuredX1, FrameBg, 4318);
+                ExactLine(g, FrameW, FrameH, 476, MeasuredX0, MeasuredX1, FrameBg, 5065);
+                ExactLine(g, FrameW, FrameH, 853, MeasuredX0, MeasuredX1, FrameBg, 3810);
+            }
+            else
+            {
+                ExactLine(g, FrameW, FrameH, 16, MeasuredX0, MeasuredX1, FrameBg, 2673);
+                ExactLine(g, FrameW, FrameH, 48, MeasuredX0, MeasuredX1, FrameBg, 3772);
+                ExactLine(g, FrameW, FrameH, 258, MeasuredX0, MeasuredX1, FrameBg, 3084);
+                ExactLine(g, FrameW, FrameH, 332, MeasuredX0, MeasuredX1, FrameBg, 2900);
+                ExactLine(g, FrameW, FrameH, 388, MeasuredX0, MeasuredX1, FrameBg, 3079);
+                ExactLine(g, FrameW, FrameH, 402, MeasuredX0, MeasuredX1, FrameBg, 2900);
+                ExactLine(g, FrameW, FrameH, 476, MeasuredX0, MeasuredX1, FrameBg, 4525);
+                ExactLine(g, FrameW, FrameH, 853, MeasuredX0, MeasuredX1, FrameBg, 3957);
+            }
+            return g;
+        }
+
+        private static void FourManBothZones()
+        {
+            TestKit.Suite("Party: the same four people, in zone and out of it");
+
+            for (int k = 0; k < 2; k++)
+            {
+                bool inZone = k == 1;
+                string where = inZone ? "in his own zone, with health bars"
+                                      : "in another zone, grey portraits";
+                byte[] g = FourManFrame(inZone);
+
+                string error;
+                PanelShape s = PartyPanel.Calibrate(g, FrameW, FrameH, out error);
+                TestKit.Ok(error == null, "four people calibrate, " + where
+                    + "   [" + PartyPanel.Describe(g, FrameW, FrameH) + "]");
+                TestKit.Eq(s.Pitch, FourPitch,
+                    "at the pitch the portraits really sit apart, " + where);
+                TestKit.Ok(Math.Abs(s.Y0 - FourTop) <= PartyPanel.TopWindow,
+                    "anchored on the first portrait, " + where);
+
+                bool readable;
+                TestKit.Eq(PartyPanel.Count(g, FrameW, FrameH, s, 5, out readable), 4,
+                    "and four people are counted as four, " + where);
+                TestKit.Ok(readable, "cleanly, " + where);
+            }
+
+            // The exact regression: the in-zone frame used to lock twice the
+            // pitch and report half the party, because it was reading every
+            // second row. Both numbers are pinned, not just the count.
+            string said = PartyPanel.Describe(FourManFrame(true), FrameW, FrameH);
+            TestKit.Ok(said.IndexOf("71 y200 n4") >= 0,
+                "the in-zone frame reads 4 rows at pitch 71, not 2 at 135   [" + said + "]");
+            TestKit.Ok(said.IndexOf("max7533") >= 0,
+                "with the band maximum still set by the line at y=782, as measured");
+
+            // And the margins, as numbers, so a later tweak to PanelPercent has
+            // to argue with them. Against the whole band the in-zone party is
+            // 85% - on the gate - and against its own span it is 99%.
+            TestKit.Eq(6400 * 100 / 7533, 84,
+                "measured: the in-zone party sits ON the old band-maximum gate");
+            TestKit.Eq(6400 * 100 / 6451, 99,
+                "and 99% of the loudest line inside the panel's own span");
+            TestKit.Eq(6723 * 100 / 6758, 99,
+                "the out-of-zone party likewise");
+            TestKit.Eq(2976 * 100 / 3960, 75,
+                "while the empty hideout's phantom run is 75% of its own span");
+            TestKit.Ok(99 - PartyPanel.PanelPercent >= 10
+                    && PartyPanel.PanelPercent - 75 >= 10,
+                "which leaves at least 10 points of headroom on both sides of the gate");
+        }
+
+        // Two further captures of the owner's plain Windows desktop, no game on
+        // screen. Their winning phantom runs measured 54.6% and 63.8% of the
+        // band maximum at the weakest row; against their own span they could be
+        // anything, so they are built here at the worst case - rows identical
+        // to each other, which the span gate cannot tell from a panel. They are
+        // what the band floor is for, and the only thing it is for.
+        private static byte[] DesktopFrame(int rowInk)
+        {
+            byte[] g = ExactFrame(FrameW, FrameH, FrameBg);
+            ExactLine(g, FrameW, FrameH, 60, MeasuredX0, MeasuredX1, FrameBg, 6000);
+            ExactLine(g, FrameW, FrameH, 500, MeasuredX0, MeasuredX1, FrameBg, rowInk);
+            ExactLine(g, FrameW, FrameH, 548, MeasuredX0, MeasuredX1, FrameBg, 1500);
+            ExactLine(g, FrameW, FrameH, 560, MeasuredX0, MeasuredX1, FrameBg, rowInk);
+            ExactLine(g, FrameW, FrameH, 608, MeasuredX0, MeasuredX1, FrameBg, 1500);
+            return g;
+        }
+
+        private static void DesktopIsNotAParty()
+        {
+            TestKit.Suite("Party: a desktop with no game on it is not a party");
+
+            int[] inks = new int[] { 3276, 3828 };      // 54.6% and 63.8% of 6000
+            for (int i = 0; i < inks.Length; i++)
+            {
+                byte[] g = DesktopFrame(inks[i]);
+                string error;
+                PanelShape s = PartyPanel.Calibrate(g, FrameW, FrameH, out error);
+                TestKit.Ok(error != null, "a desktop capture at " + inks[i]
+                    + " is refused   [" + PartyPanel.Describe(g, FrameW, FrameH) + "]");
+                TestKit.Ok(error != null && error.IndexOf("панел") >= 0,
+                    "and says the panel is not there, got '" + error + "'");
+                TestKit.Eq(s.Pitch, 0, "and comes back zeroed");
+                TestKit.Ok(inks[i] * 100 / 6000 < PartyPanel.PanelFloorPercent,
+                    "because its loudest phantom row is under the band floor");
+            }
+
+            // The floor must not be reachable by the real parties: the weakest
+            // row of the dimmer one is 85% of its band maximum.
+            TestKit.Ok(6400 * 100 / 7533 > PartyPanel.PanelFloorPercent,
+                "while the in-zone party clears the floor with room to spare");
         }
 
         // The frame the owner photographed while ALONE in his hideout, read off
