@@ -1347,7 +1347,7 @@ namespace PoeChatMacro
             pg.Controls.Add(Ui.Small("Шаги и паузы  (текст|мс)", AdvPadX, y + 2, 300, 18));
             y += 24;
 
-            inpSteps = new ShadInput(true) { Location = new Point(AdvPadX, y), Size = new Size(w, 74) };
+            inpSteps = new ShadInput(true, true) { Location = new Point(AdvPadX, y), Size = new Size(w, 74) };
             inpSteps.Text = cfg.Steps;
             pg.Controls.Add(inpSteps);
             y += 86;
@@ -1966,7 +1966,7 @@ namespace PoeChatMacro
             btnTemplate.Click += delegate { FillMacroTemplate(); };
             pg.Controls.Add(btnTemplate);
 
-            inpMacroSteps = new ShadInput(true) { Location = new Point(16, 146), Size = new Size(w, 170) };
+            inpMacroSteps = new ShadInput(true, true) { Location = new Point(16, 146), Size = new Size(w, 170) };
             inpMacroSteps.Text = CurrentVariant().Steps;
             inpMacroSteps.Inner.TextChanged += delegate
             {
@@ -2346,11 +2346,10 @@ namespace PoeChatMacro
         // clipped at the right edge. The wheel still scrolls it vertically.
         private static ShadInput MonoPane(int x, int y, int w, int h)
         {
-            var pane = new ShadInput(true) { Location = new Point(x, y), Size = new Size(w, h) };
+            var pane = new ShadInput(true, true) { Location = new Point(x, y), Size = new Size(w, h) };
             pane.Inner.ReadOnly = true;
             pane.Inner.ScrollBars = ScrollBars.None;
             pane.Inner.WordWrap = false;
-            pane.Inner.Font = Theme.FontMono;
             return pane;
         }
 

@@ -125,8 +125,18 @@ namespace PoeChatMacro
         public readonly TextBox Inner = new TextBox();
         private bool focused;
 
-        public ShadInput(bool multiline)
+        // Whether the content is code is NOT the same question as whether the box is
+        // multiline. The multiline flag used to decide both, so the message pool - a
+        // paragraph of Russian sales copy - rendered in a monospace face and read
+        // badly. Monospace is now opt-in, for the fields that are genuinely columnar
+        // or command-shaped (step/delay editor, the decision log).
+        public readonly bool Monospace;
+
+        public ShadInput(bool multiline) : this(multiline, false) { }
+
+        public ShadInput(bool multiline, bool monospace)
         {
+            Monospace = monospace;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                      | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Color.Transparent;
@@ -135,7 +145,7 @@ namespace PoeChatMacro
             Inner.Multiline = multiline;
             Inner.ScrollBars = ScrollBars.None;   // native scrollbar renders light on a dark card
             Inner.WordWrap = multiline;
-            Inner.Font = multiline ? Theme.FontMono : Theme.FontSm;
+            Inner.Font = monospace ? Theme.FontMono : Theme.FontSm;
             Inner.BackColor = Theme.P.Input;
             Inner.ForeColor = Theme.P.Foreground;
             Inner.GotFocus += delegate { focused = true; Invalidate(); };

@@ -129,8 +129,36 @@ namespace PoeChatMacro
 
         private static readonly string Body = Register();
         private static string bodyMedium = "Segoe UI";
+        private static FontStyle bodyMediumStyle = FontStyle.Bold;
         private static string bodySemi = "Segoe UI";
+        private static FontStyle bodySemiStyle = FontStyle.Bold;
         private static string mono = "Consolas";
+
+        // Asking for a weight by FAMILY NAME ("Geist Medium") silently hands back the
+        // plain weight when that family is not installed, so emphasis just vanishes.
+        // Pick the first installed weight family; if none is there, say the weight with
+        // FontStyle.Bold on the family we do have. Pure and static so it is testable
+        // without uninstalling fonts: `have` is the family probe.
+        public static void ResolveWeight(string[] candidates, string fallback,
+                                         Func<string, bool> have,
+                                         out string family, out FontStyle style)
+        {
+            if (candidates != null)
+            {
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    if (candidates[i] == null || candidates[i].Length == 0) continue;
+                    if (have(candidates[i]))
+                    {
+                        family = candidates[i];
+                        style = FontStyle.Regular;   // the family IS the weight
+                        return;
+                    }
+                }
+            }
+            family = fallback;
+            style = FontStyle.Bold;                  // explicit, visible fallback
+        }
 
         private static string Register()
         {
@@ -146,14 +174,20 @@ namespace PoeChatMacro
             }
             catch { /* fall back to system fonts */ }
 
-            bodyMedium = Have("Geist Medium") ? "Geist Medium" : Have("Inter Medium") ? "Inter Medium"
-                       : Have("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
-            bodySemi = Have("Geist SemiBold") ? "Geist SemiBold" : Have("Inter SemiBold") ? "Inter SemiBold"
-                     : Have("Segoe UI Variable Display Semib") ? "Segoe UI Variable Display Semib" : "Segoe UI";
+            string body = Have("Geist") ? "Geist" : Have("Inter") ? "Inter"
+                        : Have("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+
+            // Only real weight families go in these lists. "Segoe UI Variable Text" is a
+            // regular weight, so using it as "medium" is the very collapse we are fixing.
+            Func<string, bool> have = Have;
+            ResolveWeight(new[] { "Geist Medium", "Inter Medium" }, body, have,
+                          out bodyMedium, out bodyMediumStyle);
+            ResolveWeight(new[] { "Geist SemiBold", "Inter SemiBold", "Segoe UI Variable Display Semib" },
+                          body, have, out bodySemi, out bodySemiStyle);
+
             mono = Have("Geist Mono") ? "Geist Mono" : Have("JetBrains Mono") ? "JetBrains Mono" : "Consolas";
 
-            return Have("Geist") ? "Geist" : Have("Inter") ? "Inter"
-                 : Have("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+            return body;
         }
 
         private static bool Have(string name)
@@ -167,11 +201,41 @@ namespace PoeChatMacro
         }
 
         // text sm = 14px, text xs = 12px. WinForms wants points: px * 72 / 96.
-        public static Font FontSm { get { return new Font(Body, 10.5f, FontStyle.Regular, GraphicsUnit.Point); } }
-        public static Font FontSmMedium { get { return new Font(bodyMedium, 10.5f, FontStyle.Regular, GraphicsUnit.Point); } }
-        public static Font FontXs { get { return new Font(Body, 9f, FontStyle.Regular, GraphicsUnit.Point); } }
-        public static Font FontTitle { get { return new Font(bodySemi, 12f, FontStyle.Regular, GraphicsUnit.Point); } }
-        public static Font FontMono { get { return new Font(mono, 9.5f, FontStyle.Regular, GraphicsUnit.Point); } }
+        //
+        // These are CACHED, created once and handed out by reference. They used to
+        // return `new Font(...)` per access, and OnPaint reads them on every repaint -
+        // one leaked GDI font handle per repaint, in an app left running all day.
+        //
+        // Lifetime rules, which the rest of the drawing layer must respect:
+        //   * the cache owns them for the life of the process and NEVER disposes them;
+        //   * no control may dispose a font it got from here (WinForms' own
+        //     Control.Dispose does not touch Control.Font, so assigning one is safe);
+        //   * they do not depend on the palette, so a Light/Dark switch leaves them
+        //     untouched - a rebuilt UI gets the same live instances, never a disposed one.
+        // Lazy, not static readonly: the family names are only known after Register().
+        // UI thread only; a race would at worst build one extra font, never a dead one.
+        private static Font fontSm, fontSmMedium, fontXs, fontTitle, fontMono;
+
+        public static Font FontSm
+        {
+            get { return fontSm ?? (fontSm = new Font(Body, 10.5f, FontStyle.Regular, GraphicsUnit.Point)); }
+        }
+        public static Font FontSmMedium
+        {
+            get { return fontSmMedium ?? (fontSmMedium = new Font(bodyMedium, 10.5f, bodyMediumStyle, GraphicsUnit.Point)); }
+        }
+        public static Font FontXs
+        {
+            get { return fontXs ?? (fontXs = new Font(Body, 9f, FontStyle.Regular, GraphicsUnit.Point)); }
+        }
+        public static Font FontTitle
+        {
+            get { return fontTitle ?? (fontTitle = new Font(bodySemi, 12f, bodySemiStyle, GraphicsUnit.Point)); }
+        }
+        public static Font FontMono
+        {
+            get { return fontMono ?? (fontMono = new Font(mono, 9.5f, FontStyle.Regular, GraphicsUnit.Point)); }
+        }
 
         public static GraphicsPath RoundRect(Rectangle r, int radius)
         {
