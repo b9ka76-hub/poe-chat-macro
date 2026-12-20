@@ -84,6 +84,7 @@ namespace PoeChatMacro
             TheWatcherThreadKeepsOffTheUi();
             ASecondRoundHearsFromTheScreen();
             ThePanelShapeIsOnlyReadUnderItsLock();
+            OldProfilesStayOff();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -2421,6 +2422,81 @@ namespace PoeChatMacro
             other.Add(new InviteAction(ActionKind.Invite, "Zonnicc", "/invite Zonnicc"));
             TestKit.Eq(MainForm.DescribeActions(w, other, 2, 5, false), "ignore",
                 "somebody else's invite is not this whisper's action");
+        }
+    
+
+        // ---------------------------------------------------------------
+        // Task 4. The first time the program will move his mouse, so the
+        // switch that allows it has to be OFF on every profile that predates
+        // it, and the key it presses has to be the one the game ships with
+        // when he has never typed one. Both are zero values on purpose.
+        // ---------------------------------------------------------------
+        private static void OldProfilesStayOff()
+        {
+            TestKit.Suite("Invite back: an old profile stays off");
+
+            string old = "{\"ActivePreset\":0,\"DarkTheme\":true,\"MaxTrade\":10,"
+                + "\"Message\":\"old profile\",\"Steps\":\"{cmd} {t}|1000\"}";
+            Settings loaded;
+            using (var ms = new MemoryStream(new System.Text.UTF8Encoding(false).GetBytes(old)))
+            {
+                loaded = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(ms);
+            }
+
+            TestKit.Eq(loaded.InviteBackOn, false, "inviting back is off before he turns it on");
+            TestKit.Eq(loaded.SocialKey, null, "and no Social key was ever written");
+            TestKit.Eq(loaded.StencilNotice, null, "and no notice was ever harvested");
+
+            loaded.NormalisePool();
+
+            TestKit.Eq(loaded.InviteBackOn, false, "normalising does not switch it on");
+            TestKit.Eq(loaded.SocialKey, "", "the Social key normalises to empty");
+            TestKit.Eq(loaded.StencilNotice, "", "and so does the notice");
+
+            // Empty is read as J - the program never has to store the default,
+            // which is what makes "" a safe zero value in the first place.
+            TestKit.Eq(InviteBack.ScanForKey(loaded.SocialKey), 0x24,
+                "and the program reads an empty key as J");
+
+            // A fresh install is in exactly the same place.
+            Settings fresh = new Settings();
+            fresh.NormalisePool();
+            TestKit.Eq(fresh.InviteBackOn, false, "a fresh install is off too");
+            TestKit.Eq(InviteBack.ScanForKey(fresh.SocialKey), 0x24, "and reads J");
+
+            // And the switch round-trips through the theme switch like every
+            // other setting, or it would silently reset itself.
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+
+                ShadCheck box = (ShadCheck)F(f, "chkInviteBack");
+                TestKit.Ok(box != null, "the switch is on the Advanced page");
+                TestKit.Ok(box != null && !box.Checked, "and it is off when he opens it");
+
+                ShadInput key = (ShadInput)F(f, "inpSocialKey");
+                TestKit.Ok(key != null, "the Social key box is next to it");
+
+                SetF(f, "inviteBackOn", true);
+                SetF(f, "socialKey", "k");
+                SetF(f, "stencilNotice", "9x1:AAAAAAAAAA==");
+
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.InviteBackOn, true, "CaptureSettings keeps InviteBackOn");
+                TestKit.Eq(snap.SocialKey, "k", "CaptureSettings keeps SocialKey");
+                TestKit.Eq(snap.StencilNotice, "9x1:AAAAAAAAAA==",
+                    "CaptureSettings keeps the harvested notice");
+
+                Call(f, "BuildUi", snap);
+                TestKit.Eq(F(f, "inviteBackOn"), true, "BuildUi restores inviteBackOn");
+                TestKit.Eq(F(f, "socialKey"), "k", "BuildUi restores socialKey");
+                TestKit.Eq(F(f, "stencilNotice"), "9x1:AAAAAAAAAA==",
+                    "BuildUi restores the notice");
+                TestKit.Ok(((ShadCheck)F(f, "chkInviteBack")).Checked,
+                    "and the rebuilt switch shows it on");
+            }
+            finally { if (f != null) f.Dispose(); }
         }
     }
 }

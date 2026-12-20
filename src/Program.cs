@@ -253,6 +253,14 @@ namespace PoeChatMacro
         [DataMember] public int ScreenEdge;
         [DataMember] public bool ResumeOnLeave;
 
+        // Inviting back the people who invite us. Off, no key and no harvested
+        // notice is exactly what an old profile deserialises to, and that is
+        // the off state: the program has never moved his mouse before, so the
+        // zero value has to be "do not".
+        [DataMember] public bool InviteBackOn;
+        [DataMember] public string SocialKey = "";      // "" means J
+        [DataMember] public string StencilNotice = "";  // "" means not harvested
+
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
 
@@ -265,6 +273,8 @@ namespace PoeChatMacro
             if (IgnoreList == null) IgnoreList = "";
             if (TgToken == null) TgToken = "";
             if (TgChat == null) TgChat = "";
+            if (SocialKey == null) SocialKey = "";
+            if (StencilNotice == null) StencilNotice = "";
             if (ApiKey == null) ApiKey = "";
             if (string.IsNullOrEmpty(ApiModel)) ApiModel = DefaultApiModel;
             if (AskPriceDiv <= 0) AskPriceDiv = Classifier.OwnerPriceDiv;
@@ -558,7 +568,7 @@ namespace PoeChatMacro
         // The Advanced page is now a page of sections, taller than any screen
         // it opens on: the window takes the whole working area and the rest is
         // reached by the wheel (the panel has AutoScroll).
-        private const int AdvancedHeight = 1032;
+        private const int AdvancedHeight = 1136;
 
         // ---- the Advanced page grid ----
         // The wandering rhythm was the bug: one caption column, one control
@@ -606,6 +616,9 @@ namespace PoeChatMacro
         private string tgToken = "";
         private string tgChat = "";
         private bool screenOn;
+        private bool inviteBackOn;
+        private string socialKey = "";
+        private string stencilNotice = "";
         private bool resumeOnLeave;
         // Written on the UI thread (a calibration, a profile load) and read
         // on the watcher thread every two seconds. A five-field struct is not
@@ -675,6 +688,8 @@ namespace PoeChatMacro
         private ShadCheck chkGameFull;
         private ShadCheck chkScreen;
         private ShadCheck chkResume;
+        private ShadCheck chkInviteBack;
+        private ShadInput inpSocialKey;
         private Label lblScreen;
         private ShadCheck chkTg;
         private ShadInput inpTgToken;
@@ -1531,6 +1546,48 @@ namespace PoeChatMacro
                 + "уход из пати в логе чата не виден.");
 
             y += AdvCheckStep;
+
+            // ---- inviting back the people who invite us ----
+            //
+            // The one switch in this program that makes it move the mouse, so
+            // it sits under ПАТИ with the rest of the party rules and it is
+            // off until he turns it on.
+            chkInviteBack = new ShadCheck
+            {
+                Text = "Звать в ответ тех, кто зовёт меня",
+                Location = new Point(AdvPadX, y + 4),
+                Checked = inviteBackOn
+            };
+            Ui.FitCheck(chkInviteBack);
+            chkInviteBack.CheckedChanged += delegate { inviteBackOn = chkInviteBack.Checked; };
+            pg.Controls.Add(chkInviteBack);
+
+            y += AdvCheckStep;
+
+            pg.Controls.Add(Ui.Text("Клавиша соц. панели", AdvPadX, y + 6,
+                AdvColX - AdvPadX - 8, true));
+            inpSocialKey = new ShadInput(false)
+            {
+                Location = new Point(AdvColX, y),
+                Size = new Size(60, Theme.ControlHeight),
+                Text = socialKey
+            };
+            inpSocialKey.TextChanged += delegate { socialKey = inpSocialKey.Text; };
+            pg.Controls.Add(inpSocialKey);
+
+            y += 36;
+
+            var btnCalInv = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Калибровать приглашения",
+                Location = new Point(AdvPadX + 26, y),
+                Size = new Size(200, Theme.ControlHeight)
+            };
+            btnCalInv.Click += delegate { CalibrateInvites(); };
+            pg.Controls.Add(btnCalInv);
+
+            y += 38;
 
             // ---- ТЕЛЕГРАМ ----
             y = Ui.Section(pg, "ТЕЛЕГРАМ", AdvPadX, y + AdvSectionGap, w);
@@ -4505,6 +4562,109 @@ namespace PoeChatMacro
             SaveQuietly();
         }
 
+
+        // ---- learning the invite notification -----------------------------
+        //
+        // The notification sits in the top-right band, above the minimap, and
+        // notices stack there - so where it lands depends on what else just
+        // happened. Nothing can be baked for it. The button below is pressed
+        // twice: once with no invite on screen, which remembers the band, and
+        // once with an invite up, which diffs the two and keeps what appeared.
+        //
+        // The baseline is deliberately NOT saved to the profile: a background
+        // from last week is a background of another zone, another time of day
+        // and another notice stack. One press to take it costs him nothing.
+        private const int NoticeBandW = 560;
+        private const int NoticeBandH = 320;
+
+        private byte[] noticeBaseline;
+        private int noticeBaseW, noticeBaseH;
+        private int invCalPresses;
+
+        // The right-hand band, in screen pixels. Taken from the real screen
+        // size rather than 1920 so another monitor samples its own corner.
+        private bool NoticeBand(out int x, out int y, out int w, out int h)
+        {
+            int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
+            w = NoticeBandW;
+            h = NoticeBandH;
+            x = sw - w;
+            y = 0;
+            if (sw <= 0 || sh <= 0 || x < 0) { x = 0; y = 0; w = 0; h = 0; return false; }
+            if (h > sh) h = sh;
+            return true;
+        }
+
+        private void CalibrateInvites()
+        {
+            invCalPresses++;
+            string tag = " #" + invCalPresses;
+
+            int bx, by, bw, bh;
+            if (!NoticeBand(out bx, out by, out bw, out bh))
+            {
+                SayScreen("не видно экрана" + tag);
+                return;
+            }
+
+            int w, h;
+            string error;
+            byte[] grey = ScreenGrab.GreyStrip(bx, by, bw, bh, out w, out h, out error);
+            if (grey == null)
+            {
+                string dead = "не вышло снять экран: " + error + tag;
+                SayScreen(dead);
+                LogGameSaid("invite-back", "calibrate" + tag + ": " + dead);
+                return;
+            }
+
+            if (noticeBaseline == null || noticeBaseW != w || noticeBaseH != h)
+            {
+                noticeBaseline = grey;
+                noticeBaseW = w;
+                noticeBaseH = h;
+                string said = "запомнил фон " + w + "x" + h
+                    + ". Теперь пусть кто-нибудь позовёт тебя в пати - и нажми ещё раз"
+                    + tag;
+                SayScreen(said);
+                LogGameSaid("invite-back", "calibrate" + tag + ": baseline taken");
+                return;
+            }
+
+            Stencil got = InviteBack.Harvest(noticeBaseline, grey, w, h,
+                InviteBack.NoticeChange, out error);
+            if (got.W == 0)
+            {
+                // The baseline is kept: he can press again with the invite up
+                // without re-taking the background.
+                string refused = error + tag;
+                SayScreen(refused);
+                LogGameSaid("invite-back", "calibrate" + tag + " refused: " + error);
+                return;
+            }
+
+            stencilNotice = Stencil.ToText(got);
+            noticeBaseline = null;      // the next press starts a fresh pair
+            SayScreen("приглашение запомнено: " + got.W + "x" + got.H + tag);
+            LogGameSaid("invite-back", "calibrate" + tag + ": learnt "
+                + got.W + "x" + got.H);
+            SaveQuietly();
+        }
+
+        // The notice the program actually looks for: the one he harvested if
+        // there is one, otherwise the one baked in at 1920x1080. The baked one
+        // is what makes the feature work out of the box - he should not have
+        // to press anything before it does its job on the owner's own monitor.
+        private Stencil NoticeStencil()
+        {
+            if (!string.IsNullOrEmpty(stencilNotice))
+            {
+                Stencil mine = Stencil.FromText(stencilNotice);
+                if (mine.W > 0) return mine;
+            }
+            return Stencil.FromText(Stencil.NoticeText);
+        }
+
         // The calibration line is one short line most of the time and three
         // long ones right after a refusal. Reserving three lines left an empty
         // hole in the middle of the section, so the label takes the height it
@@ -4594,6 +4754,9 @@ namespace PoeChatMacro
             }
             screenOn = cfg.ScreenOn;
             resumeOnLeave = cfg.ResumeOnLeave;
+            inviteBackOn = cfg.InviteBackOn;
+            socialKey = cfg.SocialKey == null ? "" : cfg.SocialKey;
+            stencilNotice = cfg.StencilNotice == null ? "" : cfg.StencilNotice;
             PanelShape shape = new PanelShape();
             shape.Y0 = cfg.ScreenY0;
             shape.Pitch = cfg.ScreenPitch;
@@ -4904,6 +5067,9 @@ namespace PoeChatMacro
                 TgFullId = tgFullId,
                 ScreenOn = screenOn,
                 ResumeOnLeave = resumeOnLeave,
+                InviteBackOn = inviteBackOn,
+                SocialKey = socialKey,
+                StencilNotice = stencilNotice,
                 ScreenY0 = panel.Y0,
                 ScreenPitch = panel.Pitch,
                 ScreenX0 = panel.X0,

@@ -142,4 +142,112 @@ namespace PoeChatMacro
             return i;
         }
     }
+
+    // The feature itself, minus the clicking: everything here is pure, which
+    // is the whole point. The sequence in Program.cs is the part that cannot
+    // be tested without the game running, so as little as possible lives
+    // there - the gate, the harvest and the key lookup are all here instead.
+    internal static class InviteBack
+    {
+        // How far a pixel has to move before it counts as "something appeared".
+        // The band is dark UI, so a notification sliding in is a large step;
+        // 24 is above the noise of the background art and well below it.
+        public const int NoticeChange = 24;
+
+        // Learning the invite notification off the owner's own screen.
+        //
+        // Nothing in the game tells us where the notification will be: notices
+        // stack, and the stack's height depends on what else happened. So the
+        // program keeps one grab of the band from a moment with no invite, and
+        // when he presses the button with an invite up it diffs the two. The
+        // box that changed IS the notification, and it is cut out of the frame
+        // that HAS it.
+        //
+        // Returns W == 0 and a reason for every way this can go wrong, because
+        // it runs behind a button on a machine we cannot see and the reason is
+        // the only thing he can send back to us.
+        public static Stencil Harvest(byte[] before, byte[] after, int w, int h,
+                                      int minChange, out string error)
+        {
+            error = "";
+            Stencil none = new Stencil();
+
+            if (before == null) { error = "нет кадра без приглашения"; return none; }
+            if (after == null) { error = "нет кадра с приглашением"; return none; }
+            if (w <= 0 || h <= 0) { error = "пустая область"; return none; }
+            if (before.Length != w * h || after.Length != w * h)
+            {
+                error = "кадры разного размера";
+                return none;
+            }
+            if (minChange < 1) minChange = 1;
+
+            int x0 = w, y0 = h, x1 = -1, y1 = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int d = before[row + x] - after[row + x];
+                    if (d < 0) d = -d;
+                    if (d < minChange) continue;
+                    if (x < x0) x0 = x;
+                    if (x > x1) x1 = x;
+                    if (y < y0) y0 = y;
+                    if (y > y1) y1 = y;
+                }
+            }
+
+            if (x1 < 0)
+            {
+                error = "на экране ничего не изменилось - приглашение видно?";
+                return none;
+            }
+
+            int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+
+            // Half the band moving is the game doing something else entirely -
+            // a zone load, a weather change, the whole notice stack shifting.
+            // Keeping that would make the program hunt for a shape that never
+            // comes back the same way twice.
+            if ((long)bw * bh * 2 > (long)w * h)
+            {
+                error = "изменилось слишком много (" + bw + "x" + bh
+                      + ") - похоже, это не приглашение";
+                return none;
+            }
+
+            Stencil s = Stencil.Crop(after, w, h, x0, y0, bw, bh);
+            if (s.W == 0) error = "не вышло вырезать " + bw + "x" + bh;
+            return s;
+        }
+
+        // The Social key, as the owner typed it, turned into the set-1 scancode
+        // PoeInput sends. Scancodes and not virtual keys because PoE reads the
+        // physical key and he plays on a Russian layout half the time.
+        //
+        // Empty is J, the game's own default, so the common case stores
+        // nothing at all - which is what lets "" be the zero value a profile
+        // written before this feature deserialises to.
+        //
+        // Anything we do not recognise is 0, and 0 stops the sequence dead.
+        // Tapping a guessed key in the middle of a fight is worse than never
+        // inviting anybody back.
+        private const string Letters = "qwertyuiopasdfghjklzxcvbnm";
+        private static readonly int[] LetterScans = new int[]
+        {
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19,  // q..p
+            0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,        // a..l
+            0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32                     // z..m
+        };
+
+        public static int ScanForKey(string key)
+        {
+            string k = key == null ? "" : key.Trim().ToLowerInvariant();
+            if (k.Length == 0) return 0x24;        // J
+            if (k.Length != 1) return 0;
+            int at = Letters.IndexOf(k[0]);
+            return at < 0 ? 0 : LetterScans[at];
+        }
+    }
 }

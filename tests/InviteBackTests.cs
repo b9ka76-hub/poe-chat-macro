@@ -13,6 +13,11 @@ namespace PoeChatMacro
             TestKit.Suite("InviteBack");
             AbsoluteSpansTheScreen();
             AbsoluteClamps();
+            HarvestFindsWhatAppeared();
+            NothingChangedIsNotAStencil();
+            TooMuchChangedIsRefused();
+            HarvestRefusesRubbish();
+            SocialKeyIsAScancode();
         }
 
         // 0 is the left edge, the last pixel is the right edge, and the
@@ -55,6 +60,132 @@ namespace PoeChatMacro
             TestKit.Eq(PoeMouse.ToAbsolute(10, 1), 0, "a one-pixel screen is 0, not a divide by zero");
             TestKit.Eq(PoeMouse.ToAbsolute(10, -4), 0, "a negative screen is 0");
             TestKit.Eq(PoeMouse.ToAbsolute(0, 1), 0, "and its only pixel is 0 too");
+        }
+    
+
+        // ---- the harvest ------------------------------------------------
+        //
+        // The invite notification cannot ship with the program: it stacks
+        // among other notices whose height nobody can predict. So the program
+        // learns it on the owner's own screen, by diffing a frame that has an
+        // invite against one that does not. Everything below is the arithmetic
+        // of that diff, which is the part that decides WHAT the program will
+        // later look for - a wrong box here means it hunts for the wrong thing
+        // for ever.
+
+        private static byte[] Flat(int w, int h, byte v)
+        {
+            byte[] b = new byte[w * h];
+            for (int i = 0; i < b.Length; i++) b[i] = v;
+            return b;
+        }
+
+        private static void Block(byte[] b, int w, int x, int y, int bw, int bh, byte v)
+        {
+            for (int ry = 0; ry < bh; ry++)
+                for (int rx = 0; rx < bw; rx++)
+                    b[(y + ry) * w + (x + rx)] = v;
+        }
+
+        // A block that appeared where there was nothing is exactly what the
+        // harvest returns: that box, at that size, cut out of the AFTER frame.
+        public static void HarvestFindsWhatAppeared()
+        {
+            const int w = 200, h = 400;
+            byte[] before = Flat(w, h, 30);
+            byte[] after = Flat(w, h, 30);
+            Block(after, w, 20, 300, 120, 30, 200);
+
+            string error;
+            Stencil s = InviteBack.Harvest(before, after, w, h, InviteBack.NoticeChange, out error);
+            TestKit.Eq(s.W, 120, "the harvest is as wide as what appeared: " + error);
+            TestKit.Eq(s.H, 30, "and as tall");
+            TestKit.Eq(s.Ink == null ? -1 : s.Ink.Length, 120 * 30, "the ink is the whole box");
+            TestKit.Eq(error, "", "and nothing went wrong");
+
+            // It is cut out of AFTER, not BEFORE: every pixel is the block.
+            bool allBlock = s.Ink != null;
+            if (s.Ink != null)
+                for (int i = 0; i < s.Ink.Length; i++) if (s.Ink[i] != 200) allBlock = false;
+            TestKit.Ok(allBlock, "and it is the new pixels, not the old ones");
+
+            // A change smaller than the floor is not a change at all.
+            byte[] faint = Flat(w, h, 30);
+            Block(faint, w, 20, 300, 120, 30, 40);      // +10, under NoticeChange
+            Stencil none = InviteBack.Harvest(before, faint, w, h, InviteBack.NoticeChange, out error);
+            TestKit.Eq(none.W, 0, "a faint change is below the floor");
+        }
+
+        // Two identical frames mean he pressed the button with no invite on
+        // screen. That is a sentence in the status line, not an exception and
+        // not an empty stencil that would later match everything.
+        public static void NothingChangedIsNotAStencil()
+        {
+            const int w = 120, h = 200;
+            byte[] same = Flat(w, h, 77);
+            string error;
+            Stencil s = InviteBack.Harvest(same, (byte[])same.Clone(), w, h,
+                InviteBack.NoticeChange, out error);
+            TestKit.Eq(s.W, 0, "nothing changed, so there is nothing to keep");
+            TestKit.Ok(error.Length > 0, "and it says so: " + error);
+        }
+
+        // Half the band moving is the game doing something else - a zone load,
+        // a flask bar, a weather change. Keeping that as the notification
+        // would make the program click on the slightest flicker.
+        public static void TooMuchChangedIsRefused()
+        {
+            const int w = 100, h = 200;
+            byte[] before = Flat(w, h, 10);
+            byte[] after = Flat(w, h, 10);
+            Block(after, w, 0, 0, 100, 150, 220);      // three quarters of the band
+            string error;
+            Stencil s = InviteBack.Harvest(before, after, w, h, InviteBack.NoticeChange, out error);
+            TestKit.Eq(s.W, 0, "a change that big is not a notification");
+            TestKit.Ok(error.Length > 0, "and it says why: " + error);
+
+            // A strip is still accepted, so the refusal has a real edge rather
+            // than refusing everything that ever changes.
+            byte[] ok = Flat(w, h, 10);
+            Block(ok, w, 0, 0, 100, 40, 220);
+            Stencil kept = InviteBack.Harvest(before, ok, w, h, InviteBack.NoticeChange, out error);
+            TestKit.Eq(kept.H, 40, "a strip is fine: " + error);
+        }
+
+        // Null buffers and sizes that disagree come from a failed grab, which
+        // happens the moment the owner alt-tabs mid-press.
+        public static void HarvestRefusesRubbish()
+        {
+            string error;
+            byte[] good = Flat(50, 50, 5);
+
+            TestKit.Eq(InviteBack.Harvest(null, good, 50, 50, 24, out error).W, 0, "a null baseline");
+            TestKit.Ok(error.Length > 0, "says why: " + error);
+            TestKit.Eq(InviteBack.Harvest(good, null, 50, 50, 24, out error).W, 0, "a null frame");
+            TestKit.Eq(InviteBack.Harvest(good, Flat(60, 60, 5), 50, 50, 24, out error).W, 0,
+                "two frames of different sizes");
+            TestKit.Ok(error.Length > 0, "says why: " + error);
+            TestKit.Eq(InviteBack.Harvest(good, good, 0, 0, 24, out error).W, 0, "a zero-sized band");
+            TestKit.Eq(InviteBack.Harvest(good, good, 50, 50, 24, out error).W, 0,
+                "and the same buffer twice is still nothing");
+        }
+
+        // The Social key is typed by the owner as a letter and sent as a set-1
+        // scancode, because PoE reads scancodes and he may be on a Russian
+        // layout. An unknown key is 0 - the sequence refuses to run rather
+        // than tapping something random in the middle of a fight.
+        public static void SocialKeyIsAScancode()
+        {
+            TestKit.Eq(InviteBack.ScanForKey(""), 0x24, "empty means J, the game's default");
+            TestKit.Eq(InviteBack.ScanForKey(null), 0x24, "and so does nothing at all");
+            TestKit.Eq(InviteBack.ScanForKey("j"), 0x24, "lower case j is J");
+            TestKit.Eq(InviteBack.ScanForKey("J"), 0x24, "and so is upper case");
+            TestKit.Eq(InviteBack.ScanForKey(" s "), 0x1F, "spaces around it do not matter");
+            TestKit.Eq(InviteBack.ScanForKey("q"), 0x10, "Q is the top-left letter");
+            TestKit.Eq(InviteBack.ScanForKey("m"), 0x32, "M is the bottom-right one");
+            TestKit.Eq(InviteBack.ScanForKey("7"), 0, "a digit is not a letter we know");
+            TestKit.Eq(InviteBack.ScanForKey("\u0436"), 0, "and neither is a Cyrillic one");
+            TestKit.Eq(InviteBack.ScanForKey("jk"), 0, "two letters are not a key");
         }
     }
 }
