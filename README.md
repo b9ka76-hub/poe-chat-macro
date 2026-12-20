@@ -307,6 +307,76 @@ The Basic tab carries the count where he looks: `party 3/5` next to the clock,
 and **FULL PARTY** in green when the round is done. It reads the screen when the
 screen is watching and the arrivals counter when it is not.
 
+## Inviting back the people who invite you
+
+Some buyers do not whisper: they send a party invite straight at the seller.
+Those people were lost, because the macro never saw them. `Client.txt` does not
+record an incoming party invite at all - not the event, not the name - so the
+only place the invite exists is the screen.
+
+Accepting it would be the wrong move: it puts the seller inside *their* party
+and he stops being the leader. So the program does what a human does instead -
+`J`, right-click the row in **Invitation Received**, **INVITE TO PARTY** - and
+the invite goes out through the ordinary path, counting against the slots and
+respecting the ignore list like any other.
+
+**It never reads anybody's name.** The only things it recognises are four fixed
+strings of the game's own UI font, matched pixel-for-pixel against a greyscale
+grab. Names are never decoded, never logged and never sent anywhere.
+
+**It moves the mouse.** This is the only feature in the program that does. It is
+off until you turn it on, it only runs while a round is live and the game is the
+window in front, and the cursor goes back where it was on every way out -
+including a failure - with one exception: if the game stopped being the
+foreground window mid-sequence, the cursor is yours again and it is left alone.
+
+Nothing is ever clicked at a position somebody typed. Every click goes to a
+point that a stencil matched on the frame being looked at right then; a step
+that does not find what it expects inside its timeout stops, closes the panel,
+writes what was missing to the decision feed and tries no sooner than four
+seconds later. The decision to invite is taken twice - once before the panel
+opens and again in the instant before the click - because the party can fill
+while the context menu is opening, and a sixth invite is a slot you paid for.
+
+Only the first pending invite is handled per pass. A second one is the next
+pass's business; counting rows is how a party member gets right-clicked by
+mistake.
+
+### What you have to do
+
+Three of the four strings ship with the program, and the fourth - the invite
+notification in the top-right band - ships cropped from a real 1920x1080 frame,
+so on a 1080p monitor the feature works with nothing pressed at all.
+
+On any other resolution or UI scale, teach it the notification yourself:
+
+1. Turn on **«Звать в ответ тех, кто зовёт меня»** on the Advanced tab.
+2. With **no** party invite on screen, press **«Калибровать приглашения»**. It
+   says it has remembered the background.
+3. Get somebody to invite you, and with the notification up press it again. It
+   diffs the two frames and keeps whatever appeared - that region *is* the
+   notification. It refuses, in plain Russian, if nothing changed or if half
+   the band changed (that is the game doing something else).
+
+The background is deliberately not saved to the profile: a background from last
+week is another zone, another time of day and another notice stack. One press
+costs nothing.
+
+**«Клавиша соц. панели»** is the key that opens the Social panel, `J` unless you
+rebound it. Leave it empty for `J`. It is sent as a physical scancode, so a
+Russian keyboard layout does not matter.
+
+### Known limits
+
+- The search boxes are measured at 1920x1080 and scaled for another screen.
+  PoE's UI does not scale linearly with resolution, so at another size a box is
+  a starting point - a miss shows up in the decision feed as "not found", never
+  as a click in the wrong place.
+- `DECLINE` is genuinely on screen twice while a notification is up: once on the
+  panel row and once in the notice. Every search is therefore scoped to a small
+  box - which is also why a whole-frame search is not an option, at about 1.6
+  thousand million byte comparisons.
+
 ## Several buyers at once
 
 Whispers are read by a pool of up to ten threads, because the reading is a

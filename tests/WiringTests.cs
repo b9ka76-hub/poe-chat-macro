@@ -2482,6 +2482,23 @@ namespace PoeChatMacro
                 ShadInput key = (ShadInput)F(f, "inpSocialKey");
                 TestKit.Ok(key != null, "the Social key box is next to it");
 
+                // The memo. He reads these before he trusts a switch, and this
+                // is the one switch that moves his mouse.
+                HelpBadge memo = null;
+                Control page = (Control)F(f, "pageAdvanced");
+                if (page != null && box != null)
+                    foreach (Control c in page.Controls)
+                    {
+                        HelpBadge hb = c as HelpBadge;
+                        if (hb != null && hb.Left > box.Left && hb.Top >= box.Top - 4
+                            && hb.Top <= box.Bottom) memo = hb;
+                    }
+                TestKit.Ok(memo != null, "the switch carries a help badge");
+                TestKit.Ok(memo != null && memo.Help.IndexOf("\u043c\u044b\u0448\u044c") >= 0,
+                    "which says the program moves the mouse");
+                TestKit.Ok(memo != null && memo.Help.IndexOf("\u041a\u0430\u043b\u0438\u0431\u0440\u043e\u0432\u0430\u0442\u044c \u043f\u0440\u0438\u0433\u043b\u0430\u0448\u0435\u043d\u0438\u044f") >= 0,
+                    "and names the one button he may have to press");
+
                 SetF(f, "inviteBackOn", true);
                 SetF(f, "socialKey", "k");
                 SetF(f, "stencilNotice", "9x1:AAAAAAAAAA==");
