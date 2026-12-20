@@ -636,10 +636,18 @@ namespace PoeChatMacro
 
         // Written by ClassifyWhisper on the watcher thread and read by the same
         // thread a few lines later, within one Feed. Nothing else looks at them.
-        private double lastTookSec = -1.0;
-        private bool lastGateway;
-        private bool lastFailed;
-        private Verdict lastVerdict;
+        // What one reading cost and what it decided. Ten whispers can now be
+        // read at once, so these travel WITH their own line instead of sitting
+        // in fields: shared, the decision feed would show one buyer's timing
+        // next to another buyer's words.
+        private sealed class Reading
+        {
+            public double TookSec = -1.0;
+            public bool Gateway;
+            public bool Failed;
+            public int Context;
+            public Verdict Verdict;
+        }
 
         // The watcher: one background thread tailing the game's own log,
         // feeding the engine and pushing the engine's actions into the
@@ -657,7 +665,7 @@ namespace PoeChatMacro
         // So the stop waits until the inbox is empty.
         private volatile bool stopPending;
         // How many earlier messages from the same person the last verdict saw.
-        private volatile int lastContext;
+
         private string stopReason = "";
 
         // The sender's priority inbox: /invite and answer lines the watcher
@@ -2324,15 +2332,20 @@ namespace PoeChatMacro
         // that knows who is speaking.
         private Verdict ClassifyWhisper(string[] history, string text)
         {
-            lastContext = history == null ? 0 : history.Length;
+            Reading ignored;
+            return ClassifyWhisper(history, text, out ignored);
+        }
+
+        private Verdict ClassifyWhisper(string[] history, string text, out Reading read)
+        {
+            read = new Reading();
+            read.Context = history == null ? 0 : history.Length;
+
             ModelClassifier m = model;
             if (m == null)
             {
-                lastGateway = false;
-                lastFailed = false;
-                lastTookSec = -1.0;
-                lastVerdict = Classifier.ByWords(history, text);
-                return lastVerdict;
+                read.Verdict = Classifier.ByWords(history, text);
+                return read.Verdict;
             }
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -2342,10 +2355,10 @@ namespace PoeChatMacro
             // ModelClassifier falls back to the word list on its own and leaves the
             // reason in LastError: that is the only way a gateway failure shows.
             bool failed = !string.IsNullOrEmpty(m.LastError);
-            lastGateway = !failed;
-            lastFailed = failed;
-            lastTookSec = failed ? -1.0 : sw.Elapsed.TotalSeconds;
-            lastVerdict = v;
+            read.Gateway = !failed;
+            read.Failed = failed;
+            read.TookSec = failed ? -1.0 : sw.Elapsed.TotalSeconds;
+            read.Verdict = v;
             return v;
         }
 
@@ -2402,7 +2415,7 @@ namespace PoeChatMacro
                     {
                         ChatLine parsed = ChatLog.Parse(lines[i]);
                         if (parsed.Kind == ChatKind.None) continue;
-                        ProcessLine(parsed, DateTime.UtcNow);
+                        OfferLine(parsed, DateTime.UtcNow);
                     }
                     if (lines.Count > 0) PostInviteRefresh();
                 }
@@ -2418,6 +2431,107 @@ namespace PoeChatMacro
             }
         }
 
+        // ---- reading several buyers at once -------------------------------
+        //
+        // His words: "если прямо сейчас напишет 2 человека, 1ого человека
+        // иишка пропустит". Classifying on the watcher thread meant the second
+        // buyer waited out the first one's gateway call - a median 4 s, up to
+        // the 12 s timeout - and a buyer kept waiting goes with somebody else.
+        //
+        // So whispers are handed to a small pool. Two rules keep it honest:
+        // one person's lines are never read at the same time or out of order,
+        // because they are one conversation; and everything that is not a
+        // whisper (a join, a leave, the game's refusal) stays on the watcher
+        // thread, where it is cheap and its order matters.
+        private const int ClassifyThreads = 10;
+        private const int PendingCap = 200;
+
+        private sealed class PendingLine
+        {
+            public ChatLine Line;
+            public DateTime At;
+        }
+
+        private readonly object poolLock = new object();
+        private readonly List<PendingLine> pending = new List<PendingLine>();
+        private readonly List<string> classifying = new List<string>();
+        private int poolThreads;
+
+        private void OfferLine(ChatLine parsed, DateTime now)
+        {
+            if (parsed.Kind != ChatKind.Whisper || string.IsNullOrEmpty(parsed.Name))
+            {
+                ProcessLine(parsed, now);
+                return;
+            }
+
+            lock (poolLock)
+            {
+                if (pending.Count >= PendingCap) return;   // a flood is not worth a queue
+                pending.Add(new PendingLine { Line = parsed, At = now });
+                if (poolThreads >= ClassifyThreads) return;
+                poolThreads++;
+            }
+
+            var t = new Thread(ClassifyLoop);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void ClassifyLoop()
+        {
+            try
+            {
+                while (true)
+                {
+                    PendingLine item;
+                    lock (poolLock)
+                    {
+                        int at = NextFree();
+                        if (at < 0) return;
+                        item = pending[at];
+                        pending.RemoveAt(at);
+                        classifying.Add(item.Line.Name);
+                    }
+
+                    try { ProcessLine(item.Line, item.At); }
+                    catch (Exception ex) { Post("Reading a whisper failed: " + ex.Message); }
+                    finally
+                    {
+                        lock (poolLock) { Remove(classifying, item.Line.Name); }
+                        PostInviteRefresh();
+                    }
+                }
+            }
+            finally
+            {
+                lock (poolLock) { poolThreads--; }
+            }
+        }
+
+        // The oldest waiting line whose writer is not already being read.
+        // Called under poolLock.
+        private int NextFree()
+        {
+            for (int i = 0; i < pending.Count; i++)
+            {
+                bool busy = false;
+                for (int k = 0; k < classifying.Count; k++)
+                    if (string.Equals(classifying[k], pending[i].Line.Name,
+                            StringComparison.OrdinalIgnoreCase))
+                    { busy = true; break; }
+                if (!busy) return i;
+            }
+            return -1;
+        }
+
+        private static void Remove(List<string> names, string name)
+        {
+            for (int i = 0; i < names.Count; i++)
+                if (string.Equals(names[i], name, StringComparison.OrdinalIgnoreCase))
+                { names.RemoveAt(i); return; }
+        }
+
         // One log line, start to finish. Split out of the watcher loop so the
         // slow part can be measured and tested on its own.
         //
@@ -2431,6 +2545,7 @@ namespace PoeChatMacro
         {
             Verdict verdict = new Verdict(ChatLabel.Junk, TopicId.None);
             bool classified = false;
+            Reading read = null;
 
             if (parsed.Kind == ChatKind.Whisper && !string.IsNullOrEmpty(parsed.Name))
             {
@@ -2443,7 +2558,7 @@ namespace PoeChatMacro
                     history = engine.ContextFor(parsed.Name, now);
                 }
 
-                verdict = ClassifyWhisper(history, parsed.Text);
+                verdict = ClassifyWhisper(history, parsed.Text, out read);
                 classified = true;
             }
 
@@ -2465,7 +2580,7 @@ namespace PoeChatMacro
             // and one short file append - no UI, no lock the UI thread holds,
             // so the watcher keeps its 300 ms rhythm.
             if (parsed.Kind == ChatKind.Whisper)
-                LogDecision(parsed, acts, sent, slots, queued);
+                LogDecision(parsed, acts, sent, slots, queued, read);
             else if (parsed.Kind == ChatKind.PartyFull && acts.Count > 0)
                 LogGameSaid("party full", "stop - the game refused an invite");
 
@@ -2555,17 +2670,18 @@ namespace PoeChatMacro
         }
 
         private void LogDecision(ChatLine line, List<InviteAction> acts,
-                                 int sent, int slots, bool queued)
+                                 int sent, int slots, bool queued, Reading read)
         {
+            if (read == null) read = new Reading();
             DateTime when = DateTime.Now;      // wall clock: he reads it against his own
             // The context marker is in the action column on purpose: it is
             // the one place he reads per decision, and the columns either
             // side are pinned by their own tests.
             string what = DescribeActions(line, acts, sent, slots, queued);
-            if (lastContext > 0) what += " [+" + lastContext + " ctx]";
+            if (read.Context > 0) what += " [+" + read.Context + " ctx]";
 
-            string rendered = decisions.Add(when, lastTookSec, lastGateway, lastFailed,
-                DecisionLog.LabelText(lastVerdict.Label, lastVerdict.Topic),
+            string rendered = decisions.Add(when, read.TookSec, read.Gateway, read.Failed,
+                DecisionLog.LabelText(read.Verdict.Label, read.Verdict.Topic),
                 line.Name, line.Text, what);
 
             // A folder that cannot be written is not a reason to stop inviting.

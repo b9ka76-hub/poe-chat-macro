@@ -603,6 +603,11 @@ namespace PoeChatMacro
         {
             try
             {
+                // Two connections per host is the .NET default, and ten
+                // readers would queue behind it - the parallel pool would be
+                // parallel in name only.
+                if (ServicePointManager.DefaultConnectionLimit < 32)
+                    ServicePointManager.DefaultConnectionLimit = 32;
                 ServicePointManager.SecurityProtocol =
                     ServicePointManager.SecurityProtocol | (SecurityProtocolType)3072;
             }

@@ -125,12 +125,17 @@ move onto the matching topics.
 
 ## When the game says the party is full
 
-**Do not rely on this line.** A seller's own `Client.txt` from 2026-12-18
-(PoE2 1.0.0c) contains no invite refusal anywhere, and a second seller reported
-the macro inviting a sixth and a seventh player into a party that was already
-full without ever stopping. The detection below stays, because when the line
-does arrive it is the truth - but the signal the program actually runs on is
-arrivals (above).
+**It is written, but it is not enough on its own.** The owner's decision feed
+on 2026-12-20 shows it arriving and doing its job: a `GAME "party full" -> stop`
+row, with the Telegram push right behind it. The catch is when it arrives - the
+game refuses an invite only when the macro tries to add somebody to a party
+that is already full, so a round where nobody writes after the last man joins
+never produces the line at all. That is why arrivals (above) are the primary
+signal and this one is the backstop.
+
+An earlier version of this file said the line did not exist. That was wrong: it
+was written from a log that ended before any sixth invite was attempted, so the
+line could not have appeared in it.
 
 
 `Failed to send invitation because your party is already full.` is written to
@@ -227,6 +232,32 @@ Telegram refuses TLS 1.0, so the same explicit TLS 1.2 the gateway needs is set
 here too. Measured from the owner's machine on 2026-12-18: the API answers in
 0.37 s, and a bad token comes back as `Unauthorized` through the error path
 rather than as an exception.
+
+## Several buyers at once
+
+Whispers are read by a pool of up to ten threads, because the reading is a
+gateway call: a median 4 s, up to the 12 s timeout. Read one at a time, the
+second buyer of a busy minute waited out the first one's call, and a buyer kept
+waiting goes with somebody else. Measured: ten whispers that each cost a 1 s
+call take 1.06 s in all, not ten.
+
+Two rules keep it honest.
+
+One person's lines are never read at the same time, or out of order: they are
+one conversation, and the context window is built from what he wrote a moment
+ago. The pool always takes the oldest waiting line whose writer is not already
+being read.
+
+Everything that is not a whisper - a join, a leave, the game's refusal - stays
+on the watcher thread. It is cheap, and its order against the other lines is
+what the round is counted from.
+
+What a reading cost and what it decided travels with that line rather than
+sitting in a field, or the feed would show one buyer's timing beside another
+buyer's words; the file the feed is appended to is written under a lock, or two
+threads landing together would lose a row to a sharing violation. .NET allows
+two connections per host by default, which would have queued ten readers behind
+two, so the limit is raised at the same place TLS 1.2 is set.
 
 ## "Waiting for a slot" is a record, not a queue
 

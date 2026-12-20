@@ -75,6 +75,9 @@ namespace PoeChatMacro
             APushFromAFinishedRoundIsTakenAway();
             ProfileIdsDoNotClobberLiveOnes();
             AFailedEditIsTriedAgain();
+            TenBuyersAtOnce();
+            OnePersonStaysInOrder();
+            RowsDoNotCrossOver();
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
@@ -1535,6 +1538,166 @@ namespace PoeChatMacro
                     "the UI gets the lock while the gateway is still thinking ("
                     + sw.ElapsedMilliseconds + " ms)");
                 TestKit.Eq(e.InvitesSent, 1, "and the whisper was still acted on");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // His words: "если прямо сейчас напишет 2 человека, 1ого человека
+        // иишка пропустит". Classifying on the watcher thread means the second
+        // buyer waits out the first one's gateway call - and buyers who are
+        // kept waiting go with somebody else. Ten at once must take about as
+        // long as one.
+        private static void TenBuyersAtOnce()
+        {
+            TestKit.Suite("Ten buyers at once");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Settings cfg = (Settings)Call(f, "CaptureSettings");
+                InviteConfig ic = cfg.ToInviteConfig();
+                ic.Slots = 10;
+
+                const int CallMs = 1000;
+                int calls = 0;
+                InviteEngine e = new InviteEngine(ic, delegate(string[] h, string t)
+                {
+                    return new Verdict(ChatLabel.Buy, TopicId.None);
+                });
+                SetF(f, "engineCfg", ic);
+                SetF(f, "engine", e);
+                // The slow part is the gateway, so that is what is stubbed -
+                // the form reads through its own model, not the engine's.
+                SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
+                {
+                    Thread.Sleep(CallMs);
+                    Interlocked.Increment(ref calls);
+                    return "BUY";
+                }));
+
+                Stopwatch sw = Stopwatch.StartNew();
+                for (int i = 0; i < 10; i++)
+                    Call(f, "OfferLine", ChatLog.Parse("@From Buyer" + i + ": +"), DateTime.UtcNow);
+
+                for (int i = 0; i < 200 && e.InvitesSent < 10; i++) Thread.Sleep(50);
+                sw.Stop();
+
+                TestKit.Eq(e.InvitesSent, 10, "all ten were read and invited");
+                TestKit.Eq(calls, 10, "each of them cost exactly one gateway call");
+                TestKit.Ok(sw.ElapsedMilliseconds < CallMs * 4,
+                    "and ten at once take about as long as one ("
+                    + sw.ElapsedMilliseconds + " ms, one call is " + CallMs + " ms)");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // The one thing parallel reading must not break: a person writing
+        // three times in a row is one conversation. Two of his lines read at
+        // the same time would hand the model half a conversation and could
+        // invite him twice.
+        private static void OnePersonStaysInOrder()
+        {
+            TestKit.Suite("One person stays in order");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Settings cfg = (Settings)Call(f, "CaptureSettings");
+                InviteConfig ic = cfg.ToInviteConfig();
+
+                int inside = 0, most = 0;
+                var said = new List<string>();
+                InviteEngine e = new InviteEngine(ic, delegate(string[] h, string t)
+                {
+                    return new Verdict(ChatLabel.Junk, TopicId.None);
+                });
+                SetF(f, "engineCfg", ic);
+                SetF(f, "engine", e);
+                SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
+                {
+                    int now = Interlocked.Increment(ref inside);
+                    lock (said) { said.Add(t); if (now > most) most = now; }
+                    Thread.Sleep(200);
+                    Interlocked.Decrement(ref inside);
+                    return "JUNK";
+                }));
+
+                Call(f, "OfferLine", ChatLog.Parse("@From Один: привет"), DateTime.UtcNow);
+                Call(f, "OfferLine", ChatLog.Parse("@From Один: а сколько"), DateTime.UtcNow);
+                Call(f, "OfferLine", ChatLog.Parse("@From Один: стоит"), DateTime.UtcNow);
+
+                for (int i = 0; i < 100; i++)
+                {
+                    lock (said) if (said.Count >= 3) break;
+                    Thread.Sleep(50);
+                }
+
+                lock (said)
+                {
+                    TestKit.Eq(said.Count, 3, "all three lines were read");
+                    TestKit.Eq(most, 1, "but never two of his at the same time");
+                    string order = said.Count == 3 ? said[0] + "|" + said[1] + "|" + said[2] : "(short)";
+                    TestKit.Eq(order, "привет|а сколько|стоит",
+                        "and in the order he wrote them");
+                }
+            }
+            finally { f.Dispose(); }
+        }
+
+        // Reading ten at once put a shared scratchpad under the decision feed:
+        // how long the call took, whether the gateway answered, what it
+        // decided. With two buyers in flight, one man's words could end up on
+        // screen next to the other man's verdict - and that feed is the only
+        // thing he has to tell whether the thing is working.
+        private static void RowsDoNotCrossOver()
+        {
+            TestKit.Suite("Rows do not cross over");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Settings cfg = (Settings)Call(f, "CaptureSettings");
+                InviteConfig ic = cfg.ToInviteConfig();
+                InviteEngine e = new InviteEngine(ic, delegate(string[] h, string t)
+                {
+                    return new Verdict(ChatLabel.Junk, TopicId.None);
+                });
+                SetF(f, "engineCfg", ic);
+                SetF(f, "engine", e);
+
+                // The slow one is a buyer, the fast one is nonsense. If the
+                // facts are shared, the slow man's row takes the fast man's.
+                SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
+                {
+                    if (t.IndexOf("слоу") >= 0) { Thread.Sleep(600); return "BUY"; }
+                    return "JUNK";
+                }));
+
+                Call(f, "OfferLine", ChatLog.Parse("@From Слоупок: слоу +"), DateTime.UtcNow);
+                Thread.Sleep(100);
+                Call(f, "OfferLine", ChatLog.Parse("@From Балабол: ляляля"), DateTime.UtcNow);
+
+                for (int i = 0; i < 100; i++)
+                {
+                    if (((DecisionLog)F(f, "decisions")).Count >= 2) break;
+                    Thread.Sleep(50);
+                }
+
+                string feed = ((DecisionLog)F(f, "decisions")).Text;
+                string[] rows = feed.Split('\n');
+                string slow = "", fast = "";
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    if (rows[i].IndexOf("Слоупок") >= 0) slow = rows[i];
+                    if (rows[i].IndexOf("Балабол") >= 0) fast = rows[i];
+                }
+
+                TestKit.Ok(slow.Length > 0 && fast.Length > 0,
+                    "both buyers have a row of their own");
+                TestKit.Ok(slow.IndexOf("BUY") >= 0,
+                    "the one who asked to be let in reads as BUY: " + slow.Trim());
+                TestKit.Ok(fast.IndexOf("JUNK") >= 0,
+                    "and the one talking nonsense reads as JUNK: " + fast.Trim());
             }
             finally { f.Dispose(); }
         }

@@ -223,7 +223,21 @@ namespace PoeChatMacro
 
         // Best effort, by design: an evening is nice to have, a run that stops
         // because a folder is read-only is not. Returns false instead of throwing.
+        // Several whispers are read at once now, so several threads can land
+        // here together. Two appends to one file at the same time is a sharing
+        // violation, and the loser's line would simply vanish.
+        private static readonly object _file = new object();
+
         public static bool Append(string dir, DateTime when, string line)
+        {
+            if (string.IsNullOrEmpty(dir) || line == null) return false;
+            lock (_file)
+            {
+                return AppendOnce(dir, when, line);
+            }
+        }
+
+        private static bool AppendOnce(string dir, DateTime when, string line)
         {
             if (string.IsNullOrEmpty(dir) || line == null) return false;
             try
