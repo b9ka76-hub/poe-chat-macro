@@ -181,8 +181,11 @@ namespace PoeChatMacro
 
             if (body.StartsWith(FromTag, StringComparison.Ordinal))
             {
-                // The engine's own reading decides, so the feed never shows a
-                // whisper the engine refused, nor one under another name.
+                // ParseWhisper decides: an inbound whisper here is exactly a
+                // body it takes, with its name and its text. That is not
+                // "Parse says Whisper": Parse may read the same line as an
+                // arrival or a run start by a phrase in its text, and takes an
+                // @From at any level. Trusted is where the two readings meet.
                 ChatLine whisper = ParseWhisper(body);
                 if (whisper.Kind != ChatKind.Whisper) return NoFeed;
                 string guild = ParseSpeaker(FeedChannel.WhisperIn, body.Substring(FromTag.Length)).Tag;
@@ -238,37 +241,47 @@ namespace PoeChatMacro
         }
 
         // "Name: text" or "<TAG> Name: text", what follows a channel marker.
-        // The first colon splits and the tag rule is ParseWhisper's own, only
-        // here the tag is kept.
+        // The first colon splits.
         private static FeedParse ParseSpeaker(FeedChannel channel, string rest)
         {
             int colon = rest.IndexOf(':');
             if (colon < 0) return NoFeed;
-            string name = rest.Substring(0, colon).Trim();
             string text = rest.Substring(colon + 1).Trim();
-            string guild = "";
-            if (name.StartsWith("<", StringComparison.Ordinal))
-            {
-                int close = name.IndexOf('>');
-                if (close < 0) return NoFeed;
-                guild = name.Substring(1, close - 1).Trim();
-                name = name.Substring(close + 1).Trim();
-            }
+            string guild, name;
+            if (!SplitTag(rest.Substring(0, colon).Trim(), out guild, out name)) return NoFeed;
             if (name.Length == 0) return NoFeed;
             return new FeedParse { Channel = channel, Name = name, Tag = guild, Text = text };
         }
 
-        // "Name: text" with nothing in front. "[SCENE] ..." is the engine's
-        // own tag, and "Tile hash: 123" has a space where a name has none.
+        // "Name: text" with nothing in front, under a guild tag or not.
+        // "[SCENE] ..." is the engine's own tag, and "Tile hash: 123" has a
+        // space where a name has none.
         private static FeedParse ParseLocal(string body)
         {
             if (body[0] == '[') return NoFeed;
             int sep = body.IndexOf(": ", StringComparison.Ordinal);
             if (sep <= 0) return NoFeed;
-            string name = body.Substring(0, sep);
             string text = body.Substring(sep + 2).Trim();
-            if (name.Length > MaxLocalName || HasSpace(name)) return NoFeed;
-            return new FeedParse { Channel = FeedChannel.Local, Name = name, Tag = "", Text = text };
+            string guild, name;
+            if (!SplitTag(body.Substring(0, sep), out guild, out name)) return NoFeed;
+            if (name.Length == 0 || name.Length > MaxLocalName || HasSpace(name)) return NoFeed;
+            return new FeedParse { Channel = FeedChannel.Local, Name = name, Tag = guild, Text = text };
+        }
+
+        // "<TAG> Name" into its tag and its bare name. One rule for every
+        // channel of the feed, kept in one place so that none can go without
+        // it: ParseWhisper's own rule, only the tag is kept. False for a tag
+        // that never closes.
+        private static bool SplitTag(string speaker, out string guild, out string name)
+        {
+            guild = "";
+            name = speaker;
+            if (!speaker.StartsWith("<", StringComparison.Ordinal)) return true;
+            int close = speaker.IndexOf('>');
+            if (close < 0) return false;
+            guild = speaker.Substring(1, close - 1).Trim();
+            name = speaker.Substring(close + 1).Trim();
+            return true;
         }
 
         private static bool HasSpace(string s)

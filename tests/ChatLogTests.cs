@@ -24,6 +24,7 @@ namespace PoeChatMacro
             FeedSkipsWhatIsNotChat();
             FeedGuildTag();
             FeedAgreesWithEngine();
+            FeedDisagreesWithParse();
             FeedKeepsTheWholeText();
             FeedChannelIsDecidedByTheStart();
             FeedShapes();
@@ -352,11 +353,36 @@ namespace PoeChatMacro
             FeedIs(Head + "#<MY TAG> Nick_Seven: hello", FeedChannel.Global,
                 "Nick_Seven", "MY TAG", "hello", "the one-word rule is for the name, not for the tag");
             FeedIsNothing(Head + "#<TAG Nick_Seven: hello", "a tag that never closes is nothing");
+            FeedIs(Head + "#<A> B>C: hello", FeedChannel.Global,
+                "B>C", "A", "hello", "the tag ends at its first closing bracket, as ParseWhisper ends it");
+
+            // Local chat has no marker, so the tag stands where the name
+            // would, and the same rule lifts it off. Synthetic as well: the
+            // live log holds no tagged line in any channel.
+            FeedIs(Head + "<TAG> Local_Six: hi", FeedChannel.Local,
+                "Local_Six", "TAG", "hi", "local chat under a guild tag is local chat, the tag kept");
+            FeedIs(Head + "<TAG>Local_Six: hi", FeedChannel.Local,
+                "Local_Six", "TAG", "hi", "with no space behind the tag as well");
+            FeedIs(Head + "< TAG > Local_Six: hi", FeedChannel.Local,
+                "Local_Six", "TAG", "hi", "the tag's own edges are trimmed");
+            FeedIs(Head + "<MY TAG> Local_Six: hi", FeedChannel.Local,
+                "Local_Six", "MY TAG", "hi", "a space inside the tag does not make the name two words");
+            FeedIsNothing(Head + "<TAG>: hi", "a tag with nobody behind it is nothing");
+            FeedIsNothing(Head + "<TAG Local_Six: hi", "a local tag that never closes is nothing");
+            FeedIsNothing(Head + "<TAG_Local_Six: hi", "nor one with no space to give it away");
+            FeedIsNothing(Head + "<TAG> two words: hi", "a tag does not excuse a name of two words");
+            string forty = new string('n', 40);
+            FeedIs(Head + "<TAG> " + forty + ": hi", FeedChannel.Local,
+                forty, "TAG", "hi", "the tag does not count against the name's 40 characters");
+            FeedIsNothing(Head + "<TAG> " + forty + "n: hi", "and does not excuse a name of 41");
+            FeedIsNothing("<TAG> Local_Six: hi", "bare, it is nothing: local chat is believed only under the header");
         }
 
-        // The feed must not show a whisper the engine refused, nor hide one it
-        // took: on a body that opens with @From the two readings agree, name
-        // and text included.
+        // The exact rule: the feed reads an inbound whisper if and only if
+        // ParseWhisper takes the body, and then with its name and its text.
+        // On the shapes below Parse's answer is ParseWhisper's, so the public
+        // Parse stands in for it. The shapes on which Parse says something
+        // else of the same line are FeedDisagreesWithParse, next.
         private static void FeedAgreesWithEngine()
         {
             string[] what = new string[]
@@ -396,6 +422,39 @@ namespace PoeChatMacro
                     : "engine " + engine.Kind + " name=" + Quoted(engine.Name) + " text=" + Quoted(engine.Text)
                         + ", feed " + Shown(feed));
             }
+        }
+
+        // Known disagreements: four shapes on which the public Parse and the
+        // feed read one and the same line differently. Three are whispers
+        // whose text holds a phrase Parse looks for anywhere; the fourth is
+        // an @From at a level the client writes no chat at. The feed's reading
+        // is pinned here, and so is what Trusted tells the engine of each:
+        // that is the proof that the guard closes the gap.
+        private static void FeedDisagreesWithParse()
+        {
+            string[] text = new string[]
+            {
+                "Mate_Four has left the area.",
+                "Generating level 1 area \"x\" with seed 1",
+                "***** LOG FILE OPENING *****"
+            };
+            ChatKind[] parsed = new ChatKind[] { ChatKind.Left, ChatKind.RunStart, ChatKind.LogReopened };
+            for (int i = 0; i < text.Length; i++)
+            {
+                string line = "@From Buyer_One: " + text[i];
+                TestKit.Eq(ChatLog.Parse(line).Kind, parsed[i], "Parse reads a whisper as " + parsed[i]);
+                FeedIs(line, FeedChannel.WhisperIn, "Buyer_One", "", text[i],
+                    "the feed reads the same line as the whisper it is, not as " + parsed[i]);
+                ChatLine told = ChatLog.Trusted(line);
+                bool ok = told.Kind == ChatKind.Whisper && told.Name == "Buyer_One" && told.Text == text[i];
+                TestKit.Check(ok, "and the engine is told a whisper from its sender, text whole, not " + parsed[i],
+                    ok ? "" : "got " + ShownLine(told));
+            }
+
+            string debug = "[DEBUG Client 1] @From Buyer_One: hi";
+            TestKit.Eq(ChatLog.Parse(debug).Kind, ChatKind.Whisper, "Parse reads an @From at DEBUG as a whisper");
+            FeedIsNothing(debug, "the feed reads nothing in it: the client writes no chat at DEBUG");
+            ToldNothing(debug, "and the engine is told nothing of it");
         }
 
         // The overlay wraps a long message itself; the parser never cuts one.
@@ -492,6 +551,7 @@ namespace PoeChatMacro
                 Head + "@To <TAG> Buyer_One: ok: 12:30",
                 Head + "$<TAG> Seller_Two: WTS thing: 3 div",
                 Head + "Local_Six: nice hideout",
+                Head + "<TAG> Local_Six: nice hideout",
                 Head + ": Trade accepted."
             };
             for (int i = 0; i < whole.Length; i++)
@@ -671,10 +731,13 @@ namespace PoeChatMacro
             }
         }
 
-        // Three forgeries that the channel alone let through. A line the feed
-        // cannot name counts as no chat at all, and the game's own line can
-        // carry somebody's words behind a colon; so every kind is held to the
-        // one shape the game itself writes it in.
+        // Three forgeries that the channel alone once let through. Local chat
+        // under a guild tag was a line the feed could not name, which made it
+        // no chat at all; the feed reads it as local chat now, and it is
+        // silenced as somebody's words. A whisper from somebody called You is
+        // still a line the feed cannot name, and the game's own line can carry
+        // somebody's words behind a colon: those are silenced because every
+        // kind is held to the one shape the game itself writes it in.
         private static void TrustedSilencesWhatTheChannelLetThrough()
         {
             string[] what = new string[]
@@ -702,10 +765,18 @@ namespace PoeChatMacro
                 ChatKind.RunStart, ChatKind.LogReopened, ChatKind.RunStart, ChatKind.LogReopened,
                 ChatKind.Joined, ChatKind.Left, ChatKind.PartyFull
             };
+            // The channel each of them reaches the rule under.
+            FeedChannel[] under = new FeedChannel[]
+            {
+                FeedChannel.Local, FeedChannel.Local, FeedChannel.None, FeedChannel.None,
+                FeedChannel.System, FeedChannel.System, FeedChannel.System
+            };
             for (int i = 0; i < lines.Length; i++)
             {
                 TestKit.Eq(ChatLog.Parse(lines[i]).Kind, alone[i],
                     "alone, Parse takes " + what[i] + " for " + alone[i]);
+                TestKit.Eq(ChatLog.ParseFeed(lines[i]).Channel, under[i],
+                    "the feed reads " + what[i] + " as " + under[i]);
                 ToldNothing(lines[i], "but " + what[i] + " tells the engine nothing");
             }
         }
