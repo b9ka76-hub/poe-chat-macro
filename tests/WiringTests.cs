@@ -99,6 +99,7 @@ namespace PoeChatMacro
             CollapseNeverEnablesStart();
             HotkeysIgnoreTheCollapse();
             NothingIsLitWhileStopped();
+            TheRailSaysWhatTheSenderIsDoing();
             TheActiveVersionIsNotLit();
             JournalShapesSurviveTheSummary();
             PicturesAreCappedAndTheCapSaysSo();
@@ -2182,6 +2183,15 @@ namespace PoeChatMacro
                 TestKit.Eq(rail.Model.Slots, 5, "of five slots");
                 TestKit.Ok(!rail.Model.PartyFull, "and does not call three of five full");
 
+                // The clock on the rail says what the engine wrote into lblFill:
+                // ReadRail words it the same way and splits off the digits. The
+                // readings go in the detail, not the name, as the digits move.
+                string clockText = ((Label)F(f, "lblFill")).Text;
+                TestKit.Check(clockText.Length > 0 && rail.Model.ClockWord != null && rail.Model.ClockDigits != null
+                              && clockText == rail.Model.ClockWord + " " + rail.Model.ClockDigits,
+                    "the rail shows the clock the engine wrote into lblFill",
+                    "lblFill '" + clockText + "', rail '" + rail.Model.ClockWord + "' '" + rail.Model.ClockDigits + "'");
+
                 // And the fifth.
                 e.SeeParty(5, DateTime.UtcNow);
                 Call(f, "RefreshDecisionPane");
@@ -2240,6 +2250,11 @@ namespace PoeChatMacro
                 Call(f, "RefreshDecisionPane");
                 TestKit.Eq(bar.Health, health.Text,
                     "the status bar shows the gateway health the engine wrote");
+
+                // And the last status line, which lblDetail used to show in the
+                // card, is what the status bar shows now.
+                Call(f, "UpdateStatus", "the last status line");
+                TestKit.Eq(bar.Shown, "the last status line", "the status bar shows the last status line");
 
                 // The auto-scroll switch is the Decisions head's trailing
                 // control, on Session, flush right to the content edge.
@@ -2300,6 +2315,14 @@ namespace PoeChatMacro
                     TestKit.Ok(feed.EmptyText != null && feed.EmptyText.IndexOf("Start") >= 0,
                         "and names the button that makes it appear, got '" + feed.EmptyText + "'");
                 }
+
+                // The empty pool explains its two placeholders. The pane is 72 px,
+                // under the 80 px from which OffScale wants a pane to say anything,
+                // so the walk above does not ask it.
+                ShadInput pool = F(f, "inpMessage") as ShadInput;
+                string hint = pool == null ? "" : EmptyText(pool);
+                TestKit.Ok(hint.IndexOf("{t}") >= 0 && hint.IndexOf("{n}") >= 0,
+                    "the empty pool explains the placeholders {t} and {n}, got '" + hint + "'");
             }
             finally { f.Dispose(); }
         }
@@ -2363,6 +2386,7 @@ namespace PoeChatMacro
             { "btnClear", "Messages" }, { "inpMessage", "Messages" }, { "numTradeStart", "Messages" },
             { "numMaxTrade", "Messages" }, { "chkRotate", "Messages" }, { "chkManual", "Messages" },
             { "inpMacroName", "Messages" }, { "hkMacro", "Messages" }, { "inpMacroSteps", "Messages" },
+            { "btnSave", "Messages" },
 
             { "selProfile", "Settings > Profile" }, { "inpProfileName", "Settings > Profile" },
 
@@ -2447,6 +2471,13 @@ namespace PoeChatMacro
                     TestKit.Eq(b == null ? "on no page" : TestKit.WhereIs(f, b), ButtonHomes[i, 1],
                         "the \"" + ButtonHomes[i, 0] + "\" button lives in " + ButtonHomes[i, 1]);
                 }
+
+                // Settings has a Save of its own, a local of BuildSettingsPage. It
+                // shares its caption with btnSave, so the caption walk above would
+                // stop at Messages: it is looked for on Settings itself.
+                ShadButton settingsSave = TestKit.ButtonUnder(TestKit.ShellPage(f, "Settings"), "Save");
+                TestKit.Eq(settingsSave == null ? "on no page" : TestKit.WhereIs(f, settingsSave), "Settings",
+                    "Settings has a \"Save\" button of its own, on the page and not inside one section");
             }
             finally { f.Dispose(); }
         }
@@ -4213,6 +4244,82 @@ namespace PoeChatMacro
                 CheckDark(f, "after Stop");
             }
             finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
+        // The rail's state word (docs/REDESIGN.md section 6; ReadRail in
+        // src\Shell.cs). The only check on it was "not live while stopped"
+        // above, so a word that went missing or a branch that was never
+        // reached again stayed green. Each state is set on its own here, the
+        // rail re-read, and the state and its word are checked together.
+        // ---------------------------------------------------------------
+        private static void TheRailSaysWhatTheSenderIsDoing()
+        {
+            TestKit.Suite("The rail says what the sender is doing");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                RailView rail = (RailView)F(f, "rail");
+                ShadCheck manual = (ShadCheck)F(f, "chkManual");
+
+                // The ground every state starts from and goes back to: stopped,
+                // Manual off, both keys registered, no engine and so no party.
+                SetF(f, "running", false);
+                manual.Checked = false;
+                SetF(f, "hotkeyStartOk", true);
+                SetF(f, "hotkeyStopOk", true);
+                SetF(f, "engine", null);
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.Idle, "Ожидание", "stopped, nothing else going on");
+
+                SetF(f, "running", true);
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.Running, "Работает", "a running sender");
+                SetF(f, "running", false);
+
+                manual.Checked = true;
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.Manual, "По кнопке", "Manual mode, stopped");
+                manual.Checked = false;
+
+                // Five of five on the screen, as in PartyCounterReachesTheRail.
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 5;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                e.NewRound(DateTime.UtcNow);
+                e.SeeParty(5, DateTime.UtcNow);
+                SetF(f, "engine", e);
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.PartyFull, "Пати полная", "a full party, stopped");
+                SetF(f, "engine", null);
+
+                // A Start key another program holds. The fault names both keys,
+                // the way RebindHotkeys' own status line does.
+                Keys ks = ((HotkeyBox)F(f, "hkStart")).Key, kp = ((HotkeyBox)F(f, "hkStop")).Key;
+                string fault = HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp) + " заняты другой программой";
+                SetF(f, "hotkeyStartOk", false);
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.Fault, fault, "a Start key that could not be registered");
+                SetF(f, "hotkeyStartOk", true);
+
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.Idle, "Ожидание", "each of them undone, back to waiting");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // One check per state: the state and its word together. In Fault the
+        // rail paints FaultText instead of the word, so that must say it too.
+        private static void RailSays(RailView rail, RailRun run, string word, string when)
+        {
+            RailModel m = rail.Model;
+            bool ok = m.Run == run && m.Word == word && (run != RailRun.Fault || m.FaultText == word);
+            TestKit.Check(ok, when + ": the rail says " + run + " '" + word + "'",
+                ok ? "" : "got " + m.Run + " '" + m.Word + "', fault text '" + m.FaultText + "'");
         }
 
         // The RU / EN versions of a macro are chips: the active one is Secondary,
