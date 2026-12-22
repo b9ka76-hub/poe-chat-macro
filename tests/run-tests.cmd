@@ -25,6 +25,7 @@ rem payment collection (docs/superpowers/specs/2026-12-23-payment-collection-des
 set NEW=%NEW% "%~dp0..\src\Debtors.cs"
 set NEW=%NEW% "%~dp0..\src\OverlayModel.cs"
 set NEW=%NEW% "%~dp0..\src\OverlayWindow.cs" "%~dp0..\src\OverlayShield.cs"
+set NEW=%NEW% "%~dp0..\src\Haggle.cs"
 
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
 rem and in the order README's build line has them: csc runs a partial class's
@@ -47,7 +48,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs" ^
   "%~dp0DebtorsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
-  "%~dp0FeedTests.cs" ^
+  "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" ^
   "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"
 if errorlevel 1 exit /b 1
 
