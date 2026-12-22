@@ -124,7 +124,12 @@ namespace PoeChatMacro
           // reverses every one of them, which is what NegatedStart is for.
           // "понял" is NOT here: it acknowledges the price and no more.
           "возьмешь", "возьмёшь", "возьмете",
-          "супер", "отлично", "норм", "ага", "ладно" };
+          "супер", "отлично", "норм", "ага", "ладно",
+          // "иду" is the shortest yes there is, and it cost a sale on
+          // 2026-12-22 by landing in JUNK. It is only safe here, behind
+          // the two-word limit: as a fragment it sits inside
+          // "индивидуальный", and "я иду спать" is not a buy.
+          "иду" };
 
         public static Vocabulary Default()
         {
@@ -514,7 +519,7 @@ namespace PoeChatMacro
                 return new Verdict(ChatLabel.Haggle, TopicId.None);
 
             bool buying = HasAnyPart(low, voc.BuyParts) || HasAnyWord(words, voc.BuyWords)
-                || (words.Count <= 2 && !NegatedStart(words)
+                || (words.Count <= 2 && !NegatedStart(words) && !PutOff(low)
                     && HasAnyWord(words, Vocabulary.WeakBuyWords));
 
             string subject = TopicOf(voc, low);
@@ -619,6 +624,18 @@ namespace PoeChatMacro
         // the same words a refusal is written with, and in two tokens the
         // first one settles it. Only the weak path is guarded - "не кидай"
         // and its kin are refusals the junk list already names outright.
+        // A weak yes followed by a postponement is a no. Measured by a
+        // reviewer on the real classifier: "ладно, подумаю" was read as a buy
+        // and the player got an invite he had not asked for. Two tokens are
+        // enough for the whole sentence, so the second one decides.
+        private static readonly string[] PutOffParts =
+        { "подума", "потом", "позже", "подожд", "завтра", "не сейчас" };
+
+        private static bool PutOff(string low)
+        {
+            return HasAnyPart(low, PutOffParts);
+        }
+
         private static bool NegatedStart(List<string> words)
         {
             if (words.Count == 0) return false;

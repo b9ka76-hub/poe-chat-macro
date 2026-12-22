@@ -18,6 +18,7 @@ namespace PoeChatMacro
         public static void RunAll()
         {
             PaddingSurvivesASave();
+            AWeakYesCanBePutOff();
             TestKit.Suite("Classifier");
 
             // --- BUY: how buyers actually write (17 measured phrases) -------
@@ -250,6 +251,21 @@ namespace PoeChatMacro
         // A save used to strip the space off " ур" and the level topic then
         // matched inside "дурак": the program answered "да, с любого уровня"
         // to an insult. Found in the owner's own live profile, 2026-12-22.
+        // A weak yes with a postponement in it is a no. The reviewer
+        // measured "ладно, подумаю" being read as a buy on 2026-12-22.
+        public static void AWeakYesCanBePutOff()
+        {
+            TestKit.Suite("Classifier: a weak yes that postpones is not a buy");
+            NotBuy("ладно, подумаю");
+            NotBuy("норм, потом");
+            NotBuy("ага позже");
+            NotBuy("да завтра");
+            Buy("ладно");
+            Buy("иду");
+            NotBuy("не иду");
+            NotBuy("я иду спать");
+        }
+
         public static void PaddingSurvivesASave()
         {
             TestKit.Suite("Vocabulary: a space at the edge is part of the word");
