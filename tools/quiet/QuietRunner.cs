@@ -158,6 +158,8 @@ namespace PcmQuiet
         [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr CreateFileW(string name, uint access, uint share, ref SECURITY_ATTRIBUTES security,
             uint disposition, uint flags, IntPtr template);
@@ -306,6 +308,12 @@ namespace PcmQuiet
         public readonly Dictionary<int, string> ForegroundOwners = new Dictionary<int, string>();
         public readonly Dictionary<int, string> ForeignRuns = new Dictionary<int, string>();
         public readonly List<string> Breaches = new List<string>();
+        // "--- <name> suite" lines of the script's log, with the second each one appeared at.
+        public readonly List<KeyValuePair<string, double>> Milestones = new List<KeyValuePair<string, double>>();
+        private volatile string watchedLog;
+        private readonly Stopwatch watchClock = new Stopwatch();
+        private long watchedTo;
+        private string watchedTail = "";
 
         public Witness(IntPtr job, IntPtr privateDesktop)
         {
@@ -321,6 +329,40 @@ namespace PcmQuiet
         }
 
         public void Start() { thread.Start(); }
+
+        // From now on the log is read as it grows, so that the report can say how long each part took.
+        public void Watch(string logFile)
+        {
+            watchClock.Restart();
+            watchedLog = logFile;
+        }
+
+        private void ReadMilestones()
+        {
+            string file = watchedLog;
+            if (file == null) return;
+            try
+            {
+                using (FileStream fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (fs.Length <= watchedTo) return;
+                    fs.Seek(watchedTo, SeekOrigin.Begin);
+                    byte[] buf = new byte[(int)Math.Min(fs.Length - watchedTo, 4 * 1024 * 1024)];
+                    int got = fs.Read(buf, 0, buf.Length);
+                    watchedTo += got;
+                    string text = watchedTail + Encoding.UTF8.GetString(buf, 0, got);
+                    int lastBreak = text.LastIndexOf('\n');
+                    watchedTail = lastBreak < 0 ? text : text.Substring(lastBreak + 1);
+                    if (watchedTail.Length > 4096) watchedTail = "";
+                    if (lastBreak < 0) return;
+                    foreach (string line in text.Substring(0, lastBreak).Split('\n'))
+                        if (line.StartsWith("--- ", StringComparison.Ordinal))
+                            Milestones.Add(new KeyValuePair<string, double>(line.Substring(4).Trim(), watchClock.Elapsed.TotalSeconds));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
 
         public void Stop()
         {
@@ -394,7 +436,8 @@ namespace PcmQuiet
             else N.GetWindowThreadProcessId(fg, out fgPid);
             if (!first && fg != lastForeground) ForegroundChanges++;
             lastForeground = fg;
-            if (fgPid != 0 && !ForegroundOwners.ContainsKey(fgPid)) ForegroundOwners[fgPid] = Win.ProcessImage(fgPid);
+            if (fgPid != 0 && !ForegroundOwners.ContainsKey(fgPid))
+                ForegroundOwners[fgPid] = Win.ProcessImage(fgPid) + " (pid " + fgPid + ", first at " + clock.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture) + " s)";
             if (Ours(fgPid, current, selfPid))
             {
                 ForegroundOurs++;
@@ -443,6 +486,7 @@ namespace PcmQuiet
             lastClip = clip;
 
             if (Samples % 10 == 0) LookForForeignRuns();      // once a second: listing every process is not free
+            ReadMilestones();
             first = false;
         }
 
@@ -451,7 +495,7 @@ namespace PcmQuiet
         {
             foreach (KeyValuePair<int, string> kv in Runner.TestProcesses())
                 if (!current.Contains(kv.Key) && !JobPidsEver.Contains(kv.Key) && !ForeignRuns.ContainsKey(kv.Key))
-                    ForeignRuns[kv.Key] = kv.Value;
+                    ForeignRuns[kv.Key] = kv.Value + " (pid " + kv.Key + ", seen from " + clock.Elapsed.TotalSeconds.ToString("0", CultureInfo.InvariantCulture) + " s)";
         }
     }
 
@@ -589,16 +633,19 @@ namespace PcmQuiet
             return !got && err == N.ERROR_HOTKEY_ALREADY_REGISTERED;
         }
 
-        private static IntPtr MakeJob(out string why)
+        private static IntPtr MakeJob(bool belowNormal, out string why)
         {
             why = "";
             IntPtr job = N.CreateJobObjectW(IntPtr.Zero, null);
             if (job == IntPtr.Zero) { why = "CreateJobObject, win32 error " + Marshal.GetLastWin32Error(); return IntPtr.Zero; }
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION ext = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-            // KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION | PRIORITY_CLASS: nothing outlives this process, a crash
-            // never opens a dialog, and two compiles plus two suites never compete with the owner's game for a core.
-            ext.BasicLimitInformation.LimitFlags = 0x2000 | 0x0400 | 0x0020;
-            ext.BasicLimitInformation.PriorityClass = 0x4000;      // BELOW_NORMAL_PRIORITY_CLASS
+            // KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION: nothing outlives this process, and a crash never opens a dialog
+            ext.BasicLimitInformation.LimitFlags = 0x2000 | 0x0400;
+            if (belowNormal)
+            {
+                ext.BasicLimitInformation.LimitFlags |= 0x0020;        // PRIORITY_CLASS
+                ext.BasicLimitInformation.PriorityClass = 0x4000;      // BELOW_NORMAL_PRIORITY_CLASS
+            }
             if (!N.SetInformationJobObject(job, 9, ref ext, Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION))))
             {
                 why = "job limits, win32 error " + Marshal.GetLastWin32Error();
@@ -869,13 +916,14 @@ namespace PcmQuiet
                 string where = stationName + "\\" + deskName;
 
                 string why;
-                job = MakeJob(out why);
+                bool belowNormal = opt.ContainsKey("below-normal");
+                job = MakeJob(belowNormal, out why);
                 if (job == IntPtr.Zero)
                 {
                     Out.Say("REFUSED: no job object (" + why + "). Nothing was started.");
                     return 93;
                 }
-                Out.Say("job                        kill-on-close, below-normal priority, no crash dialogs, no desktop switch, no display or system-parameter change, no exit-windows");
+                Out.Say("job                        kill-on-close, " + (belowNormal ? "below-normal" : "normal") + " priority, no crash dialogs, no desktop switch, no display or system-parameter change, no exit-windows");
 
                 witness = new Witness(job, desktop);
                 witness.Start();
@@ -938,7 +986,7 @@ namespace PcmQuiet
 
                 // ---- the script
                 int scriptCode = 0;
-                double scriptSeconds = 0;
+                double scriptSeconds = 0, machineBusy = -1;
                 string logFile = Path.Combine(outDir, "run-tests.log");
                 bool timedOut = false;
                 if (!probeOnly)
@@ -967,10 +1015,16 @@ namespace PcmQuiet
                     string line = Quote(cmd) + " /d /s /c \"chcp 65001>nul & call " + Quote(script) + "\"";
                     Out.Say("command                    " + line);
                     Out.Say("working directory          " + tree + "; timeout " + timeoutSec + " s");
+                    long idle0, kernel0, user0, idle1, kernel1, user1;
+                    bool load0 = N.GetSystemTimes(out idle0, out kernel0, out user0);
+                    witness.Watch(logFile);
                     Stopwatch sw = Stopwatch.StartNew();
                     scriptCode = RunIsolated(cmd, line, tree, where, job, logFile, timeoutSec, out why);
                     sw.Stop();
                     scriptSeconds = sw.Elapsed.TotalSeconds;
+                    // GetSystemTimes: kernel time includes idle time. Busy = everything that was not idle.
+                    if (load0 && N.GetSystemTimes(out idle1, out kernel1, out user1) && (kernel1 - kernel0) + (user1 - user0) > 0)
+                        machineBusy = 100.0 * (1.0 - (double)(idle1 - idle0) / ((kernel1 - kernel0) + (user1 - user0)));
                     if (scriptCode == -1)
                     {
                         Out.Say("REFUSED: the script could not be started (" + why + ").");
@@ -1016,7 +1070,7 @@ namespace PcmQuiet
                     + "'; processes ever seen in our job: " + witness.JobPidsEver.Count + " (at most " + witness.JobProcessesPeak + " at once"
                     + (haveAcct ? "; " + acct.TotalProcesses + " by the job's own count" : "") + ")");
                 string owners = "";
-                foreach (KeyValuePair<int, string> kv in witness.ForegroundOwners) owners += (owners.Length > 0 ? ", " : "") + kv.Value + " (pid " + kv.Key + ")";
+                foreach (KeyValuePair<int, string> kv in witness.ForegroundOwners) owners += (owners.Length > 0 ? ", " : "") + kv.Value;
                 Out.Say("foreground window          ours in " + witness.ForegroundOurs + " of " + witness.Samples + " samples; it changed " + witness.ForegroundChanges
                     + " time(s) and was nobody's in " + witness.ForegroundNone + "; it belonged to: " + (owners.Length == 0 ? "(nothing seen)" : owners));
                 Out.Say("  control                  " + (witness.ControlRan
@@ -1053,7 +1107,7 @@ namespace PcmQuiet
                 if (witness.ForeignRuns.Count > 0)
                 {
                     string runs = "";
-                    foreach (KeyValuePair<int, string> kv in witness.ForeignRuns) runs += (runs.Length > 0 ? ", " : "") + kv.Value + " (pid " + kv.Key + ")";
+                    foreach (KeyValuePair<int, string> kv in witness.ForeignRuns) runs += (runs.Length > 0 ? ", " : "") + kv.Value;
                     Out.Say("ANOTHER TEST RUN OVERLAPPED THIS ONE: " + runs + ". It listens on the same ports: a clash below is its doing, and ours may have hurt it too.");
                 }
 
@@ -1066,7 +1120,24 @@ namespace PcmQuiet
 
                 // ---- the result
                 bool clash = false;
-                if (!probeOnly) clash = Summarise(logFile, outDir, scriptCode, scriptSeconds, timedOut);
+                if (!probeOnly)
+                {
+                    clash = Summarise(logFile, outDir, scriptCode, timedOut);
+                    string parts = "";
+                    double last = 0;
+                    string lastName = "builds";
+                    foreach (KeyValuePair<string, double> m in witness.Milestones)
+                    {
+                        parts += (parts.Length > 0 ? ", " : "") + lastName + " " + Num(m.Value - last, "0.0") + " s";
+                        last = m.Value;
+                        lastName = m.Key;
+                    }
+                    parts += (parts.Length > 0 ? ", " : "") + lastName + " " + Num(Math.Max(0, scriptSeconds - last), "0.0") + " s";
+                    Out.Say("wall clock                 " + Num(scriptSeconds, "0.0") + " s for the script: " + parts);
+                    Out.Say("  what it ran against      " + (haveAcct ? "our processes used " + Num((acct.TotalUserTime + acct.TotalKernelTime) / 1e7, "0.0") + " s of CPU; " : "")
+                        + (machineBusy >= 0 ? "the whole machine was " + Num(machineBusy, "0") + " % busy meanwhile (" + Environment.ProcessorCount + " logical processors)" : "machine load unknown")
+                        + (witness.ForeignRuns.Count > 0 ? "; another test run overlapped" : ""));
+                }
                 Out.Say("");
                 if (breach) { Out.Say("RESULT: ISOLATION BREACH SEEN ON THE OWNER'S DESKTOP (see BREACH above) - exit code 97"); return 97; }
                 if (timedOut) { Out.Say("RESULT: TIMEOUT - everything was killed - exit code 98"); return 98; }
@@ -1149,7 +1220,7 @@ namespace PcmQuiet
         }
 
         // Returns true when a loopback listener could not be opened: a clash with another run, not a test failure.
-        private static bool Summarise(string logFile, string outDir, int scriptCode, double seconds, bool timedOut)
+        private static bool Summarise(string logFile, string outDir, int scriptCode, bool timedOut)
         {
             Out.Say("");
             Out.Say("== the suites");
@@ -1193,7 +1264,6 @@ namespace PcmQuiet
             using (SHA256 sha = SHA256.Create())
                 print = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canon.ToString()))).Replace("-", "").Substring(0, 16).ToLowerInvariant();
             Out.Say("results                    " + resultsFile + " - " + checks.Count + " checks as suite, group, verdict, name (no details); fingerprint " + print);
-            Out.Say("wall clock                 " + Num(seconds, "0.0") + " s for the script (two builds and both suites)");
             return listener > 0;
         }
     }

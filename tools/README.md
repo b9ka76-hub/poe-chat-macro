@@ -20,7 +20,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\quiet\quiet.ps1 -ShowL
 
 The script itself is not modified: `cmd.exe` runs it, with its two csc builds, inside the logon session's
 non-interactive window station (own clipboard, no hotkeys, no input, nothing on a screen), in a
-kill-on-close job, with a `TEMP` of its own and `POE_FRAMES` pointing at the main working tree's frames.
+kill-on-close job at normal priority (`-BelowNormal` lowers it; see the script's header), with a `TEMP` of
+its own and `POE_FRAMES` pointing at the main working tree's frames.
 `-ProbeOnly` proves that isolation in about two seconds and runs nothing.
 
 Every run prints, and saves in a new `tools\quiet\out\run-<time>-<pid>\` folder:

@@ -2,7 +2,7 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\quiet\quiet.ps1
 #              [-Tree <poe-chat-macro folder>] [-Out <folder>] [-Script <a .cmd>] [-Frames <folder>]
-#              [-TimeoutSec 900] [-WaitSec 1800] [-ProbeOnly] [-ShowLog] [-KeepTemp]
+#              [-TimeoutSec 900] [-WaitSec 1800] [-ProbeOnly] [-ShowLog] [-KeepTemp] [-BelowNormal]
 #
 #   -Tree      the folder that holds tests\run-tests.cmd. Default: the tree this copy of the tool lives in.
 #   -Out       where run-tests.log, quiet-report.txt and results.txt go. Default: a new folder under
@@ -13,6 +13,10 @@
 #              where a second worktree of this repository finds the one copy of the frames.
 #   -ProbeOnly prove the isolation (about 2 s) and run nothing.
 #   -ShowLog   print the whole run-tests.log after the report.
+#   -BelowNormal  run everything at below-normal priority (the default is normal). Kinder to a game, but
+#              behind other normal-priority work it starves: on 2026-12-23, with other agents' builds and
+#              runs going, one run took 319 s below-normal and the next 44 s at normal priority with the
+#              machine 88 % busy (a single unpaired comparison). Our processes use about 1.6 cores while running.
 #
 # Never run tests\run-tests.cmd directly while the owner is at the PC: it shows a window, takes the
 # focus, registers the real F8 / F9 / F7 / F6 and overwrites the clipboard. What this does instead,
@@ -27,7 +31,8 @@ param(
     [int]$WaitSec = 1800,
     [switch]$ProbeOnly,
     [switch]$ShowLog,
-    [switch]$KeepTemp
+    [switch]$KeepTemp,
+    [switch]$BelowNormal
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -90,6 +95,7 @@ if ($Frames)    { $runArgs += "--frames=$Frames" }
 if ($head)      { $runArgs += "--head=$head" }
 if ($ProbeOnly) { $runArgs += '--probe' }
 if ($KeepTemp)  { $runArgs += '--keep-temp' }
+if ($BelowNormal) { $runArgs += '--below-normal' }
 & $exe @runArgs
 $rc = $LASTEXITCODE
 $log = Join-Path $Out 'run-tests.log'
