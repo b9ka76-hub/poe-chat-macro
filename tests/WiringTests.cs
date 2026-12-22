@@ -2448,7 +2448,8 @@ namespace PoeChatMacro
                 Label l = c as Label;
                 if (l != null) return l.Text;
             }
-            return "";
+            // The redesign's kit paints the hint itself (ShadInput.Placeholder, multi-line included).
+            return pane.Placeholder ?? "";
         }
 
         private static void TelegramIsWired()
@@ -3980,7 +3981,16 @@ namespace PoeChatMacro
                                && !r.IntersectsWith(t),
                         "chrome button " + Who(f, b) + " stays in the chrome row, clear of the tabs, " + Span(r));
                 }
-                TestKit.Walked(chrome, 3, "the chrome's window buttons (collapse, minimise, close)");
+                // Minimise and close are painted cells of ShadTitleBar, not controls: the only chrome
+                // button is btnLock, and it must sit exactly in the free cell the title bar leaves for it.
+                TestKit.Walked(chrome, 1, "the chrome's collapse button");
+                var bar = F(f, "titleBar") as ShadTitleBar;
+                if (bar != null)
+                {
+                    Rectangle cell = bar.CollapseCell;
+                    cell.Offset(TestKit.BoundsIn(bar, f).Location);
+                    TestKit.Ok(cell.Contains(l), "the collapse button sits in the title bar's free cell, " + Span(l) + " in " + Span(cell));
+                }
             }
             finally { f.Dispose(); }
         }

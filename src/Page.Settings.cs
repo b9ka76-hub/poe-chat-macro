@@ -155,6 +155,7 @@ namespace PoeChatMacro
                 + "При отправке подставляются {cmd} {t} {lang} {tag} {msg} {price} {n} {max}.", 460);
             int paneTop = y + 2 + Kit.HeadH + 2;
             inpSteps = Kit.Pane(s, 0, paneTop, Kit.SectionW, SettingsSaveTop + Kit.RowH - paneTop, true, false);
+            inpSteps.SetPlaceholder("one line per step: text|delay in ms");
             inpSteps.Text = cfg.Steps;
 
             // Keep the total honest as soon as anything feeding it changes (the legacy tail of BuildAdvanced;

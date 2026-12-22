@@ -128,7 +128,7 @@ namespace PoeChatMacro
             };
 
             // Packed from the right edge: the last caption ends on the content edge, its box 12 px past it.
-            int right = Kit.ClientW - Kit.PadX + MsgTextInset;
+            int right = Kit.ClientW - Kit.PadX;   // text buttons end at the content edge (nothing clips)
             btnClear = TextButton(pn, "Clear slot", ref right, y);
             btnCopy = TextButton(pn, "Copy", ref right, y);
             btnDup = TextButton(pn, "Duplicate", ref right, y);
@@ -497,7 +497,7 @@ namespace PoeChatMacro
                 RebindHotkeys();
             };
 
-            int right = Kit.ClientW - Kit.PadX + MsgTextInset;
+            int right = Kit.ClientW - Kit.PadX;   // text buttons end at the content edge (nothing clips)
             ShadButton btnClearMacro = TextButton(pn, "Clear", ref right, y);
             int runW = Kit.ButtonW("Run now", KitButton.Quiet);
             ShadButton btnRun = Kit.Button(pn, "Run now", KitButton.Quiet, right - Kit.Gap4 - runW, y, runW);
@@ -536,6 +536,7 @@ namespace PoeChatMacro
 
             y += Kit.RowH + Kit.Gap4;
             inpMacroSteps = Kit.Pane(pn, Kit.PadX, y, Kit.ContentW, MsgFootY - Kit.Gap8 - y, true, false);
+            inpMacroSteps.SetPlaceholder("one line per step: text|delay in ms");
             inpMacroSteps.Text = CurrentVariant().Steps;
             inpMacroSteps.Inner.TextChanged += delegate
             {

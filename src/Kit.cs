@@ -278,6 +278,10 @@ namespace PoeChatMacro
             int gap = after is ShadCheck ? 6 : 8;
             int inset = (b.Width - HelpBadge.Circle) / 2;
             b.Location = new Point(InkRight(after) + gap - inset, after.Top + (after.Height - b.Height) / 2);
+            // The owner's box is measured with slack (the wider of two faces); end it where the badge's hit
+            // area begins, so the two never overlap - the circle still sits 6-8 px after the ink.
+            if (after.Parent == parent && Right(after) > b.Left && b.Left > after.Left)
+                after.Width = b.Left - after.Left;
             parent.Controls.Add(b);
             return b;
         }

@@ -168,23 +168,23 @@ namespace PoeChatMacro
             {
                 TestKit.Ok(prose.Inner.Multiline, "a prose pane is still multiline");
                 TestKit.Ok(!prose.Monospace, "a prose pane is not monospace");
-                TestKit.Ok(object.ReferenceEquals(prose.Inner.Font, Theme.FontSm), "a prose pane gets the body font");
+                TestKit.Ok(object.ReferenceEquals(prose.Inner.Font, Theme.FontBody), "a prose pane gets the body font");
             }
             using (var code = new ShadInput(true, true))
             {
                 TestKit.Ok(code.Inner.Multiline, "a code pane is multiline");
                 TestKit.Ok(code.Monospace, "a code pane is monospace");
-                TestKit.Ok(object.ReferenceEquals(code.Inner.Font, Theme.FontMono), "a code pane gets the mono font");
+                TestKit.Ok(object.ReferenceEquals(code.Inner.Font, Theme.FontStamp), "a code pane gets the mono font");
             }
             using (var line = new ShadInput(false))
             {
                 TestKit.Ok(!line.Inner.Multiline, "a single-line field is not multiline");
-                TestKit.Ok(object.ReferenceEquals(line.Inner.Font, Theme.FontSm), "a single-line field keeps the body font");
+                TestKit.Ok(object.ReferenceEquals(line.Inner.Font, Theme.FontBody), "a single-line field keeps the body font");
             }
             using (var monoLine = new ShadInput(false, true))
             {
                 TestKit.Ok(!monoLine.Inner.Multiline, "monospace does not imply multiline");
-                TestKit.Ok(object.ReferenceEquals(monoLine.Inner.Font, Theme.FontMono), "a single-line command field is monospace");
+                TestKit.Ok(object.ReferenceEquals(monoLine.Inner.Font, Theme.FontStamp), "a single-line command field is monospace");
             }
         }
 
@@ -196,9 +196,10 @@ namespace PoeChatMacro
             {
                 f = (Form)Activator.CreateInstance(typeof(MainForm), true);
 
-                Prose(f, "inpMessage", "the message pool");
-                Prose(f, "inpIgnore", "the ignore list");
-                Prose(f, "inpQueue", "the queue pane");
+                // The advert editor is prose in the editor role (docs/REDESIGN.md 4.3: 9.5 pt body face).
+                Prose(f, "inpMessage", "the message pool", Theme.FontEditor);
+                Prose(f, "inpIgnore", "the ignore list", Theme.FontBody);
+                Prose(f, "inpQueue", "the queue pane", Theme.FontBody);
                 Code(f, "inpSteps", "the step/delay editor");
                 Code(f, "inpMacroSteps", "the macro step editor");
                 Code(f, "inpDecisions", "the decision log");
@@ -206,17 +207,18 @@ namespace PoeChatMacro
             finally { if (f != null) f.Dispose(); }
         }
 
-        private static void Prose(Form f, string field, string what)
+        // The redesign's roles: prose in a body-face role, code in the mono stamp role (docs/REDESIGN.md 4.3).
+        private static void Prose(Form f, string field, string what, Font role)
         {
             var box = (ShadInput)F(f, field);
-            TestKit.Check(!box.Monospace && object.ReferenceEquals(box.Inner.Font, Theme.FontSm),
+            TestKit.Check(!box.Monospace && object.ReferenceEquals(box.Inner.Font, role),
                 what + " renders in the body font", box.Inner.Font.FontFamily.Name);
         }
 
         private static void Code(Form f, string field, string what)
         {
             var box = (ShadInput)F(f, field);
-            TestKit.Check(box.Monospace && object.ReferenceEquals(box.Inner.Font, Theme.FontMono),
+            TestKit.Check(box.Monospace && object.ReferenceEquals(box.Inner.Font, Theme.FontStamp),
                 what + " stays monospace", box.Inner.Font.FontFamily.Name);
         }
 
