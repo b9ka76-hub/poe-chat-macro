@@ -55,7 +55,14 @@ namespace PoeChatMacro
             TopicDef t = v.Find(topicId);
             if (t == null) return "";
             string s = russian ? t.Ru : t.En;
-            return s == null ? "" : s;
+            if (s == null) return "";
+            // {price} in an answer means the same number the advert and the
+            // haggle check use. Without it the price lives in three places
+            // and quietly disagrees with itself: the shipped answer said
+            // 3 div while the owner charged 4.
+            return s.IndexOf("{price}", StringComparison.Ordinal) >= 0
+                ? s.Replace("{price}", Classifier.PriceText(Classifier.AskPriceDiv))
+                : s;
         }
     }
 

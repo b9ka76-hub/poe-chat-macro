@@ -191,7 +191,7 @@ namespace PoeChatMacro
                 "прям щас", "right now"));
             v.Topics.Add(new TopicDef("price",
                 new string[] { "цена", "почем", "стоит", "див", "div", "хаус", "chaos", "price", "за скольк" },
-                "3 див, оплата после босса", "3 div, paid after the boss"));
+                "{price} див, оплата после босса", "{price} div, paid after the boss"));
             v.Topics.Add(new TopicDef("reqs",
                 new string[] { "требован", "хп", " hp", "шмот", "гир", "резист", "gear", "requir", "билд" },
                 "требований нет", "no requirements"));
@@ -360,6 +360,16 @@ namespace PoeChatMacro
         // the same price: the day he sells at 5 div, a hardcoded 3 would label
         // every "за 4 дивана?" a haggle instead of a question.
         public static double AskPriceDiv = OwnerPriceDiv;
+
+        // "4", not "4.0". Lives here because both the answers and the advert
+        // print the same number and must print it the same way.
+        public static string PriceText(double div)
+        {
+            if (div <= 0.0) return "";
+            if (Math.Abs(div - Math.Round(div)) < 0.001)
+                return ((int)Math.Round(div)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return div.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        }
 
         // Rough divine-per-chaos rate. Only its order of magnitude matters: it
         // decides whether a chaos-denominated offer undercuts the asking price.

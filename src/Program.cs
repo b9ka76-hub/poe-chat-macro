@@ -407,9 +407,12 @@ namespace PoeChatMacro
             {
                 string[] names = { "\u0420\u0443\u0441\u0441\u043A\u0438\u0439", "English", "", "", "" };
                 // Only the two codes confirmed in game ship filled in:
-                // "/trade 1 \u0440\u0443" and "/trade 1 en". Slots 3-5 are left blank on
+                // "/trade 1 ru" and "/trade 1 en". Slots 3-5 are left blank on
                 // purpose - a guessed code answers "That realm does not exist".
-                string[] langs = { "\u0440\u0443", "en", "", "", "" };
+                // The Russian code is LATIN "ru": it shipped as Cyrillic "\u0440\u0443"
+                // until the owner said so on 2026-12-22, and he is the one
+                // typing it into the game every day.
+                string[] langs = { "ru", "en", "", "", "" };
                 string[] bodies = { RuTemplate, EnTemplate, "", "", "" };
                 for (int i = 0; i < list.Count && i < names.Length; i++)
                 {
