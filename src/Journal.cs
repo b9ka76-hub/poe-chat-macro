@@ -40,6 +40,10 @@ namespace PoeChatMacro
         // Telegram refuses a document above 50 MB; stay clear of the edge.
         public const int MaxUploadBytes = 47185920;
 
+        // "Upload log" sends this many days of journal and pictures, today
+        // included.
+        public const int UploadDays = 3;
+
         // The longest kind (INVITE, SCREEN, DECIDE) plus one.
         private const int KindWidth = 7;
         private const string Bar = " | ";
@@ -311,6 +315,188 @@ namespace PoeChatMacro
                 error = "не удалось собрать архив с картинками: " + ex.Message;
                 return "";
             }
+        }
+
+        // ---------------------------------------------------------- the last days
+
+        // The days among today-(days-1)..today that kept a journal, oldest
+        // first, as dates. Empty for a missing folder; never throws.
+        public static DateTime[] RecentDays(string dir, DateTime today, int days)
+        {
+            var found = new List<DateTime>();
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return found.ToArray();
+                for (int back = days - 1; back >= 0; back--)
+                {
+                    DateTime day = today.Date.AddDays(-back);
+                    if (File.Exists(FileFor(dir, day))) found.Add(day);
+                }
+            }
+            catch (Exception) { }
+            return found.ToArray();
+        }
+
+        // The days' journals as one file in outDir: journal-<first>_<last>.txt,
+        // or journal-<day>.txt for one day. Each day sits under a line
+        // "==== yyyy-MM-dd ====" (no " | " in it, so Summarize skips it) and
+        // its lines are copied byte for byte, read with sharing because the
+        // program may be appending to today's. A day without a journal is left
+        // out. "" with no error when there is nothing to join; "" with an
+        // error when the file could not be built.
+        public static string JoinDays(string dir, DateTime[] days, string outDir, out string error)
+        {
+            error = "";
+            string joined = "";
+            bool made = false;
+            try
+            {
+                DateTime[] asked = Ordered(days);
+                var kept = new List<DateTime>();
+                for (int i = 0; i < asked.Length; i++)
+                    if (!string.IsNullOrEmpty(dir) && File.Exists(FileFor(dir, asked[i]))) kept.Add(asked[i]);
+                if (kept.Count == 0) return "";
+                if (string.IsNullOrEmpty(outDir))
+                {
+                    error = "не задана папка, куда собрать журнал";
+                    return "";
+                }
+
+                // One day joined into the journal folder itself would truncate
+                // the very file it is about to read.
+                joined = Path.Combine(outDir, "journal-" + SpanTag(asked, "_") + ".txt");
+                string target = Path.GetFullPath(joined);
+                for (int i = 0; i < kept.Count; i++)
+                    if (string.Equals(target, Path.GetFullPath(FileFor(dir, kept[i])), StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = "журнал нельзя собрать поверх журнала за " + DayText(kept[i]);
+                        return "";
+                    }
+
+                Directory.CreateDirectory(outDir);
+                using (var output = new FileStream(joined, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    made = true;
+                    for (int i = 0; i < kept.Count; i++)
+                        WriteDay(output, kept[i], ReadShared(FileFor(dir, kept[i])));
+                }
+                return joined;
+            }
+            catch (Exception ex)
+            {
+                error = "не удалось собрать журнал за несколько дней: " + ex.Message;
+                if (made) TryDelete(joined);
+                return "";
+            }
+        }
+
+        // The pictures of several days in one archive beside the journal:
+        // shots-<first>_<last>.zip, or shots-<day>.zip for one day, as the
+        // one-day ZipShots names it. "" with no error when none of the days
+        // kept a picture; "" with an error when it could not be built.
+        public static string ZipShots(string dir, DateTime[] days, out string error)
+        {
+            error = "";
+            string zip = "";
+            bool made = false;
+            try
+            {
+                DateTime[] asked = Ordered(days);
+                if (asked.Length == 0 || string.IsNullOrEmpty(dir)) return "";
+                string shots = ShotDir(dir);
+                if (!Directory.Exists(shots)) return "";
+                var files = new List<string>();
+                for (int i = 0; i < asked.Length; i++)
+                {
+                    string[] taken = Directory.GetFiles(shots, "shot-" + DayText(asked[i]) + "-*.png");
+                    Array.Sort(taken, StringComparer.Ordinal);
+                    files.AddRange(taken);
+                }
+                if (files.Count == 0) return "";
+
+                zip = Path.Combine(dir, "shots-" + SpanTag(asked, "_") + ".zip");
+                if (File.Exists(zip)) File.Delete(zip);
+                using (var z = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    made = true;
+                    for (int i = 0; i < files.Count; i++)
+                        System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, files[i], Path.GetFileName(files[i]));
+                }
+                return zip;
+            }
+            catch (Exception ex)
+            {
+                error = "не удалось собрать архив с картинками: " + ex.Message;
+                if (made) TryDelete(zip);
+                return "";
+            }
+        }
+
+        // The days as a caption says them: "2026-12-20 - 2026-12-22", one
+        // date for one day, "" for none.
+        public static string DaySpan(DateTime[] days)
+        {
+            DateTime[] list = Ordered(days);
+            return list.Length == 0 ? "" : SpanTag(list, " - ");
+        }
+
+        // Distinct dates, oldest first; none for null.
+        private static DateTime[] Ordered(DateTime[] days)
+        {
+            var list = new List<DateTime>();
+            if (days != null)
+                for (int i = 0; i < days.Length; i++)
+                    if (!list.Contains(days[i].Date)) list.Add(days[i].Date);
+            list.Sort();
+            return list.ToArray();
+        }
+
+        // One date for one day, else the first and the last joined by sep.
+        private static string SpanTag(DateTime[] ordered, string sep)
+        {
+            string first = DayText(ordered[0]);
+            return ordered.Length == 1 ? first : first + sep + DayText(ordered[ordered.Length - 1]);
+        }
+
+        private static string DayText(DateTime day)
+        {
+            return day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        // The header, then the day's bytes as they are: a BOM someone's editor
+        // put in front is dropped, and a last line cut short by a crash still
+        // ends its line so the next header starts on its own.
+        private static void WriteDay(Stream output, DateTime day, byte[] body)
+        {
+            WriteText(output, "==== " + DayText(day) + " ====\r\n");
+            int from = body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF ? 3 : 0;
+            output.Write(body, from, body.Length - from);
+            if (body.Length > from && body[body.Length - 1] != (byte)'\n') WriteText(output, "\r\n");
+        }
+
+        private static void WriteText(Stream output, string text)
+        {
+            byte[] b = new UTF8Encoding(false).GetBytes(text);
+            output.Write(b, 0, b.Length);
+        }
+
+        // A day's file as it is now, while the program may be appending to it.
+        private static byte[] ReadShared(string path)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var ms = new MemoryStream())
+            {
+                fs.CopyTo(ms);
+                return ms.ToArray();
+            }
+        }
+
+        // No half-built file is left behind. The error that brought us here is
+        // already the caller's; a file that will not go is not a second one.
+        private static void TryDelete(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); }
+            catch (Exception) { }
         }
     }
 }
