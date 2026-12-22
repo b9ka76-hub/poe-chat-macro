@@ -7,7 +7,12 @@ using System.Text;
 namespace PoeChatMacro
 {
     // The line shapes of the PoE client log that this feature cares about.
-    internal enum ChatKind { None, Whisper, Joined, Left, RunStart, LogReopened, PartyFull }
+    // New kinds are APPENDED: the numbers are written to the journal.
+    internal enum ChatKind
+    {
+        None, Whisper, Joined, Left, RunStart, LogReopened, PartyFull,
+        TradeAccepted, TradeCancelled
+    }
 
     internal struct ChatLine
     {
@@ -54,6 +59,18 @@ namespace PoeChatMacro
         private const string FailTag = "failed to send invit";
         private const string FullTag = "party is already full";
 
+        // The two notices the payment ledger is built on. Counted on the
+        // owner's own live log (116,953 lines): ": Trade accepted." 343 times
+        // and ": Trade cancelled." 141 times, every one of them this bare
+        // sentence behind the game's own colon under an INFO Client header,
+        // and NOT ONE naming anybody. So these kinds carry no name: the game
+        // says a trade happened, never with whom, and whose it was can only
+        // come from what the program did last. The same log has no line at all
+        // for a request sent, received, declined or expired, and the American
+        // "Trade canceled." never occurs - only the British spelling is taken.
+        private const string TradeOkTail = "Trade accepted.";
+        private const string TradeNoTail = "Trade cancelled.";
+
         private static readonly ChatLine Nothing =
             new ChatLine { Kind = ChatKind.None, Name = "", Text = "" };
 
@@ -76,6 +93,9 @@ namespace PoeChatMacro
 
             ChatLine area = ParseArea(body);
             if (area.Kind != ChatKind.None) return area;
+
+            ChatLine trade = ParseTrade(body);
+            if (trade.Kind != ChatKind.None) return trade;
 
             ChatLine whisper = ParseWhisper(body);
             if (whisper.Kind != ChatKind.None) return whisper;
@@ -104,6 +124,20 @@ namespace PoeChatMacro
             string name = head.Trim();
             if (name.Length == 0 || name.IndexOf(' ') >= 0 || name == "You") return Nothing;
             return new ChatLine { Kind = kind, Name = name, Text = "" };
+        }
+
+        // ": Trade accepted." / ": Trade cancelled." - anchored on the end of
+        // the sentence, the way the area lines are, so words after it never
+        // match. Words IN FRONT of it are left to Trusted, which holds the
+        // body to the bare sentence: a buyer typing it in any channel reaches
+        // here too, and only Trusted can tell the two apart.
+        private static ChatLine ParseTrade(string body)
+        {
+            if (body.EndsWith(TradeOkTail, StringComparison.Ordinal))
+                return new ChatLine { Kind = ChatKind.TradeAccepted, Name = "", Text = TradeOkTail };
+            if (body.EndsWith(TradeNoTail, StringComparison.Ordinal))
+                return new ChatLine { Kind = ChatKind.TradeCancelled, Name = "", Text = TradeNoTail };
+            return Nothing;
         }
 
         // "@From <TAG> Name: text" - the guild tag is dropped, the name is kept verbatim.
@@ -337,6 +371,10 @@ namespace PoeChatMacro
                     return notice && said == parsed.Name + JoinedTail;
                 case ChatKind.Left:
                     return notice && said == parsed.Name + LeftTail;
+                case ChatKind.TradeAccepted:
+                    return notice && said == TradeOkTail;
+                case ChatKind.TradeCancelled:
+                    return notice && said == TradeNoTail;
                 case ChatKind.PartyFull:
                     return (notice && StartsRefusal(said)) || (noChat && StartsRefusal(Body(line)));
                 case ChatKind.RunStart:

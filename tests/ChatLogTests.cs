@@ -40,6 +40,7 @@ namespace PoeChatMacro
             TrustedCarriesTheFeedId();
             TrustedHoldsOnGeneratedLines();
             TrustedOnASecondRealLog();
+            TrustedTakesTheTradeLines();
         }
 
         private const string Real =
@@ -614,18 +615,22 @@ namespace PoeChatMacro
             "Victim_Nine has left the area.",
             "Failed to send invitation because your party is already full.",
             "Generating level 1 area \"x\" with seed 1",
-            "***** LOG FILE OPENING *****"
+            "***** LOG FILE OPENING *****",
+            "Trade accepted.",
+            "Trade cancelled."
         };
 
         private static readonly ChatKind[] RuseKind = new ChatKind[]
         {
             ChatKind.Whisper, ChatKind.Joined, ChatKind.Left,
-            ChatKind.PartyFull, ChatKind.RunStart, ChatKind.LogReopened
+            ChatKind.PartyFull, ChatKind.RunStart, ChatKind.LogReopened,
+            ChatKind.TradeAccepted, ChatKind.TradeCancelled
         };
 
         private static readonly string[] RuseName = new string[]
         {
-            "a whisper", "an arrival", "a departure", "a full party", "a run start", "a reopened log"
+            "a whisper", "an arrival", "a departure", "a full party", "a run start", "a reopened log",
+            "a trade accepted", "a trade cancelled"
         };
 
         // Every forgery found in review, in a line of the real shape:
@@ -675,7 +680,8 @@ namespace PoeChatMacro
             ChatKind[] alone = new ChatKind[]
             {
                 ChatKind.Whisper, ChatKind.Joined, ChatKind.Left,
-                ChatKind.Whisper, ChatKind.RunStart, ChatKind.LogReopened
+                ChatKind.Whisper, ChatKind.RunStart, ChatKind.LogReopened,
+                ChatKind.TradeAccepted, ChatKind.TradeCancelled
             };
             for (int r = 0; r < Ruse.Length; r++)
             {
@@ -861,7 +867,8 @@ namespace PoeChatMacro
                 "a reopened log, the banner behind stray spaces",
                 "a reopened log on the first line of a file with a byte order mark",
                 "a full party on the game's own line", "a full party on a line with no colon",
-                "a full party in other letters"
+                "a full party in other letters",
+                "a trade accepted", "a trade cancelled"
             };
             string run = "Generating level 80 area \"Sanctum_4_Foyer_3\" with seed 1";
             string[] lines = new string[]
@@ -879,14 +886,17 @@ namespace PoeChatMacro
                 "\uFEFF2026/12/18 13:03:47 ***** LOG FILE OPENING *****",
                 Head + ": Failed to send invitation because your party is already full.",
                 Head + "Failed to send invitation because your party is already full.",
-                Head + ": failed to send INVITATION because your Party is already FULL"
+                Head + ": failed to send INVITATION because your Party is already FULL",
+                Head + ": Trade accepted.",
+                Head + ": Trade cancelled."
             };
             ChatKind[] kind = new ChatKind[]
             {
                 ChatKind.Whisper, ChatKind.Whisper, ChatKind.Joined, ChatKind.Left,
                 ChatKind.RunStart, ChatKind.RunStart, ChatKind.RunStart,
                 ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened,
-                ChatKind.PartyFull, ChatKind.PartyFull, ChatKind.PartyFull
+                ChatKind.PartyFull, ChatKind.PartyFull, ChatKind.PartyFull,
+                ChatKind.TradeAccepted, ChatKind.TradeCancelled
             };
             for (int i = 0; i < lines.Length; i++)
             {
@@ -910,7 +920,9 @@ namespace PoeChatMacro
                 "Mate_Four has left the area.",
                 "Failed to send invitation because your party is already full.",
                 "Generating level 80 area \"Sanctum_4_Foyer_3\" with seed 1",
-                "***** LOG FILE OPENING *****"
+                "***** LOG FILE OPENING *****",
+                "Trade accepted.",
+                "Trade cancelled."
             };
             string[] what = new string[]
             {
@@ -927,12 +939,13 @@ namespace PoeChatMacro
             // What the engine is told, phrase by phrase; "-" is nothing.
             string[] owed = new string[]
             {
-                "Joined Left PartyFull - -",
-                "- - PartyFull RunStart -",
-                "- - PartyFull RunStart -",
-                "- - PartyFull RunStart LogReopened",
-                "- - - - LogReopened",
-                "- - - - -", "- - - - -", "- - - - -", "- - - - -", "- - - - -", "- - - - -"
+                "Joined Left PartyFull - - TradeAccepted TradeCancelled",
+                "- - PartyFull RunStart - - -",
+                "- - PartyFull RunStart - - -",
+                "- - PartyFull RunStart LogReopened - -",
+                "- - - - LogReopened - -",
+                "- - - - - - -", "- - - - - - -", "- - - - - - -", "- - - - - - -", "- - - - - - -",
+                "- - - - - - -"
             };
             for (int o = 0; o < open.Length; o++)
             {
@@ -1093,6 +1106,12 @@ namespace PoeChatMacro
                     string said = gameLine ? seen.Text : noChat ? body : "-";
                     ok = said.ToLowerInvariant().IndexOf("failed to send invitation", StringComparison.Ordinal) == 0;
                     break;
+                case ChatKind.TradeAccepted:
+                    ok = gameLine && seen.Text == "Trade accepted.";
+                    break;
+                case ChatKind.TradeCancelled:
+                    ok = gameLine && seen.Text == "Trade cancelled.";
+                    break;
             }
             return ok ? engine.Kind : ChatKind.None;
         }
@@ -1143,7 +1162,8 @@ namespace PoeChatMacro
                 "Failed to send invitation because your party is already full.", "party is already full",
                 "failed to send invit", "Generating level 1 area \"x\" with seed 1", "Generating level ", " area \"",
                 "***** LOG FILE OPENING *****", ": ", ":", " ", "] ", "[", "<", ">", "You", "Mate_Four",
-                "$", "#", "%", "&", "@To ", ""
+                "$", "#", "%", "&", "@To ", "",
+                "Trade accepted.", "Trade cancelled.", "Trade accepted", "trade accepted."
             };
 
             List<string> lines = new List<string>();
@@ -1185,7 +1205,8 @@ namespace PoeChatMacro
                     if (told.Kind == ChatKind.PartyFull && seen.Channel == FeedChannel.System) fullOwn++;
                     if (told.Kind == ChatKind.PartyFull && seen.Channel == FeedChannel.None) fullPlain++;
                     bool notice = engine.Kind == ChatKind.Joined || engine.Kind == ChatKind.Left
-                        || engine.Kind == ChatKind.PartyFull;
+                        || engine.Kind == ChatKind.PartyFull
+                        || engine.Kind == ChatKind.TradeAccepted || engine.Kind == ChatKind.TradeCancelled;
                     bool turn = engine.Kind == ChatKind.RunStart || engine.Kind == ChatKind.LogReopened
                         || engine.Kind == ChatKind.PartyFull;
                     bool ownChannel = (notice && seen.Channel == FeedChannel.System)
@@ -1208,7 +1229,8 @@ namespace PoeChatMacro
             // kind must have been both passed on and held back by its shape.
             ChatKind[] game = new ChatKind[]
             {
-                ChatKind.Joined, ChatKind.Left, ChatKind.PartyFull, ChatKind.RunStart, ChatKind.LogReopened
+                ChatKind.Joined, ChatKind.Left, ChatKind.PartyFull, ChatKind.RunStart, ChatKind.LogReopened,
+                ChatKind.TradeAccepted, ChatKind.TradeCancelled
             };
             bool every = kept[(int)ChatKind.Whisper] > 0 && overruled > 0 && silenced > 0
                 && fullOwn > 0 && fullPlain > 0;
@@ -1282,6 +1304,94 @@ namespace PoeChatMacro
             TestKit.Ok(!engine.PartyFull, "and the party is not called full");
             TestKit.Eq(Stops(engine.Feed(told, t0.AddSeconds(2))), 1, "control: the real refusal stops the cycle once");
             TestKit.Ok(engine.PartyFull, "control: and the engine knows the party is full");
+        }
+
+        // ---- The two trade notices the payment ledger is built on ----
+
+        // Counted on the owner's own live log (116,953 lines, headers masked,
+        // not a line of it copied): ": Trade accepted." 343 times and
+        // ": Trade cancelled." 141 times, every single one of them the bare
+        // sentence behind the game's own colon under an INFO Client header,
+        // and NOT ONE of them naming anybody - the game says a trade happened,
+        // never with whom. That is why these two kinds carry no name, and why
+        // whose trade it was can only come from what the program did last.
+        // The same log holds no line at all for a request sent, received,
+        // declined or expired, and the American spelling "Trade canceled"
+        // never occurs: only the British one is implemented.
+        // Every name and every word of chat below is invented.
+        private static void TrustedTakesTheTradeLines()
+        {
+            TestKit.Suite("Chat log: the trade notices");
+
+            // The measured shape, both notices, passed on whole and nameless.
+            string[] said = new string[] { "Trade accepted.", "Trade cancelled." };
+            ChatKind[] kind = new ChatKind[] { ChatKind.TradeAccepted, ChatKind.TradeCancelled };
+            for (int i = 0; i < said.Length; i++)
+            {
+                string line = Head + ": " + said[i];
+                ChatLine told = ChatLog.Trusted(line);
+                bool ok = told.Kind == kind[i] && told.Name == "" && told.Text == said[i];
+                TestKit.Check(ok, "the game's own \"" + said[i] + "\" is told to the engine, nameless",
+                    ok ? "" : "got " + ShownLine(told));
+                FeedIs(line, FeedChannel.System, "", "", said[i], "and the feed shows it as the game's own notice");
+            }
+
+            // A buyer typing the same sentence must never count, in any channel.
+            string[] where = new string[]
+            {
+                "trade chat", "global chat", "party chat", "local chat", "guild chat",
+                "an inbound whisper", "our own outgoing whisper"
+            };
+            string[] open = new string[]
+            {
+                "$Spoofer_Eight: ", "#Spoofer_Eight: ", "%Mate_Four: ", "Local_Six: ", "&Guildie_Five: ",
+                "@From Buyer_One: ", "@To Buyer_One: "
+            };
+            for (int c = 0; c < open.Length; c++)
+            {
+                for (int i = 0; i < said.Length; i++)
+                {
+                    string line = Head + open[c] + said[i];
+                    // The control: without the rule the ledger would have paid out on this.
+                    TestKit.Eq(ChatLog.Parse(line).Kind, kind[i],
+                        "alone, Parse takes " + where[c] + " for " + kind[i]);
+                    if (open[c] == "@From Buyer_One: ")
+                    {
+                        ChatLine whisper = ChatLog.Trusted(line);
+                        bool kept = whisper.Kind == ChatKind.Whisper && whisper.Name == "Buyer_One"
+                            && whisper.Text == said[i];
+                        TestKit.Check(kept, "but " + where[c] + " saying \"" + said[i]
+                            + "\" stays a whisper and pays nobody", kept ? "" : "got " + ShownLine(whisper));
+                    }
+                    else
+                    {
+                        ToldNothing(line, "but " + where[c] + " saying \"" + said[i]
+                            + "\" tells the engine nothing");
+                    }
+                }
+            }
+
+            // And the shapes a hair out of place.
+            string[] what = new string[]
+            {
+                "the notice at DEBUG", "the notice with no colon in front", "the notice with no header at all",
+                "the notice with words in front of it", "the notice with words after it",
+                "the American spelling", "the sentence without its full stop",
+                "the sentence in small letters"
+            };
+            string[] off = new string[]
+            {
+                DebugHead + ": Trade accepted.",
+                Head + "Trade accepted.",
+                ": Trade accepted.",
+                Head + ": note: Trade accepted.",
+                Head + ": Trade accepted. And then some.",
+                Head + ": Trade canceled.",
+                Head + ": Trade accepted",
+                Head + ": trade accepted."
+            };
+            for (int i = 0; i < off.Length; i++)
+                ToldNothing(off[i], what[i] + " tells the engine nothing");
         }
 
         private static int Stops(List<InviteAction> acts)
