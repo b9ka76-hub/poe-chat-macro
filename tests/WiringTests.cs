@@ -581,19 +581,24 @@ namespace PoeChatMacro
                 DateTime day = new DateTime(2026, 12, 22, 20, 0, 0);
                 byte[] grey = Strip(160, 90);
 
+                // Written against ShotBudget.PerDay, not against a number typed
+                // here: the owner raised the day's allowance from 20 to 120 on
+                // 2026-12-22, and a test that pins the old number would fail
+                // for the setting rather than for the behaviour.
+                int cap = ShotBudget.PerDay;
                 int kept = 0, refused = 0;
-                for (int i = 0; i < 25; i++)
+                for (int i = 0; i < cap + 5; i++)
                 {
                     bool k = MainForm.KeepShotTo(dir, budget, day.AddSeconds(i), "reading disagrees", grey, 160, 90);
                     if (k) kept++; else refused++;
-                    if (i == 19) TestKit.Eq(kept, 20, "the first twenty are kept");
-                    if (i == 20) TestKit.Ok(!k, "the twenty-first is refused");
+                    if (i == cap - 1) TestKit.Eq(kept, cap, "the whole day's allowance is kept");
+                    if (i == cap) TestKit.Ok(!k, "and the one past it is refused");
                 }
-                TestKit.Eq(kept, 20, "twenty kept in all");
+                TestKit.Eq(kept, cap, "the allowance, kept in all");
                 TestKit.Eq(refused, 5, "five refused");
 
                 string[] files = Directory.GetFiles(Journal.ShotDir(dir), "shot-2026-12-22-*.png");
-                TestKit.Eq(files.Length, 20, "twenty pictures on disk, named the way ZipShots matches them");
+                TestKit.Eq(files.Length, cap, "a picture on disk each, named the way ZipShots matches them");
                 TestKit.Ok(new FileInfo(files[0]).Length > 100, "and they are real PNGs, not empty files");
 
                 string[] lines = File.ReadAllLines(Journal.FileFor(dir, day));
@@ -601,11 +606,14 @@ namespace PoeChatMacro
                 for (int i = 0; i < lines.Length; i++)
                 {
                     if (lines[i].IndexOf(" SHOT    | ") >= 0) shotLines++;
-                    if (lines[i].IndexOf("cap") >= 0 && lines[i].IndexOf("20") >= 0) capLines++;
+                    if (lines[i].IndexOf("cap") >= 0
+                        && lines[i].IndexOf(cap.ToString(System.Globalization.CultureInfo.InvariantCulture)) >= 0)
+                        capLines++;
                 }
-                TestKit.Eq(shotLines, 20, "one SHOT line per kept picture");
+                TestKit.Eq(shotLines, cap, "one SHOT line per kept picture");
                 TestKit.Eq(capLines, 5, "and a line each time the cap bit - never a silent refusal");
-                TestKit.Ok(Journal.Summarize(lines).IndexOf("снимков: 20") >= 0,
+                TestKit.Ok(Journal.Summarize(lines).IndexOf("снимков: "
+                        + cap.ToString(System.Globalization.CultureInfo.InvariantCulture)) >= 0,
                     "a refusal is not counted as a picture in the summary");
 
                 string err;

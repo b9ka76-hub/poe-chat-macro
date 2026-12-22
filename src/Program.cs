@@ -6889,7 +6889,7 @@ namespace PoeChatMacro
     // so a day keeps twenty; the counter starts again when the date changes.
     internal sealed class ShotBudget
     {
-        public const int PerDay = 20;
+        public const int PerDay = 120;
         private readonly object gate = new object();
         private string day = "";
         private int kept;
