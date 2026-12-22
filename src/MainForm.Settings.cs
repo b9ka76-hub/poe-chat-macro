@@ -69,6 +69,15 @@ namespace PoeChatMacro
             catch (Exception ex) { J(Journal.Error, "settings not saved: " + ex.Message); }
         }
 
+        // What a profile load says when it switches the auto-invite off. The
+        // owner's own words, and the only line he sees about it: the status
+        // bar is narrow, so the profile's name stays in the selector.
+        internal const string AutoInviteOffByProfile = "автоинвайт выключен — так сохранено в профиле";
+
+        // Long enough to survive the two routine lines a profile load writes
+        // after this one (RebindHotkeys, then 'Profile "X" loaded.').
+        private const int AutoInviteOffPinMs = 12000;
+
         // Settings -> live state, including the one value the classifier reads
         // from a static. Called by BuildUi, so the ctor, a theme switch and a
         // profile load all go through it.
@@ -76,8 +85,21 @@ namespace PoeChatMacro
         {
             if (cfg == null) return;
             cfg.NormaliseInvite();
+            bool wasOn = inviteOn;
             inviteOn = cfg.InviteOn;
             if (!inviteOn && !feedWanted && watcherRunning) StopWatcher(null);   // nobody is left who wants the log
+
+            // Loading a profile that carries the auto-invite off used to switch
+            // it off in silence: he read 'Profile "X" loaded.' and then waited
+            // for invites that were never coming. Keyed on the switch itself,
+            // not on the watcher - that may stay up for the overlay's feed, and
+            // a theme switch adopts what was just captured, so it never fires
+            // there.
+            if (wasOn && !inviteOn)
+            {
+                J(Journal.App, "profile loaded: " + AutoInviteOffByProfile);
+                if (statusBar != null) statusBar.SayPinned(AutoInviteOffByProfile, AutoInviteOffPinMs);
+            }
             inviteSlots = cfg.InviteSlots;
             onlyGameFull = cfg.InviteOnlyGameFull;
             // The two message ids belong to one bot and one chat. A profile
