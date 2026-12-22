@@ -39,6 +39,7 @@ namespace PoeChatMacro
             TrustedHoldsTheChannelToo();
             TrustedCarriesTheFeedId();
             TrustedHoldsOnGeneratedLines();
+            TrustedOnASecondRealLog();
         }
 
         private const string Real =
@@ -1219,6 +1220,75 @@ namespace PoeChatMacro
                 tally += ", " + game[g] + " " + kept[(int)game[g]] + " kept / " + held[(int)game[g]] + " held";
             }
             TestKit.Check(every, "and the set holds every case the rule tells apart", tally);
+        }
+
+        // ---- A second real log: the refusal seen at last ----
+
+        // A second real Client.txt (2026-11-26 to 2026-12-20, 114,462 lines)
+        // holds the refusal the owner's own log never did: 30 times, on 12-18,
+        // 12-19 and 12-20, every one the game's own notice, colon in front,
+        // under an INFO header. Its counter has 7 or 8 digits and its client
+        // id 4 or 5, where Head has 9 and 5; this head is the commonest shape.
+        // Every name and every word of chat below is invented.
+        private const string SecondHead = "2026/12/19 21:07:45 52817346 3ef23181 [INFO Client 6120] ";
+
+        // The same log holds the two lines nearest to the refusal, and neither
+        // may pass for it: the game failing to send a whisper (once, with
+        // nothing where the name goes) and trade adverts that END in "it's
+        // already full" (4 of them). Parse never took either for the refusal;
+        // this holds Trusted, and the engine behind it, to that.
+        private static void TrustedOnASecondRealLog()
+        {
+            TestKit.Suite("Chat log: the refusal in a second real log");
+
+            string refusal = SecondHead + ": Failed to send invitation because your party is already full.";
+            string unsent = SecondHead + ": Failed to send whisper to  because: The specified character does not exist.";
+            string advert = SecondHead
+                + "$Seller1: WTS 4th Trial carry, any class, quick. Without an invitation, it's already full";
+
+            // The control: the refusal in the measured shape, passed on whole.
+            ChatLine read = ChatLog.Parse(refusal);
+            ChatLine told = ChatLog.Trusted(refusal);
+            TestKit.Eq(read.Kind, ChatKind.PartyFull, "Parse reads the measured refusal as the party being full");
+            bool whole = told.Kind == ChatKind.PartyFull && told.Name == read.Name && told.Text == read.Text;
+            TestKit.Check(whole, "and the engine is told the same", whole ? "" : "got " + ShownLine(told));
+            FeedIs(refusal, FeedChannel.System, "", "",
+                "Failed to send invitation because your party is already full.",
+                "the feed shows it as the game's own notice");
+
+            // The game's own notice, and still not the refusal.
+            FeedIs(unsent, FeedChannel.System, "", "",
+                "Failed to send whisper to  because: The specified character does not exist.",
+                "a whisper the game could not send is its own notice, empty name slot and all");
+            TestKit.Eq(ChatLog.Parse(unsent).Kind, ChatKind.None, "Parse takes it for nothing the engine acts on");
+            ToldNothing(unsent, "and the engine is told nothing: a failed whisper is no full party");
+
+            // Somebody's advert, ending in the refusal's last words.
+            FeedIs(advert, FeedChannel.Trade, "Seller1", "",
+                "WTS 4th Trial carry, any class, quick. Without an invitation, it's already full",
+                "an advert ending in 'already full' is trade chat, whole");
+            TestKit.Eq(ChatLog.Parse(advert).Kind, ChatKind.None, "Parse never took it for the refusal");
+            ToldNothing(advert, "and the engine is told nothing of it");
+
+            // The engine, fed what it is told in the order of a log: the
+            // advert and the failed whisper stop nothing, and the refusal
+            // after them stops the cycle once - the proof it was listening.
+            InviteEngine engine = new InviteEngine(new InviteConfig(),
+                delegate(string[] h, string t) { return new Verdict(ChatLabel.Junk, TopicId.None); });
+            DateTime t0 = new DateTime(2026, 12, 19, 21, 7, 45);
+            int stops = Stops(engine.Feed(ChatLog.Trusted(advert), t0))
+                + Stops(engine.Feed(ChatLog.Trusted(unsent), t0.AddSeconds(1)));
+            TestKit.Eq(stops, 0, "the advert and the failed whisper stop nothing");
+            TestKit.Ok(!engine.PartyFull, "and the party is not called full");
+            TestKit.Eq(Stops(engine.Feed(told, t0.AddSeconds(2))), 1, "control: the real refusal stops the cycle once");
+            TestKit.Ok(engine.PartyFull, "control: and the engine knows the party is full");
+        }
+
+        private static int Stops(List<InviteAction> acts)
+        {
+            int n = 0;
+            for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == ActionKind.StopCycle) n++;
+            return n;
         }
     }
 }
