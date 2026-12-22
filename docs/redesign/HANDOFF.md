@@ -70,7 +70,7 @@ game or the bot.
 ## Open
 
 - The rail's four `HOOK` states wait for the writer snapshot.
-- The Telegram day summary still says «Шёпотов» (`src\Journal.cs`); the owner chose «dm».
+- Done: the Telegram day summary says «dm: N» where it said «Шёпотов» (`src\Journal.cs`); the owner chose «dm».
 - The Messages preview shows `$$WTS` with tag `$` and a text that starts with `$` - it is what the program types;
   the owner was told.
 - Delete the `#pragma`'d field declarations at the final merge.

@@ -437,8 +437,7 @@ state word `Работает` is `Live` only while really sending, every other s
 | `сегодня: групп N` | Today. Not «кругов»: a «круг» is one pass over a channel |
 
 Decided by the owner (2026-12-23): a whisper is «dm» everywhere - the window, the overlay strip and the
-Telegram day summary (which still says «Шёпотов» in Journal.cs: the integrator changes it). The hand-over
-words are to come from the integrator.
+Telegram day summary. The hand-over words are to come from the integrator.
 
 ## 12. What the mockup shows that is not free
 

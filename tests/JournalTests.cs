@@ -137,7 +137,8 @@ namespace PoeChatMacro
             };
             string s = Journal.Summarize(lines);
 
-            TestKit.Ok(s.Contains("Шёпотов: 3"), "whispers seen: " + s);
+            TestKit.Ok(s.Contains("dm: 3"), "whispers seen: " + s);
+            TestKit.Ok(s.IndexOf("Шёпот", StringComparison.Ordinal) < 0, "a whisper is dm in the summary too");
             TestKit.Ok(s.Contains("BUY: 2"), "count per verdict, BUY");
             TestKit.Ok(s.Contains("OTHER: 1"), "count per verdict, OTHER");
             TestKit.Ok(s.Contains("шлюз: 2 (ср. 1.5 с)"), "gateway count and average seconds");
@@ -155,7 +156,7 @@ namespace PoeChatMacro
                 L(Journal.App, "start"),
                 L(Journal.Chat, "from=Zed text=hi"),
             });
-            TestKit.Ok(quiet.Contains("Шёпотов: 1"), "one whisper");
+            TestKit.Ok(quiet.Contains("dm: 1"), "one whisper");
             TestKit.Ok(quiet.Contains("Приглашений отправлено: 0"), "zero invites sent is printed");
             TestKit.Ok(quiet.Contains("отказов: 0"), "zero refusals is printed");
             TestKit.Ok(quiet.Contains("Групп собрано: 0"), "zero parties is printed");
@@ -226,7 +227,7 @@ namespace PoeChatMacro
             TestKit.Ok(!s.Contains(name), "the nickname is absent from the summary");
             TestKit.Ok(!s.Contains("Zxqvortex".ToLowerInvariant()), "nor its lowercase");
             TestKit.Ok(!s.Contains(said), "the message text is absent from the summary");
-            TestKit.Ok(s.Contains("Шёпотов: 1"), "the same input was in fact read");
+            TestKit.Ok(s.Contains("dm: 1"), "the same input was in fact read");
         }
 
         private static void DueDays()

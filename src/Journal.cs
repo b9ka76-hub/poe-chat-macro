@@ -187,7 +187,8 @@ namespace PoeChatMacro
                 return "За день было тихо: в журнале нет ни одного события.";
 
             var sb = new StringBuilder();
-            sb.Append("Шёпотов: ").Append(whispers).Append("\r\n");
+            // «dm» is the owner's word for a whisper, the window's too (docs/REDESIGN.md section 11).
+            sb.Append("dm: ").Append(whispers).Append("\r\n");
 
             sb.Append("По вердиктам: ");
             if (order.Count == 0) sb.Append("нет");
