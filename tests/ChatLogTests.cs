@@ -1244,7 +1244,7 @@ namespace PoeChatMacro
             string refusal = SecondHead + ": Failed to send invitation because your party is already full.";
             string unsent = SecondHead + ": Failed to send whisper to  because: The specified character does not exist.";
             string advert = SecondHead
-                + "$Seller1: WTS 4th Trial carry, any class, quick. Without an invitation, it's already full";
+                + "$Seller1: Two seats left for the run, send no invites yet - joking, already full";
 
             // The control: the refusal in the measured shape, passed on whole.
             ChatLine read = ChatLog.Parse(refusal);
@@ -1265,7 +1265,7 @@ namespace PoeChatMacro
 
             // Somebody's advert, ending in the refusal's last words.
             FeedIs(advert, FeedChannel.Trade, "Seller1", "",
-                "WTS 4th Trial carry, any class, quick. Without an invitation, it's already full",
+                "Two seats left for the run, send no invites yet - joking, already full",
                 "an advert ending in 'already full' is trade chat, whole");
             TestKit.Eq(ChatLog.Parse(advert).Kind, ChatKind.None, "Parse never took it for the refusal");
             ToldNothing(advert, "and the engine is told nothing of it");
