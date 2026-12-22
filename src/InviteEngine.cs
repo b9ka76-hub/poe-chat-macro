@@ -379,6 +379,15 @@ namespace PoeChatMacro
         // One reading of the party panel. The caller only passes a count it
         // trusts: an unreadable frame never reaches here, so this never has to
         // guess what "0" meant.
+        //
+        // The same count may come again on every poll. That keeps the screen
+        // the party's witness (ScreenFresh) and acts on nothing: only a
+        // different count is news. The three on screen after the game refused
+        // an invite ("your party is already full") are the three it showed
+        // before the refusal - nobody left - and re-opening the round on them
+        // with Refill on would loop on every poll: resume, invite, refusal,
+        // resume. NewRound forgets the reading, so the first one of a new
+        // round is always news.
         public List<InviteAction> SeeParty(int count, DateTime now)
         {
             return SeeParty(count, now, true);
@@ -395,8 +404,10 @@ namespace PoeChatMacro
         {
             var acts = new List<InviteAction>();
             if (count < 0) return acts;
+            bool same = count == Seen;
             Seen = count;
             _seenAt = now;
+            if (same) return acts;
 
             if (count >= _cfg.Slots)
             {

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 
 namespace PoeChatMacro
 {
@@ -31,6 +32,7 @@ namespace PoeChatMacro
             NoPartyIsRefused();
             FourManBothZones();
             DesktopIsNotAParty();
+            TheSameReadingIsNotNews();
         }
 
         // The four frames that decided the rule, all measured off the owner's
@@ -744,6 +746,80 @@ namespace PoeChatMacro
             TestKit.Eq(PartyPanel.Count(g, W, H, s, 5, out readable), 5,
                 "and counts the full party as five");
             TestKit.Ok(readable, "cleanly, with the sixth slot left out of it");
+        }
+
+        // The poller reads the panel every two seconds and hands the engine
+        // every reading, not only a changed one - that is what keeps the
+        // screen the party's witness while nothing moves. The same reading
+        // again is not news, though. The screen said three before the game
+        // refused an invite, so three after the refusal proves nobody left;
+        // re-opening the round on it, with Refill on, was a loop: resume,
+        // invite, "party is already full", resume again on the next poll.
+        private static void TheSameReadingIsNotNews()
+        {
+            TestKit.Suite("Party: the same reading again is not news");
+
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 5;
+            cfg.ResumeOnLeave = true;
+            cfg.OnlyGameFull = true;
+            Vocabulary v = cfg.Voc;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            DateTime t0 = new DateTime(2026, 12, 23, 20, 0, 0);
+            e.NewRound(t0);
+
+            // A minute of the poller seeing the same three, every two seconds.
+            int acted = 0;
+            for (int s = 2; s <= 60; s += 2)
+                acted += e.SeeParty(3, t0.AddSeconds(s)).Count;
+            TestKit.Eq(acted, 0, "a minute of the same three asks for nothing");
+            TestKit.Eq(e.Seen, 3, "and the count is still believed");
+            TestKit.Ok(e.ScreenFresh(t0.AddSeconds(61)),
+                "and the screen is still the witness, 59 s after its first reading");
+
+            // The game refuses an invite: by its own count the party is full.
+            List<InviteAction> refused = e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(61));
+            TestKit.Eq(Kinds(refused, ActionKind.StopCycle), 1, "the game's refusal stops the round");
+            TestKit.Ok(e.PartyFull, "and calls the party full");
+
+            // The screen keeps saying three.
+            int resumed = 0, after = 0;
+            for (int s = 62; s <= 70; s += 2)
+            {
+                List<InviteAction> acts = e.SeeParty(3, t0.AddSeconds(s));
+                resumed += Kinds(acts, ActionKind.ResumeCycle);
+                after += acts.Count;
+            }
+            TestKit.Eq(resumed, 0, "three again does not re-open a round the game called full");
+            TestKit.Eq(after, 0, "nor does anything else");
+            TestKit.Ok(e.PartyFull, "the party stays full");
+
+            // Somebody really leaves: the reading changes, and that is news.
+            List<InviteAction> left = e.SeeParty(2, t0.AddSeconds(72));
+            TestKit.Eq(Kinds(left, ActionKind.ResumeCycle), 1, "two is news: the round re-opens, once");
+            TestKit.Ok(!e.PartyFull, "and the party is not called full any more");
+
+            // It fills again, so the last reading of this round is five.
+            List<InviteAction> full = e.SeeParty(5, t0.AddSeconds(90));
+            TestKit.Eq(Kinds(full, ActionKind.StopCycle), 1, "five on screen stops it again");
+
+            // A new round forgets what the screen said: its first reading is
+            // news even when it is the same five the last round ended on.
+            e.NewRound(t0.AddSeconds(120));
+            List<InviteAction> first = e.SeeParty(5, t0.AddSeconds(122));
+            TestKit.Eq(Kinds(first, ActionKind.StopCycle), 1,
+                "the first five of a new round stops the spam");
+            TestKit.Ok(e.PartyFull, "and the new round is full");
+        }
+
+        private static int Kinds(List<InviteAction> acts, ActionKind kind)
+        {
+            int n = 0;
+            for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) n++;
+            return n;
         }
     }
 }
