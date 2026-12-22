@@ -28,6 +28,17 @@ namespace PoeChatMacro
             SilentLabelsAndIgnoreList();
             ReinviteTwiceInARow();
             ReplayFixture();
+            HandInvitesLikeABuy();
+            HandNeedsAName();
+            HandIgnoreListWins();
+            HandAfterAutoInvite();
+            HandReinviteCap();
+            HandPartyFullBySlots();
+            HandPartyFullByGame();
+            HandMatchesWhisperInvites();
+            HandLeavesNoContext();
+            HandCountsOnlyInvites();
+            HandTextForEveryOutcome();
         }
 
         // --- harness -------------------------------------------------------
@@ -308,6 +319,255 @@ namespace PoeChatMacro
             TestKit.Ok(invites <= cfg.Slots, "and emits no more invite actions than slots ("
                 + invites + ")");
             TestKit.Ok(says >= 0, "answers emitted while replaying: " + says);
+        }
+
+        // --- the owner's own [+] click --------------------------------------
+
+        private static InviteEngine.HandOutcome Hand(InviteEngine e, string name, List<InviteAction> acts)
+        {
+            return e.InviteByHand(name, T0, acts);
+        }
+
+        // Kind and text of every action, in order: what the form would apply.
+        private static string Shape(List<InviteAction> acts)
+        {
+            List<string> xs = new List<string>();
+            for (int i = 0; i < acts.Count; i++) xs.Add(acts[i].Kind + ":" + acts[i].Text);
+            return TestKit.Join(xs);
+        }
+
+        private static string Context(InviteEngine e, string name)
+        {
+            return string.Join("|", e.ContextFor(name, T0));
+        }
+
+        private static void HandInvitesLikeABuy()
+        {
+            InviteEngine e = New(Cfg());
+            List<InviteAction> acts = new List<InviteAction>();
+            TestKit.Eq(Hand(e, "Buyer_One", acts), InviteEngine.HandOutcome.Invited, "a hand invite on an empty party invites");
+            TestKit.Eq(Shape(acts), "Invite:/invite Buyer_One", "with exactly one invite line");
+            TestKit.Eq(e.InvitesSent, 1, "and spends one slot");
+            TestKit.Eq(e.Queue.Count, 0, "nothing is written to the queue");
+            TestKit.Eq(e.Pending.Count, 0, "nothing is handed back as a question");
+        }
+
+        private static void HandNeedsAName()
+        {
+            InviteEngine e = New(Cfg());
+            string[] blanks = new string[] { null, "", "   " };
+            for (int i = 0; i < blanks.Length; i++)
+            {
+                List<InviteAction> acts = new List<InviteAction>();
+                TestKit.Eq(Hand(e, blanks[i], acts), InviteEngine.HandOutcome.NoName,
+                    "a blank name is refused (case " + i + ")");
+                TestKit.Eq(acts.Count, 0, "and does nothing (case " + i + ")");
+            }
+            TestKit.Eq(e.InvitesSent, 0, "no slot is spent on a blank name");
+        }
+
+        private static void HandIgnoreListWins()
+        {
+            InviteConfig cfg = Cfg();
+            cfg.Ignore.Add("Troll_One");
+            InviteEngine e = New(cfg);
+            List<InviteAction> acts = new List<InviteAction>();
+            TestKit.Eq(Hand(e, "troll_one", acts), InviteEngine.HandOutcome.Ignored,
+                "the ignore list wins over a click too, whatever the case");
+            TestKit.Eq(acts.Count, 0, "and the click does nothing");
+            TestKit.Eq(e.InvitesSent, 0, "and spends no slot");
+        }
+
+        private static void HandAfterAutoInvite()
+        {
+            InviteEngine e = New(Cfg());
+            Say(e, "@From Buyer_One: +");
+            List<InviteAction> acts = new List<InviteAction>();
+            TestKit.Eq(Hand(e, "buyer_one", acts), InviteEngine.HandOutcome.AlreadyInvited,
+                "a click on somebody the whisper already invited is a no");
+            TestKit.Eq(acts.Count, 0, "with no second invite line");
+            TestKit.Eq(e.InvitesSent, 1, "and no second slot");
+
+            List<InviteAction> again = new List<InviteAction>();
+            Hand(e, "Buyer_Two", again);
+            TestKit.Eq(Hand(e, "Buyer_Two", again), InviteEngine.HandOutcome.AlreadyInvited,
+                "a second click on the same name is a no as well");
+            TestKit.Eq(e.InvitesSent, 2, "so two clicks spend one slot");
+        }
+
+        // The pattern of ReinviteTwiceInARow, by hand and mixed with whispers.
+        private static void HandReinviteCap()
+        {
+            InviteEngine e = New(Cfg());
+            List<InviteAction> acts = new List<InviteAction>();
+            Hand(e, "Flake_One", acts);
+            Say(e, ": Flake_One has left the area.");
+            TestKit.Eq(Hand(e, "Flake_One", acts), InviteEngine.HandOutcome.Invited, "a player who left may be clicked again");
+            Say(e, ": Flake_One has left the area.");
+            List<InviteAction> third = new List<InviteAction>();
+            TestKit.Eq(Hand(e, "Flake_One", third), InviteEngine.HandOutcome.ReinviteCap, "but not a third time in a row");
+            TestKit.Eq(third.Count, 0, "with no action at all - no question for the owner");
+            TestKit.Eq(e.Pending.Count, 0, "and nothing parked in Pending");
+            TestKit.Eq(e.InvitesSent, 2, "and no slot spent");
+
+            // The streak is one streak whoever started it.
+            InviteEngine m = New(Cfg());
+            Say(m, "@From Flake_Two: +");
+            Say(m, ": Flake_Two has left the area.");
+            Say(m, "@From Flake_Two: +");
+            Say(m, ": Flake_Two has left the area.");
+            TestKit.Eq(Hand(m, "Flake_Two", new List<InviteAction>()), InviteEngine.HandOutcome.ReinviteCap,
+                "two whisper invites in a row cap the click too");
+
+            // Gate order, as in OnWhisper: already invited before the cap,
+            // the cap before a full party.
+            // The streak belongs to the last name invited, so the others go first.
+            InviteEngine o = New(Cfg());
+            for (int i = 0; i < 3; i++) Say(o, "@From Buyer" + i + ": +");
+            Hand(o, "Flake_Three", new List<InviteAction>());
+            Say(o, ": Flake_Three has left the area.");
+            Hand(o, "Flake_Three", new List<InviteAction>());
+            TestKit.Eq(o.InvitesSent, 5, "the fixture: the party is at the cap");
+            TestKit.Eq(Hand(o, "Flake_Three", new List<InviteAction>()), InviteEngine.HandOutcome.AlreadyInvited,
+                "still in the party after two invites reads as already invited, not capped");
+            Say(o, ": Flake_Three has left the area.");
+            TestKit.Eq(Hand(o, "Flake_Three", new List<InviteAction>()), InviteEngine.HandOutcome.ReinviteCap,
+                "and the cap is reported before the full party");
+        }
+
+        // Nobody ever invites from the queue (DrainInto is empty on purpose),
+        // so writing a clicked name there would only make him look handled.
+        private static void HandPartyFullBySlots()
+        {
+            InviteEngine e = New(Cfg());
+            for (int i = 0; i < 5; i++) Say(e, "@From Buyer" + i + ": +");
+            List<InviteAction> acts = new List<InviteAction>();
+            TestKit.Eq(Hand(e, "Buyer_Six", acts), InviteEngine.HandOutcome.PartyFull, "a click past the slot cap is refused");
+            TestKit.Eq(acts.Count, 0, "with no action");
+            TestKit.Eq(e.Queue.Count, 0, "and the name is not queued");
+            TestKit.Eq(e.InvitesSent, 5, "and the counter stays at the cap");
+            TestKit.Eq(Hand(e, "buyer0", new List<InviteAction>()), InviteEngine.HandOutcome.AlreadyInvited,
+                "somebody already in the full party reads as already invited");
+        }
+
+        private static void HandPartyFullByGame()
+        {
+            ChatLine full = new ChatLine();
+            full.Kind = ChatKind.PartyFull;
+            full.Name = "";
+            full.Text = "";
+
+            InviteConfig only = Cfg();
+            only.OnlyGameFull = true;
+            InviteEngine g = New(only);
+            List<InviteAction> acts = new List<InviteAction>();
+            int invited = 0;
+            for (int i = 0; i < 7; i++)
+                if (Hand(g, "Buyer" + i, acts) == InviteEngine.HandOutcome.Invited) invited++;
+            TestKit.Eq(invited, 7, "with only the game judging, clicks go past the slot count");
+            TestKit.Eq(Count(acts, ActionKind.StopCycle), 0, "and none of them stops the cycle");
+
+            g.Feed(full, T0);
+            List<InviteAction> after = new List<InviteAction>();
+            TestKit.Eq(Hand(g, "Buyer_Late", after), InviteEngine.HandOutcome.PartyFull, "the game's refusal stops the clicks");
+            TestKit.Eq(after.Count, 0, "with no action");
+
+            // With the slot count on, the game's word still counts first.
+            InviteEngine s = New(Cfg());
+            Hand(s, "Buyer_One", new List<InviteAction>());
+            s.Feed(full, T0);
+            TestKit.Eq(Hand(s, "Buyer_Two", new List<InviteAction>()), InviteEngine.HandOutcome.PartyFull,
+                "a game-full party refuses a click below the slot count");
+            TestKit.Eq(s.Queue.Count, 0, "without queueing him");
+        }
+
+        // The Nth click must do exactly what the Nth '+' does - the fifth one
+        // included, which also says the party filled and stops the cycle.
+        private static void HandMatchesWhisperInvites()
+        {
+            for (int n = 1; n <= 5; n++)
+            {
+                InviteEngine w = New(Cfg());
+                InviteEngine h = New(Cfg());
+                w.NewRound(T0);
+                h.NewRound(T0);
+                List<InviteAction> byWhisper = null;
+                List<InviteAction> byHand = null;
+                for (int i = 1; i <= n; i++)
+                {
+                    byWhisper = SayAt(w, "@From Buyer" + i + ": +", T0.AddSeconds(i));
+                    byHand = new List<InviteAction>();
+                    h.InviteByHand("Buyer" + i, T0.AddSeconds(i), byHand);
+                }
+                TestKit.Eq(Shape(byHand), Shape(byWhisper), "click " + n + " acts like whisper " + n);
+                TestKit.Eq(h.PartyFull, w.PartyFull, "and leaves the same party-full flag (" + n + ")");
+            }
+        }
+
+        // The whole point: a click is not a whisper. The old phone path fed a
+        // fake "+" that stayed in the name's context and went to the model
+        // with his next real whisper.
+        private static void HandLeavesNoContext()
+        {
+            InviteEngine e = New(Cfg());
+            for (int i = 0; i < 5; i++) Say(e, "@From Buyer" + i + ": +");
+            Say(e, "@From Buyer_Six: спс");
+            string before = Context(e, "Buyer_Six");
+            TestKit.Eq(before, "спс", "the fixture: one real word in his context");
+
+            TestKit.Eq(Hand(e, "Buyer_Six", new List<InviteAction>()), InviteEngine.HandOutcome.PartyFull, "refused");
+            TestKit.Eq(Context(e, "Buyer_Six"), before, "a refused click adds nothing to his context");
+
+            // The whisper path, for contrast: the same refusal remembers the '+'.
+            Say(e, "@From Buyer_Six: +");
+            TestKit.Eq(Context(e, "Buyer_Six"), "спс|+", "while a refused whisper is remembered");
+
+            // Already invited and capped: no context either.
+            InviteEngine c = New(Cfg());
+            Say(c, "@From Buyer_One: +");
+            Hand(c, "Buyer_One", new List<InviteAction>());
+            TestKit.Eq(c.ContextSize("Buyer_One", T0), 0, "an already-invited click adds no context");
+
+            InviteEngine r = New(Cfg());
+            Hand(r, "Flake_One", new List<InviteAction>());
+            Say(r, ": Flake_One has left the area.");
+            Hand(r, "Flake_One", new List<InviteAction>());
+            Say(r, ": Flake_One has left the area.");
+            Hand(r, "Flake_One", new List<InviteAction>());
+            TestKit.Eq(r.ContextSize("Flake_One", T0), 0, "nor does a capped one");
+            TestKit.Eq(r.Pending.Count, 0, "nor a Pending entry");
+        }
+
+        private static void HandCountsOnlyInvites()
+        {
+            InviteConfig cfg = Cfg();
+            cfg.Ignore.Add("Troll_One");
+            InviteEngine e = New(cfg);
+            List<InviteAction> acts = new List<InviteAction>();
+            InviteEngine.HandOutcome[] got = new InviteEngine.HandOutcome[]
+            {
+                Hand(e, "Buyer_One", acts),
+                Hand(e, "Buyer_One", acts),
+                Hand(e, "Troll_One", acts),
+                Hand(e, " ", acts),
+                Hand(e, "Buyer_Two", acts)
+            };
+            int invited = 0;
+            for (int i = 0; i < got.Length; i++) if (got[i] == InviteEngine.HandOutcome.Invited) invited++;
+            TestKit.Eq(invited, 2, "two of five clicks invited");
+            TestKit.Eq(e.InvitesSent, 2, "and only those two moved the counter");
+            TestKit.Eq(Count(acts, ActionKind.Invite), 2, "and only those two produced invite lines");
+        }
+
+        private static void HandTextForEveryOutcome()
+        {
+            TestKit.Eq(InviteEngine.HandText(InviteEngine.HandOutcome.Invited, 3, 5), "позван 3/5", "Invited");
+            TestKit.Eq(InviteEngine.HandText(InviteEngine.HandOutcome.Queued, 3, 5), "в очереди", "Queued");
+            TestKit.Eq(InviteEngine.HandText(InviteEngine.HandOutcome.PartyFull, 5, 5), "пати полная", "PartyFull");
+            TestKit.Eq(InviteEngine.HandText(InviteEngine.HandOutcome.AlreadyInvited, 1, 5), "уже позван", "AlreadyInvited");
+            TestKit.Eq(InviteEngine.HandText(InviteEngine.HandOutcome.ReinviteCap, 2, 5), "лимит повторов", "ReinviteCap");
+            TestKit.Eq(InviteEngine.HandText(InviteEngine.HandOutcome.Ignored, 0, 5), "в игноре", "Ignored");
+            TestKit.Eq(InviteEngine.HandText(InviteEngine.HandOutcome.NoName, 0, 5), "нет ника", "NoName");
         }
     }
 }

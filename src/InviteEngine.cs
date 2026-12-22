@@ -629,5 +629,47 @@ namespace PoeChatMacro
             for (int i = xs.Count - 1; i >= 0; i--)
                 if (Same(xs[i], s)) xs.RemoveAt(i);
         }
+
+        // ---- the owner's own click ----
+
+        // The same gates a buy whisper goes through, in the same order, but
+        // nothing is written down as if he had said something: no "+" in his
+        // context (it would ride along with his next real whisper to the
+        // model), no Pending entry, no question for the owner - the click IS
+        // the owner's answer. A full party is a plain no: the queue is a
+        // record nobody invites from, so putting him there would only make
+        // him look handled. Apply every action in `acts`, in order: the last
+        // slot also brings PartyFilled and StopCycle.
+        public HandOutcome InviteByHand(string name, DateTime now, List<InviteAction> acts)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return HandOutcome.NoName;
+            if (IsIgnored(name)) return HandOutcome.Ignored;
+            if (Has(_invited, name)) return HandOutcome.AlreadyInvited;
+            if (Same(_lastInvited, name) && _streak >= InviteConfig.ReinviteCap)
+                return HandOutcome.ReinviteCap;
+            if (PartyFull || (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots))
+                return HandOutcome.PartyFull;
+            SendInvite(name, acts, now);
+            return HandOutcome.Invited;
+        }
+
+        // One status word for the overlay row the click came from.
+        internal static string HandText(HandOutcome o, int sent, int slots)
+        {
+            switch (o)
+            {
+                case HandOutcome.Invited: return "позван " + sent + "/" + slots;
+                case HandOutcome.Queued: return "в очереди";
+                case HandOutcome.PartyFull: return "пати полная";
+                case HandOutcome.AlreadyInvited: return "уже позван";
+                case HandOutcome.ReinviteCap: return "лимит повторов";
+                case HandOutcome.Ignored: return "в игноре";
+                default: return "нет ника";
+            }
+        }
+
+        // What a click on [+] came to. Queued is kept for the overlay's wording,
+        // but InviteByHand never returns it: nothing invites from the queue.
+        internal enum HandOutcome { Invited, Queued, PartyFull, AlreadyInvited, ReinviteCap, Ignored, NoName }
     }
 }
