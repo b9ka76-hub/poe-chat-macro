@@ -10,6 +10,12 @@ namespace PoeChatMacro
     // The four numbers of section 13 are constructor arguments and the dice come
     // from an injected source, so a test decides every outcome.
     //
+    // NOT stateless, though: an instance remembers who it has rolled for, which
+    // is per-ledger state. The engine must therefore hold exactly ONE instance
+    // per ledger and call NewLedger() when a round starts - a fresh instance per
+    // whisper would re-roll everybody, and a shared instance that never hears
+    // about a new round would carry old losers into it.
+    //
     // Only whole Divine Orbs are a price (design section 5). An offer that mixes
     // in another currency, that is not a whole number, or that is a bare number
     // the message does not pin down is never taken by the rule: it goes to the
@@ -159,12 +165,19 @@ namespace PoeChatMacro
                 return new Decision(HaggleAction.TakeNow, offered,
                     "recruiting longer than " + Num(_takeAfterMinutes) + " min");
 
+            // One roll per player per ledger - but only a named player can be
+            // remembered. A nameless caller is rolled for without being written
+            // down, so the first unnamed whisper cannot burn the dice for every
+            // later one by collapsing them all to the same empty key.
             string key = name == null ? "" : name.Trim();
-            if (_rolled.ContainsKey(key))
-                return new Decision(HaggleAction.TakeLater, _basePriceDiv,
-                    "already rolled for this ledger");
-
-            _rolled[key] = true;
+            bool named = key.Length > 0;
+            if (named)
+            {
+                if (_rolled.ContainsKey(key))
+                    return new Decision(HaggleAction.TakeLater, _basePriceDiv,
+                        "already rolled for this ledger");
+                _rolled[key] = true;
+            }
             if (_dice.Next100() < _chancePercent)
                 return new Decision(HaggleAction.TakeNow, offered,
                     "won the " + _chancePercent + "% roll");

@@ -168,12 +168,28 @@ namespace PoeChatMacro
                 Haggle.HaggleAction.TakeNow, "second player rolls for himself");
             TestKit.Eq(dice.Taken, 2, "two players, two rolls");
 
-            // A new ledger forgets the rolls.
-            h.NewLedger();
-            FixedChance after = new FixedChance(0);
-            h = Rule(after);
-            TestKit.Eq(h.Decide("Buyertwelve", "2 div", 0.5).Action,
-                Haggle.HaggleAction.TakeNow, "new ledger rolls again");
+            // A new ledger forgets the rolls - asserted on the SAME instance, so
+            // emptying NewLedger's body fails here instead of landing on a fresh
+            // object that had nothing to forget. Lose the roll, start a new
+            // ledger, whisper again inside the N minutes with a winning die.
+            FixedChance again = new FixedChance(99, 0);
+            Haggle sameInstance = Rule(again);
+            TestKit.Eq(sameInstance.Decide("Buyersixteen", "2 div", 0.5).Action,
+                Haggle.HaggleAction.TakeLater, "new ledger - lost the first roll");
+            sameInstance.NewLedger();
+            TestKit.Eq(sameInstance.Decide("Buyersixteen", "2 div", 0.5).Action,
+                Haggle.HaggleAction.TakeNow, "new ledger rolls the same player again");
+            TestKit.Eq(again.Taken, 2, "new ledger took a second roll");
+
+            // A nameless whisper is rolled for without being remembered, so it
+            // cannot burn the dice for every later unnamed caller.
+            FixedChance blank = new FixedChance(99, 0);
+            Haggle anon = Rule(blank);
+            TestKit.Eq(anon.Decide(null, "2 div", 0.5).Action,
+                Haggle.HaggleAction.TakeLater, "nameless whisper - lost its own roll");
+            TestKit.Eq(anon.Decide("  ", "2 div", 0.5).Action,
+                Haggle.HaggleAction.TakeNow, "blank name rolls for itself, not the first one's key");
+            TestKit.Eq(blank.Taken, 2, "two nameless whispers, two rolls");
 
             // The chance bounds: 0% never takes early, 100% always does.
             Haggle none = new Haggle(3, 1, 3.0, 0, new FixedChance(0));
