@@ -540,6 +540,16 @@ namespace PoeChatMacro
 
         public const int WordToDigits = 5;
         public const int DigitsToWord = 12;
+        /// <summary>A unit right after its digits ("2,2 с", "4 div", "1 мин") sits close, as in Mock.cs.</summary>
+        public const int DigitsToUnit = 4;
+
+        // The gap before part i. A short word with no space after digits is that number's unit.
+        private int GapBefore(int i)
+        {
+            if (i % 2 == 1) return WordToDigits;
+            string w = parts[i];
+            return (w.Length <= 3 && w.IndexOf(' ') < 0) ? DigitsToUnit : DigitsToWord;
+        }
 
         public ReadoutView()
         {
@@ -575,7 +585,7 @@ namespace PoeChatMacro
             {
                 if (string.IsNullOrEmpty(parts[i])) continue;
                 Font f = i % 2 == 0 ? Theme.FontBodyMedium : Theme.FontDigits;
-                if (w > 0) w += i % 2 == 0 ? DigitsToWord : WordToDigits;
+                if (w > 0) w += GapBefore(i);
                 w += Kit.TextW(parts[i], f);
             }
             return w + 2;
@@ -590,7 +600,7 @@ namespace PoeChatMacro
                 if (string.IsNullOrEmpty(parts[i])) continue;
                 bool digits = i % 2 == 1;
                 Font f = digits ? Theme.FontDigits : Theme.FontBodyMedium;
-                if (x > 0) x += digits ? WordToDigits : DigitsToWord;
+                if (x > 0) x += GapBefore(i);
                 x += Kit.DrawAt(e.Graphics, parts[i], f, digits ? Theme.P.Ledger : Theme.P.Dim, x, baseline);
             }
         }

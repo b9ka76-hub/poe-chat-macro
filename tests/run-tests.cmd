@@ -8,6 +8,8 @@ setlocal
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
 set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Telegram.cs" "%~dp0..\src\ScreenGrab.cs" "%~dp0..\src\PartyPanel.cs" "%~dp0..\src\Stencil.cs" "%~dp0..\src\InviteBack.cs" "%~dp0..\src\VocabEditor.cs" "%~dp0..\src\Journal.cs" "%~dp0..\src\Questions.cs" "%~dp0..\src\GameText.cs" "%~dp0..\src\GameEyes.cs" "%~dp0..\src\Promote.cs" "%~dp0..\src\InviteNotice.cs"
+rem the redesign (docs/REDESIGN.md): its window shell, kit and pages
+set NEW=%NEW% "%~dp0..\src\Kit.cs" "%~dp0..\src\Bands.cs" "%~dp0..\src\FeedList.cs" "%~dp0..\src\Shell.cs" "%~dp0..\src\Page.Session.cs" "%~dp0..\src\Page.Messages.cs" "%~dp0..\src\Page.Settings.cs" "%~dp0..\src\Page.SettingsMore.cs"
 rem The evidence frames live outside git: the tests that need them skip
 rem honestly when they are not there. Both paths can be set from outside,
 rem which is how a second worktree of this repository points at the one
@@ -28,7 +30,8 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs" "%~dp0TelegramTests.cs" "%~dp0PartyPanelTests.cs" ^
   "%~dp0ThemeTests.cs" "%~dp0StencilTests.cs" "%~dp0InviteBackTests.cs" ^
   "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs" ^
-  "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs"
+  "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
+  "%~dp0FeedTests.cs"
 if errorlevel 1 exit /b 1
 
 echo --- macro suite
