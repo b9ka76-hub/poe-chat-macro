@@ -10,6 +10,7 @@ namespace PoeChatMacro
     {
         public static void RunAll()
         {
+            GrowingNoteStaysReachable();
             Hiding();
             ThumbGeometry();
             Clamping();
@@ -132,5 +133,25 @@ namespace PoeChatMacro
             TestKit.Eq(ShadScroll.ColumnW, 20,
                 "the reserved column matches ScrollbarW from docs/FRONTEND.md");
         }
+        // A note that grows must take the page's height with it. Before this,
+        // FitScreenNote pushed the content down and left the scrollbar on the
+        // old height, so the last pixels - exactly the ones the note had grown
+        // into - could not be scrolled to. The owner saw a line that worked and
+        // then stopped working.
+        public static void GrowingNoteStaysReachable()
+        {
+            TestKit.Suite("Scroll: content that grows stays reachable");
+
+            int view = 933;
+            int was = ShadScroll.MaxOffset(950, view);
+            int now = ShadScroll.MaxOffset(950 + 33, view);
+            TestKit.Ok(now > was,
+                "a taller page offers more to scroll: " + was + " -> " + now);
+            TestKit.Eq(ShadScroll.ClampOffset(now, 950 + 33, view), now,
+                "and the new bottom is actually reachable");
+            TestKit.Ok(ShadScroll.ClampOffset(now, 950, view) < now,
+                "while the stale height refuses it - this was the bug");
+        }
+
     }
 }

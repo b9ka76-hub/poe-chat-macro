@@ -6544,6 +6544,13 @@ namespace PoeChatMacro
             lblScreen.Height = want;
             foreach (Control c in pageAdvanced.Controls)
                 if (c != lblScreen && c.Top >= below) c.Top += delta;
+
+            // The page just got taller (or shorter) and the scrollbar does not
+            // know. Without this the owner cannot reach what moved: a one-line
+            // reading is visible, the three-line one a calibration actually
+            // writes falls past the last reachable pixel, and the line looks
+            // dead - "works, then stops working", in his words, on 2026-12-22.
+            if (advScroll != null) advScroll.AfterLayoutMeasured(PageBottomGutter);
         }
 
         private void SayScreen(string text)
