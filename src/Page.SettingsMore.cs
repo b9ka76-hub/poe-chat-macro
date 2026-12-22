@@ -61,7 +61,7 @@ namespace PoeChatMacro
             Kit.Help(s, chkGameFull,
                 "Что считать полной пати.\r\n\r\n"
                 + "Выключено (как было): программа считает свои инвайты и "
-                + "на пятом (сколько стоит в Slots на вкладке Invites) "
+                + "на пятом (сколько стоит в Party slots на Session) "
                 + "останавливает спам и инвайты.\r\n\r\n"
                 + "Включено: счёт инвайтов больше ничего не останавливает. "
                 + "Программа зовёт дальше, пока игра сама не ответит "
@@ -277,7 +277,8 @@ namespace PoeChatMacro
 
             // The caption's parenthesis moves into its bubble (docs/REDESIGN.md section 8, this very example).
             Label keyCaption = Kit.Caption(s, "API key", 0, y);
-            Kit.Help(s, keyCaption, "Stored in the config file, never in the repo.", 320);
+            Kit.Help(s, keyCaption, "Ключ лежит в poe-chat-macro.json рядом с exe. "
+                + "В журнал он не попадает и в обновлениях не передаётся.", 360);
             var btnShowKey = Kit.Button(s, "Show", KitButton.Text, 0, y, Kit.ButtonW("Show", KitButton.Text));
             btnShowKey.Left = right - btnShowKey.Width;
             inpApiKey = Kit.Input(s, SettingsWideX, y, btnShowKey.Left - Kit.Gap8 - SettingsWideX, null);
