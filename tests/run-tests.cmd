@@ -7,7 +7,7 @@ rem   PoEChatMacro-invite-tests.exe  offline suites: log parsing, classifier, en
 setlocal
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
-set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Telegram.cs" "%~dp0..\src\ScreenGrab.cs" "%~dp0..\src\PartyPanel.cs" "%~dp0..\src\Stencil.cs" "%~dp0..\src\InviteBack.cs" "%~dp0..\src\VocabEditor.cs" "%~dp0..\src\Journal.cs"
+set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Telegram.cs" "%~dp0..\src\ScreenGrab.cs" "%~dp0..\src\PartyPanel.cs" "%~dp0..\src\Stencil.cs" "%~dp0..\src\InviteBack.cs" "%~dp0..\src\VocabEditor.cs" "%~dp0..\src\Journal.cs" "%~dp0..\src\Questions.cs"
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
@@ -20,7 +20,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs" ^
   "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs" "%~dp0TelegramTests.cs" "%~dp0PartyPanelTests.cs" ^
   "%~dp0ThemeTests.cs" "%~dp0StencilTests.cs" "%~dp0InviteBackTests.cs" ^
-  "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs"
+  "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs"
 if errorlevel 1 exit /b 1
 
 echo --- macro suite
