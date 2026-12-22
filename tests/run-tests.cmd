@@ -23,6 +23,8 @@ set NEW=%NEW% "%~dp0..\src\ChatFeed.cs"
 set NEW=%NEW% "%~dp0..\src\Taught.cs"
 set NEW=%NEW% "%~dp0..\src\OverlayModel.cs"
 set NEW=%NEW% "%~dp0..\src\OverlayWindow.cs" "%~dp0..\src\OverlayShield.cs"
+rem the payment panel (docs\superpowers\specs\2026-12-23-payment-collection-design.md, 9)
+set NEW=%NEW% "%~dp0..\src\PayPanelModel.cs" "%~dp0..\src\PayPanel.cs"
 
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
 rem and in the order README's build line has them: csc runs a partial class's
@@ -41,7 +43,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs" ^
   "%~dp0SeamTests.cs" "%~dp0ChatFeedTests.cs" "%~dp0OverlayFeedTests.cs" "%~dp0TaughtTests.cs" "%~dp0OverlayModelTests.cs" "%~dp0OverlayWindowTests.cs" ^
   "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs" "%~dp0TelegramTests.cs" "%~dp0PartyPanelTests.cs" ^
-  "%~dp0ThemeTests.cs" "%~dp0StencilTests.cs" "%~dp0InviteBackTests.cs" ^
+  "%~dp0PayPanelTests.cs" "%~dp0ThemeTests.cs" "%~dp0StencilTests.cs" "%~dp0InviteBackTests.cs" ^
   "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
   "%~dp0FeedTests.cs" ^
