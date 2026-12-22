@@ -4770,14 +4770,23 @@ namespace PoeChatMacro
             while (true)
             {
                 string line;
+                double waited;
                 lock (inboxLock)
                 {
                     PruneInboxLocked(DateTime.UtcNow);
                     if (inbox.Count == 0) return;
                     if (!GameFocused(c)) return; // keep them queued, do not type elsewhere
-                    line = inbox.Dequeue().Text;
+                    InboxLine got = inbox.Dequeue();
+                    line = got.Text;
+                    waited = (DateTime.UtcNow - got.When).TotalSeconds;
                 }
                 Emit(line, c);
+                // The decision was journalled the moment it was made; this is
+                // the moment it actually reached the game. The owner asked why
+                // an answer sometimes takes forty seconds and neither of us
+                // could tell, because only the first half was ever recorded.
+                J(Journal.Say, "typed after " + waited.ToString("0.0",
+                    CultureInfo.InvariantCulture) + "s in the queue: " + line);
             }
         }
 
