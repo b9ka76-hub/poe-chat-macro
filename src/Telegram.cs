@@ -29,6 +29,8 @@ namespace PoeChatMacro
         // minute later. So the background writes wait longer and try twice.
         public const int SlowMs = 20000;
         public const int RetryMs = 2000;
+        // Telegram lets a bot upload 50 MB; 45 keeps clear of the edge.
+        public const int MaxDocumentBytes = 47185920;
 
         // The memo behind the "Как настроить" button. It lives here, next to
         // the code it describes, so the steps and the calls cannot drift
@@ -128,6 +130,11 @@ namespace PoeChatMacro
             return Api + Trim(token) + "/editMessageText";
         }
 
+        public static string DocumentUrl(string token)
+        {
+            return Api + Trim(token) + "/sendDocument";
+        }
+
         public static string DeleteUrl(string token)
         {
             return Api + Trim(token) + "/deleteMessage";
@@ -217,6 +224,76 @@ namespace PoeChatMacro
             string body = "chat_id=" + Uri.EscapeDataString(Trim(chat))
                 + "&message_id=" + messageId.ToString(CultureInfo.InvariantCulture);
             string answer = Post(DeleteUrl(token), body, timeoutMs, out error);
+            if (answer == null) return false;
+            if (!Ok(answer)) { error = Description(answer); return false; }
+            return true;
+        }
+
+        // The upload body, built by hand as bytes: the file is a PNG or a zip
+        // and must reach Telegram without passing through any encoding. Only
+        // the text parts are UTF-8; the file is copied in raw. A caption that
+        // is null or empty leaves its part out.
+        public static byte[] DocumentBody(string chat, string fileName, byte[] file,
+                                          string caption, string boundary)
+        {
+            var ms = new MemoryStream();
+            string name = (fileName == null ? "" : fileName)
+                .Replace("\"", "").Replace("\r", "").Replace("\n", "");
+            Part(ms, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n"
+                + Trim(chat) + "\r\n");
+            if (!string.IsNullOrEmpty(caption))
+                Part(ms, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n"
+                    + caption + "\r\n");
+            Part(ms, "--" + boundary + "\r\nContent-Disposition: form-data; name=\"document\"; filename=\""
+                + name + "\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+            if (file != null) ms.Write(file, 0, file.Length);
+            Part(ms, "\r\n--" + boundary + "--\r\n");
+            return ms.ToArray();
+        }
+
+        private static void Part(MemoryStream ms, string text)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(text);
+            ms.Write(b, 0, b.Length);
+        }
+
+        // Sends a file as a document. Every refusal is decided before a socket
+        // is opened; failures after that come back through error, never as a
+        // throw.
+        public static bool SendDocument(string token, string chat, string path, string caption,
+                                        int timeoutMs, out string error)
+        {
+            error = "";
+            if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
+            if (Trim(chat).Length == 0) { error = "не найден чат - нажми \"Найти мой чат\""; return false; }
+
+            byte[] file;
+            string name;
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                {
+                    error = "нечего отправлять - файла нет";
+                    return false;
+                }
+                long size = new FileInfo(path).Length;
+                if (size > MaxDocumentBytes)
+                {
+                    error = "файл слишком большой: "
+                        + (size / 1048576).ToString(CultureInfo.InvariantCulture)
+                        + " МБ, Telegram принимает до "
+                        + (MaxDocumentBytes / 1048576).ToString(CultureInfo.InvariantCulture) + " МБ";
+                    return false;
+                }
+                file = File.ReadAllBytes(path);
+                name = Path.GetFileName(path);
+            }
+            catch (Exception ex) { error = "не прочитать файл: " + ex.Message; return false; }
+
+            string boundary = "----poe" + Guid.NewGuid().ToString("N");
+            byte[] body = DocumentBody(chat, name, file, caption, boundary);
+            string answer = PostBytes(DocumentUrl(token), body,
+                "multipart/form-data; boundary=" + boundary, timeoutMs, out error);
             if (answer == null) return false;
             if (!Ok(answer)) { error = Description(answer); return false; }
             return true;
@@ -342,17 +419,23 @@ namespace PoeChatMacro
 
         private static string Post(string url, string body, int timeoutMs, out string error)
         {
+            return PostBytes(url, Encoding.UTF8.GetBytes(body),
+                "application/x-www-form-urlencoded", timeoutMs, out error);
+        }
+
+        private static string PostBytes(string url, byte[] data, string contentType,
+                                        int timeoutMs, out string error)
+        {
             error = "";
             try
             {
                 Tls();
                 var req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "POST";
-                req.ContentType = "application/x-www-form-urlencoded";
+                req.ContentType = contentType;
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
                 req.UserAgent = "PoEChatMacro";
-                byte[] data = Encoding.UTF8.GetBytes(body);
                 req.ContentLength = data.Length;
                 using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length);
                 return Read(req);

@@ -22,6 +22,9 @@ namespace PoeChatMacro
             OverTheWire();
             StatusText();
             EditAndDelete();
+            DocumentBodyShape();
+            DocumentRefusals();
+            DocumentOverTheWire();
         }
 
         // The real sockets, minus Telegram's authorization: a local listener
@@ -301,6 +304,198 @@ namespace PoeChatMacro
 
             TestKit.Ok(!Tg.FindChat("", 1000, out err), "and the button needs a token first");
             TestKit.Ok(err.IndexOf("токен") >= 0, "which it says");
+        }
+        private static int IndexOf(byte[] hay, byte[] needle)
+        {
+            for (int i = 0; i + needle.Length <= hay.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && hay[i + j] == needle[j]) j++;
+                if (j == needle.Length) return i;
+            }
+            return -1;
+        }
+
+        private static byte[] AllBytes()
+        {
+            // Every byte value, twice, so any encoding pass mangles it.
+            var b = new byte[512];
+            for (int i = 0; i < b.Length; i++) b[i] = (byte)(i % 256);
+            return b;
+        }
+
+        private static void DocumentBodyShape()
+        {
+            TestKit.Suite("Telegram: the document body");
+
+            byte[] file = AllBytes();
+            byte[] body = Tg.DocumentBody(" 424242 ", "log.zip", file, "день", "XBOUNDX");
+            string text = Encoding.UTF8.GetString(body);
+
+            TestKit.Ok(text.StartsWith("--XBOUNDX\r\n"), "it opens with the boundary");
+            TestKit.Ok(text.EndsWith("\r\n--XBOUNDX--\r\n"), "and ends with the closing delimiter");
+            TestKit.Ok(text.IndexOf("name=\"chat_id\"\r\n\r\n424242\r\n") >= 0,
+                "chat_id is carried, trimmed");
+            TestKit.Ok(text.IndexOf("name=\"document\"; filename=\"log.zip\"") >= 0,
+                "the file is under the field name document with its filename");
+            TestKit.Ok(text.IndexOf("name=\"caption\"\r\n\r\nдень\r\n") >= 0,
+                "the caption is carried, Cyrillic intact");
+
+            // The file is binary: its bytes must sit in the body untouched.
+            TestKit.Ok(IndexOf(body, file) >= 0,
+                "the file's 512 bytes appear in the body byte for byte");
+
+            byte[] bare = Tg.DocumentBody("5", "a.png", file, null, "B");
+            TestKit.Ok(Encoding.UTF8.GetString(bare).IndexOf("caption") < 0,
+                "a null caption omits the part");
+            bare = Tg.DocumentBody("5", "a.png", file, "", "B");
+            TestKit.Ok(Encoding.UTF8.GetString(bare).IndexOf("caption") < 0,
+                "and so does an empty one");
+
+            TestKit.Ok(Tg.DocumentBody("5", "a\"b\r\n.png", file, null, "B").Length > 0
+                && Encoding.UTF8.GetString(Tg.DocumentBody("5", "a\"b\r\n.png", file, null, "B"))
+                    .IndexOf("filename=\"ab.png\"") >= 0,
+                "quotes and line breaks cannot escape the filename header");
+            TestKit.Ok(Tg.DocumentBody("5", "a.png", null, null, "B").Length > 0,
+                "a null file does not throw");
+
+            Tg.Api = "https://api.telegram.org/bot";
+            TestKit.Eq(Tg.DocumentUrl(" 1:A "), "https://api.telegram.org/bot1:A/sendDocument",
+                "the URL names sendDocument and trims the token");
+        }
+
+        private static void DocumentRefusals()
+        {
+            TestKit.Suite("Telegram: a document it refuses to send");
+
+            // A listener that counts: every refusal must leave it at zero.
+            string prefix = "http://127.0.0.1:8782/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+            int hits = 0;
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    Interlocked.Increment(ref hits);
+                    try { ctx.Response.Abort(); } catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            string dir = Path.Combine(Path.GetTempPath(), "poe-tg-doc-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string small = Path.Combine(dir, "small.txt");
+                File.WriteAllText(small, "x");
+                string big = Path.Combine(dir, "big.bin");
+                using (var fs = new FileStream(big, FileMode.Create))
+                    fs.SetLength((long)Tg.MaxDocumentBytes + 1);
+
+                string err;
+                TestKit.Ok(!Tg.SendDocument("", "55", small, "c", 1000, out err), "no token, no document");
+                TestKit.Eq(err, "не заполнен токен бота", "in the existing words");
+
+                TestKit.Ok(!Tg.SendDocument("123:ABC", "", small, "c", 1000, out err), "no chat, no document");
+                TestKit.Eq(err, "не найден чат - нажми \"Найти мой чат\"", "in the existing words");
+
+                TestKit.Ok(!Tg.SendDocument("123:ABC", "55", Path.Combine(dir, "nope.zip"), "c", 1000, out err),
+                    "a missing file is not sent");
+                TestKit.Ok(err.IndexOf("нечего отправлять") >= 0, "and it says there is nothing to send");
+                TestKit.Ok(!Tg.SendDocument("123:ABC", "55", "", "c", 1000, out err), "an empty path is not sent");
+                TestKit.Ok(err.IndexOf("нечего отправлять") >= 0, "same message");
+
+                TestKit.Ok(!Tg.SendDocument("123:ABC", "55", big, "c", 1000, out err), "an oversized file is not sent");
+                TestKit.Ok(err.IndexOf("слишком большой") >= 0 && err.IndexOf("МБ") >= 0,
+                    "and the message names the size, got: " + err);
+
+                TestKit.Eq(hits, 0, "none of the five refusals opened a socket");
+            }
+            finally
+            {
+                Tg.Api = was;
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+                try { Directory.Delete(dir, true); } catch (Exception) { }
+            }
+        }
+
+        private static void DocumentOverTheWire()
+        {
+            TestKit.Suite("Telegram: a document over the wire");
+
+            string prefix = "http://127.0.0.1:8783/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+            byte[] got = new byte[0];
+            string ctype = "";
+            string where = "";
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    var ms = new MemoryStream();
+                    ctx.Request.InputStream.CopyTo(ms);
+                    got = ms.ToArray();
+                    ctype = ctx.Request.ContentType ?? "";
+                    where = ctx.Request.Url.AbsolutePath;
+                    byte[] a = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":8}}");
+                    ctx.Response.ContentLength64 = a.Length;
+                    ctx.Response.OutputStream.Write(a, 0, a.Length);
+                    ctx.Response.OutputStream.Close();
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            string dir = Path.Combine(Path.GetTempPath(), "poe-tg-doc-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                byte[] file = AllBytes();
+                string path = Path.Combine(dir, "shots.zip");
+                File.WriteAllBytes(path, file);
+
+                string err;
+                bool ok = Tg.SendDocument("123:ABC", "424242", path, "лог", 5000, out err);
+                TestKit.Ok(ok, "the document goes out and comes back accepted, error='" + err + "'");
+                TestKit.Eq(where, "/123:ABC/sendDocument", "to sendDocument with the token in the path");
+                TestKit.Ok(ctype.StartsWith("multipart/form-data; boundary="), "as multipart, got " + ctype);
+                TestKit.Ok(IndexOf(got, file) >= 0, "and the file's bytes arrive unchanged");
+                TestKit.Ok(Encoding.UTF8.GetString(got).IndexOf("filename=\"shots.zip\"") >= 0,
+                    "under the file's own name, not its path");
+            }
+            finally
+            {
+                Tg.Api = was;
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+                try { Directory.Delete(dir, true); } catch (Exception) { }
+            }
         }
     }
 }
