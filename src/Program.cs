@@ -869,7 +869,6 @@ namespace PoeChatMacro
         private int sentTotal;
         private readonly Random rng = new Random(12345);
         private readonly bool isAdmin;
-        private bool darkTheme;
         private string pendingStatus = "";
 
         public MainForm()
@@ -884,26 +883,17 @@ namespace PoeChatMacro
             macros = cfg.Macros;
             activePreset = cfg.ActivePreset;
             currentProfile = cfg.LastProfile ?? "";
-            darkTheme = cfg.DarkTheme;
-            Theme.P = darkTheme ? Palette.Dark() : Palette.Light();
+            // One palette since the redesign (docs/REDESIGN.md D3): the light theme and its toggle are gone.
+            Theme.P = Palette.Dark();
 
             Text = "PoE Chat Macro";   // taskbar / alt-tab; the bar itself is drawn
             FormBorderStyle = FormBorderStyle.None;
-            // What the window is ASKED for, remembered: CreateParams adds
-            // WS_THICKFRAME to this borderless form, and that frame does not
-            // exist until the handle does, so the ClientSize set here is
-            // quietly short by the frame in BOTH directions. OnHandleCreated
-            // asks again once the frame is real.
-            // The redesign's window is one fixed size (docs/REDESIGN.md section 5);
-            // a saved width and height are no longer honoured.
+            // The window is one fixed size (docs/REDESIGN.md section 5): 560 x 518, or 560 x 96 collapsed to the
+            // rail. wantedClient is the client size of the current state; a saved width and height are no longer
+            // honoured. CreateParams adds WS_THICKFRAME to this borderless form and that frame does not exist until
+            // the handle does, so OnHandleCreated applies the size again and pins the window to it.
             wantedClient = new Size(Kit.ClientW, Kit.ClientH);
             ClientSize = wantedClient;
-            // MinimumSize is an OUTER size, and it was a literal 620 - fourteen
-            // pixels of frame below it, so the window could be dragged down to a
-            // 606 px client and the chrome buttons went under the tab strip.
-            // The real floor is the chrome row, measured; the frame is added to
-            // it in OnHandleCreated, where the frame is finally known.
-            MinimumSize = new Size(Kit.ClientW, Kit.ClientH);
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = cfg.AlwaysOnTop;
             KeyPreview = true;
@@ -915,6 +905,8 @@ namespace PoeChatMacro
             clockTimer = new System.Windows.Forms.Timer();
             clockTimer.Interval = 500;   // half a second, so a whole second never looks skipped
             clockTimer.Tick += delegate { RefreshDecisionPane(); TgPushRound(false); };
+            CreateRailTimer();
+            if (DebugStartCollapsed()) { uiLocked = true; ApplyCollapse(); }
 
             FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); StopWatcher(null); StopMacro(); lock (pollGate) { pollerRun = false; } };
         }
@@ -937,18 +929,17 @@ namespace PoeChatMacro
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            Theme.ApplyWindowChrome(this, darkTheme);
+            // Windows gives a top-level window that is not WS_POPUP a caption when it creates it (WS_CAPTION), and
+            // WinForms takes it away again only in the finally block of Form.CreateHandle ("reset the styles in case
+            // Windows tries to set us up with correct styles"). In between, Form.ApplyClientSize compared the client it
+            // asked for with the real one, found it short by exactly that transient caption, took the difference for a
+            // wrapped menu and added it to the window height: the client came out 560 x 543, 25 px too tall. Dropping
+            // the caption here, before anything measures, removes the cause instead of correcting the size afterwards.
+            UpdateStyles();
+            Theme.ApplyWindowChrome(this, true);
             RebindHotkeys();
-            // The frame is real now, so the sizes can be. Both are re-asserted
-            // against what was asked for, not against a floor: the old test was
-            // "shorter than Basic needs", which a restored window was not, so
-            // it never fired and the window stayed short of its own request.
-            if (ClientSize != wantedClient) ClientSize = wantedClient;
-            // And the minimum is a client floor plus the frame that was just
-            // measured off this very window - no literal 14 anywhere.
-            Size frame = new Size(Size.Width - ClientSize.Width,
-                                  Size.Height - ClientSize.Height);
-            MinimumSize = new Size(Kit.ClientW + frame.Width, Kit.ClientH + frame.Height);
+            // The frame is real now: apply the size of the current state and pin the window to it.
+            ApplyWindowSize();
             LayoutPages();
         }
 
@@ -962,28 +953,33 @@ namespace PoeChatMacro
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            e.Graphics.Clear(Theme.P.Background);
+            e.Graphics.Clear(Theme.P.Ground);
         }
 
         // --------------------------------------------------------- building
 
         private void BuildUi(Settings cfg)
         {
-            // Read back before any control is built: ToggleTheme rebuilds the
-            // form from CaptureSettings, so this is the other half of the
-            // round-trip that keeps the invite settings alive.
+            // Read back before any control is built: a profile load (and the
+            // suites' CaptureSettings round trip) rebuilds the form, so this is
+            // the other half of the round-trip that keeps the invite settings alive.
             AdoptInviteSettings(cfg);
 
             SuspendLayout();
             Controls.Clear();
+            // A rebuild takes the same path as the first build: legacy pages
+            // first, then BuildShell over them.
+            shellBuilt = false;
             // Every registration below belongs to the controls that are about
-            // to be thrown away; a theme switch rebuilds the lot.
+            // to be thrown away; a profile load rebuilds the lot.
             elastics.Clear();
 
             titleBar = new ShadTitleBar(this)
             {
                 Text = "PoE Chat Macro",
-                Subtitle = isAdmin ? "admin" : "no admin - keys may not reach PoE",
+                // Elevated = nothing to say (docs/REDESIGN.md 5.1): the harmless
+                // word "admin" used to be painted exactly like the warning.
+                Subtitle = isAdmin ? "" : "no admin - keys may not reach PoE",
                 Dock = DockStyle.Top
             };
             Controls.Add(titleBar);
@@ -995,41 +991,8 @@ namespace PoeChatMacro
             };
             Controls.Add(tabs);
 
-            btnLock = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Lock",
-                Location = new Point(ClientSize.Width - 110 - 88, 58),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Size = new Size(80, 32)
-            };
-            btnLock.Click += delegate
-            {
-                uiLocked = !uiLocked;
-                ApplyLock();
-                UpdateStatus(uiLocked
-                    ? "Locked - only Start and Stop respond."
-                    : "Unlocked.");
-            };
-            Controls.Add(btnLock);
-
-            var btnTheme = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = darkTheme ? "Light" : "Dark",
-                Location = new Point(ClientSize.Width - 110, 58),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Size = new Size(94, 32)
-            };
-            btnTheme.Click += delegate { ToggleTheme(); };
-            Controls.Add(btnTheme);
-
-            // The chrome is the row that sets the window's minimum width: the
-            // tab strip cannot shrink and these two are packed to the right
-            // edge, so in a narrower window they slid under the tabs and the
-            // owner read "k" where it said "Lock".
-            Fits(btnTheme, Fit.PackRight);
-            Fits(btnLock, Fit.LeftOf, btnTheme, Ui.Gap8, 0);
+            // The collapse button (btnLock, the old Lock) is built by BuildShell
+            // in the chrome row; the theme button is gone (docs/REDESIGN.md D3).
 
             pageBasic = new Panel
             {
@@ -1457,7 +1420,7 @@ namespace PoeChatMacro
         // right-hand fields are measured, so none of them can run over another.
         private void PackStatusCard(int contentW)
         {
-            if (statusCard == null || lblState == null) return;
+            if (statusCard == null || lblState == null) { RailChanged(); return; }
             int inner = contentW - 2 * Ui.CardPad;
             int line1 = Ui.CardPad;
             int line2 = Ui.CardPad + Ui.LineH + Ui.Gap4;
@@ -1477,6 +1440,9 @@ namespace PoeChatMacro
             int detailRight = healthW > 0 ? lblHealth.Left - Ui.Gap12 : right;
             lblDetail.SetBounds(Ui.CardPad, line2,
                 Math.Max(Ui.ButtonMinW, detailRight - Ui.CardPad), Ui.LineH);
+            // Every status write and every decision-pane refresh ends here:
+            // the rail and the status bar re-read their snapshot.
+            RailChanged();
         }
 
         private static int MonoWidth(Label l)
@@ -3910,18 +3876,6 @@ namespace PoeChatMacro
             return c;
         }
 
-        private void ToggleTheme()
-        {
-            StopMacro();
-            Settings snapshot = CaptureSettings();
-            darkTheme = !darkTheme;
-            snapshot.DarkTheme = darkTheme;
-            Theme.P = darkTheme ? Palette.Dark() : Palette.Light();
-            Theme.ApplyWindowChrome(this, darkTheme);
-            BuildUi(snapshot);
-            Invalidate(true);
-        }
-
         // ----------------------------------------------------------- engine
 
         // The window is resizable, so the Basic tab reflows: fixed blocks keep their
@@ -4211,9 +4165,6 @@ namespace PoeChatMacro
             presets = s.Presets;
             macros = s.Macros;
             activePreset = s.ActivePreset;
-            darkTheme = s.DarkTheme;
-            Theme.P = darkTheme ? Palette.Dark() : Palette.Light();
-            Theme.ApplyWindowChrome(this, darkTheme);
             TopMost = s.AlwaysOnTop;
 
             suppressProfileEvents = true;
@@ -4222,6 +4173,7 @@ namespace PoeChatMacro
 
             RebindHotkeys();
             UpdateStatus("Profile \"" + name + "\" loaded.");
+            RaiseSettingsLoaded();
         }
 
         private void DeleteProfile()
@@ -4279,6 +4231,12 @@ namespace PoeChatMacro
                 }
             }
 
+            // Stored for the rail (docs/REDESIGN.md section 12): a fault on the Start lever.
+            hotkeyStartOk = a;
+            hotkeyStopOk = b;
+            hotkeyMacrosBound = bound;
+            hotkeyMacrosRefused = refused;
+
             string names = HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp);
             string extra = bound > 0 ? "  · макросов " + bound : "";
             if (refused > 0) extra += "  · занято чужими: " + refused;
@@ -4306,40 +4264,8 @@ namespace PoeChatMacro
             UpdateStatus("Слот " + (slot + 1) + " выбран.");
         }
 
-        // The lock freezes the whole interface except Start/Stop (and the title bar,
-        // so the window can still be closed). Hotkeys keep working - they are
-        // registered with the OS, not with these controls.
-        private void ApplyLock()
-        {
-            if (btnLock == null) return;
-
-            foreach (Control c in Controls)
-            {
-                if (c == btnLock) continue;
-                if (c is ShadTitleBar) continue;
-                if (c == pageBasic || c == pageAdvanced || c == pageMacros || c == pageInvites)
-                { LockPage((Panel)c); continue; }
-                c.Enabled = !uiLocked;
-            }
-
-            btnLock.Text = uiLocked ? "Locked" : "Lock";
-            btnLock.Variant = uiLocked ? ShadVariant.Destructive : ShadVariant.Outline;
-            btnLock.Invalidate();
-        }
-
-        private void LockPage(Panel page)
-        {
-            foreach (Control c in page.Controls)
-            {
-                if (c == btnStart) { c.Enabled = true; continue; }
-                if (c == btnStop) { c.Enabled = running; continue; }
-                if (c is ShadCard) { c.Enabled = true; continue; }   // status read-out
-                // The decision log is the thing he locks the UI to watch.
-                if (c == inpDecisions) { c.Enabled = true; continue; }
-                if (c == helpDecisions) { c.Enabled = true; continue; }
-                c.Enabled = !uiLocked;
-            }
-        }
+        // The old Lock (ApplyLock / LockPage) disabled controls one by one; it is the
+        // collapse to the rail now, which hides instead: Shell.cs ApplyCollapse.
 
         // What one pass actually costs, from the same numbers the worker uses.
         // Jitter is random 0..N per wait, so its mean N/2 is what gets counted.
@@ -4493,6 +4419,7 @@ namespace PoeChatMacro
                 state, tradeNum, counter, cyclesDone, sentTotal);
             lblState.ForeColor = running ? Theme.P.Success : Theme.P.Foreground;
             lblDetail.Text = pendingStatus;
+            if (statusBar != null) statusBar.Say(pendingStatus);
             PackStatusCard(Ui.ContentW(ClientSize.Width, false));
         }
 
@@ -7386,7 +7313,7 @@ namespace PoeChatMacro
                 LastProfile = currentProfile,
                 Macros = macros,
                 ManualMode = chkManual.Checked,
-                DarkTheme = darkTheme,
+                DarkTheme = true,
 
                 // Anything added above and forgotten here is lost on a theme
                 // switch - WiringTests asserts every one of these round-trips.

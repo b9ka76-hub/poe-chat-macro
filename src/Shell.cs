@@ -1,13 +1,18 @@
-﻿// The window shell of the redesign: chrome row, rail, three pages, status bar.
-// Contract: docs/REDESIGN.md sections 5-7.
+﻿// The window shell of the redesign: chrome row, rail, three pages, status bar, and the collapse to the rail.
+// Contract: docs/REDESIGN.md sections 5-7. Reference pixels: tools/mock/Mock.cs Chrome(), Rail(), Collapsed().
 //
-// FOUNDATION STUB, owned by the shell agent for the sprint. How it works today:
+// How the build works during the sprint:
 //   1. BuildUi still runs the four LEGACY builders (BuildBasic / BuildAdvanced / BuildMacros / BuildInvites):
 //      they create every control field with its wiring. Their panels are PARKED - hidden, never shown.
 //   2. BuildShell then builds the new window. Each new page builder re-creates the controls it owns,
 //      assigning the SAME fields, so the field now points at the visible control and the parked one is dead.
+//      The shell itself re-creates btnStart / btnStop (children of the rail) and btnLock (the collapse button).
 //   3. LayoutPages stops touching legacy geometry once the shell exists (see the guard there).
 // Parking keeps every field non-null while pages are written in parallel; phase D removes the legacy builders.
+//
+// The shell is also where the rail's model comes from: ReadRail() turns existing fields and the engine into a
+// RailModel. RailView only paints it. Two triggers re-read it: RailChanged() at the tail of PackStatusCard (every
+// status write and every decision-pane refresh) and one always-on 500 ms timer for what changes on its own.
 
 using System;
 using System.Collections.Generic;
@@ -59,6 +64,32 @@ namespace PoeChatMacro
         /// the legacy builders read them from their cfg parameter.</summary>
         private Settings shellCfg;
 
+        // ---------------------------------------------------------------- chrome geometry (Mock.cs Chrome())
+        private const int TitleToTabs = 24;          // the app name -> the first tab
+        private const int TabGap = 22;               // between two tab captions
+        private const int ChromeCell = 28;           // collapse / minimise / close: three 28 px cells
+        private const int ChromeEdge = 8;            // right of the close cell
+        private const int CollapsedNoteRight = Kit.ClientW - 110;   // Mock.cs: Fit(note, ..., W - x - 110)
+
+        /// <summary>Stands in for the tabs while the window is collapsed: the last typed line, 8 pt mono Faint.</summary>
+        private Label collapsedNote;
+        private string collapsedNoteSource;
+
+        // ---------------------------------------------------------------- rail state
+        // RebindHotkeys' four results, stored (REDESIGN.md section 12). Optimistic until the first registration:
+        // a form that never gets a handle registers nothing and has nothing to complain about.
+        private bool hotkeyStartOk = true, hotkeyStopOk = true;
+        private int hotkeyMacrosBound, hotkeyMacrosRefused;
+
+        /// <summary>Macro hotkeys the last RebindHotkeys registered, and how many it found taken by another program.
+        /// Stored with the Start/Stop results; the rail shows only those two, the Macros page may show these.</summary>
+        private int MacroHotkeysBound { get { return hotkeyMacrosBound; } }
+        private int MacroHotkeysRefused { get { return hotkeyMacrosRefused; } }
+
+        private const int RailTickMs = 500;
+        private const int ScreenNotePinMs = 8000;    // a screen button's report outlives routine chatter this long
+        private System.Windows.Forms.Timer railTimer;
+
         private void BuildShell(Settings cfg)
         {
             shellCfg = cfg;
@@ -72,24 +103,30 @@ namespace PoeChatMacro
             }
             titleBar.Height = Kit.ChromeH;
 
-            // 2. The page table and the tabs that switch it.
+            // 2. The page table and the tabs that switch it. Placed after the app name and sized from the captions
+            //    (Mock.cs Chrome()), never from a fixed strip width.
             shellPages.Clear();
             RegisterPages();
             var captions = new string[shellPages.Count];
             for (int i = 0; i < captions.Length; i++) captions[i] = shellPages[i].Caption;
+            int tabsX = Kit.PadX + Kit.TextW(titleBar.Text, Theme.FontHead) + TitleToTabs;
             shellTabs = new ShadTabs(captions)
             {
-                Location = new Point(Kit.PadX + 130, 0),
-                Size = new Size(96 * captions.Length, Kit.ChromeH)
+                Location = new Point(tabsX, 0),
+                Size = new Size(TabsWidth(captions), Kit.ChromeH)
             };
             Controls.Add(shellTabs);
             shellTabs.BringToFront();
 
-            // 3. The rail.
+            // 3. The rest of the chrome: the collapse button and the line that replaces the tabs while collapsed.
+            BuildCollapse(tabsX);
+
+            // 4. The rail, with the two transport buttons as its children.
             rail = new RailView { Location = new Point(0, Kit.ChromeH) };
             Controls.Add(rail);
+            BuildRunButtons();
 
-            // 4. The pages.
+            // 5. The pages.
             for (int i = 0; i < shellPages.Count; i++)
             {
                 ShellPage p = shellPages[i];
@@ -103,21 +140,33 @@ namespace PoeChatMacro
                 p.Build(p.Panel);
             }
 
-            // 5. The status bar.
+            // 6. The status bar, and the screen buttons' notes repeated on it.
             statusBar = new StatusBarView { Location = new Point(0, Kit.ClientH - Kit.StatusH) };
             Controls.Add(statusBar);
+            MirrorScreenNotes();
 
             shellTabs.SelectedChanged += delegate { ShowShellPage(shellTabs.SelectedIndex); };
             int start = DebugStartTab();
             if (start > 0 && start < shellPages.Count) shellTabs.SelectedIndex = start;
-            ShowShellPage(shellTabs.SelectedIndex);
             shellBuilt = true;
+            // A rebuild (a profile load) keeps whatever the collapse button last said; the first build is expanded.
+            ApplyCollapse();
+            statusBar.Say(pendingStatus);
+            RailChanged();
+        }
+
+        private static int TabsWidth(string[] captions)
+        {
+            int w = 0;
+            for (int i = 0; i < captions.Length; i++) w += Kit.TextW(captions[i], Theme.FontHead);
+            return w + TabGap * Math.Max(0, captions.Length - 1);
         }
 
         private void ShowShellPage(int idx)
         {
+            // Collapsed, no page is shown whatever the tab says: hidden controls cannot be mis-clicked.
             for (int i = 0; i < shellPages.Count; i++)
-                if (shellPages[i].Panel != null) shellPages[i].Panel.Visible = i == idx;
+                if (shellPages[i].Panel != null) shellPages[i].Panel.Visible = !uiLocked && i == idx;
         }
 
         // Dev aid for the screenshot harness: POE_REDESIGN_TAB=<n> opens the window on page n. Harmless when unset.
@@ -128,10 +177,360 @@ namespace PoeChatMacro
             return int.TryParse(v, out n) ? n : 0;
         }
 
+        // Dev aid for the screenshot harness: POE_REDESIGN_COLLAPSED=1 opens the window collapsed to the rail.
+        // Harmless when unset; the program itself always opens expanded (the collapse is not persisted).
+        private static bool DebugStartCollapsed()
+        {
+            return Environment.GetEnvironmentVariable("POE_REDESIGN_COLLAPSED") == "1";
+        }
+
         // Called by LayoutPages once the shell exists. The window is a fixed size: nothing to stretch.
         private void LayoutShell()
         {
             if (titleBar != null) titleBar.Height = Kit.ChromeH;
+        }
+
+        // ---------------------------------------------------------------- chrome: collapse (section 7)
+
+        private void BuildCollapse(int noteX)
+        {
+            // The collapse button is the old Lock (btnLock): the free cell left of minimise, a chevron and no caption.
+            btnLock = new ShadButton
+            {
+                Variant = ShadVariant.Ghost,
+                Glyph = ButtonGlyph.ChevronUp,
+                Text = "",
+                Bounds = new Rectangle(Kit.ClientW - ChromeEdge - 3 * ChromeCell, (Kit.ChromeH - ChromeCell) / 2,
+                                       ChromeCell, ChromeCell)
+            };
+            btnLock.Click += delegate
+            {
+                uiLocked = !uiLocked;
+                ApplyCollapse();
+            };
+            Controls.Add(btnLock);
+            btnLock.BringToFront();
+
+            collapsedNote = new Label
+            {
+                AutoSize = false,
+                UseMnemonic = false,
+                AutoEllipsis = false,
+                BackColor = Color.Transparent,
+                ForeColor = Theme.P.Faint,
+                Font = Theme.FontStamp,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Bounds = new Rectangle(noteX, 0, Math.Max(0, CollapsedNoteRight - noteX), Kit.ChromeH),
+                Visible = false
+            };
+            collapsedNoteSource = null;
+            // The whole chrome row drags the window; the note sits where the tabs were, so it hands the drag on.
+            collapsedNote.MouseDown += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left && IsHandleCreated) NativeDrag.Begin(Handle);
+            };
+            // A child of the title bar, not of the form: a transparent label paints its PARENT under itself, and the
+            // row it sits in is the title bar's (a child of the form would blank whatever the bar draws there).
+            titleBar.Controls.Add(collapsedNote);
+            collapsedNote.BringToFront();
+        }
+
+        // The old Lock disabled everything but Start and Stop, which left no Start/Stop on screen when locked on a
+        // non-Basic tab, and re-enabled Start during a run so that its click reset the round. Collapsing HIDES the
+        // pages instead: nothing is disabled, so nothing has to be re-enabled. Start/Stop stay in the rail.
+        private void ApplyCollapse()
+        {
+            if (shellTabs == null || btnLock == null) return;
+            bool collapsed = uiLocked;
+            wantedClient = new Size(Kit.ClientW, collapsed ? Kit.CollapsedH : Kit.ClientH);
+
+            if (collapsed)
+            {
+                // Hide first, then shrink: nothing is laid out into a window that is about to lose it.
+                shellTabs.Visible = false;
+                ShowShellPage(shellTabs.SelectedIndex);
+                if (statusBar != null) statusBar.Visible = false;
+                ApplyWindowSize();
+            }
+            else
+            {
+                ApplyWindowSize();
+                shellTabs.Visible = true;
+                ShowShellPage(shellTabs.SelectedIndex);
+                if (statusBar != null) statusBar.Visible = true;
+            }
+            ButtonGlyph glyph = collapsed ? ButtonGlyph.ChevronDown : ButtonGlyph.ChevronUp;
+            if (btnLock.Glyph != glyph) { btnLock.Glyph = glyph; btnLock.Invalidate(); }
+            UpdateCollapsedNote();
+        }
+
+        // The window is one fixed size per state and cannot be dragged to another (REDESIGN.md section 5): the
+        // minimum and the maximum are the same OUTER size, the frame measured off this very window. Before the
+        // handle exists the frame is unknown, so only the client size is recorded; OnHandleCreated comes back here.
+        private void ApplyWindowSize()
+        {
+            if (!IsHandleCreated)
+            {
+                ClientSize = wantedClient;
+                return;
+            }
+            Size frame = new Size(Width - ClientSize.Width, Height - ClientSize.Height);
+            Size outer = new Size(wantedClient.Width + frame.Width, wantedClient.Height + frame.Height);
+            // Cleared first: a minimum above the new size (collapsing) or a maximum below it (expanding) would
+            // clamp the very change being made. The top-left corner stays where it is.
+            MinimumSize = Size.Empty;
+            MaximumSize = Size.Empty;
+            if (ClientSize != wantedClient) ClientSize = wantedClient;
+            MinimumSize = outer;
+            MaximumSize = outer;
+        }
+
+        // HOOK: the typing path does not publish what it typed yet; every typed line passes through UpdateStatus
+        // (Emit -> Post -> pendingStatus), mixed with other news. While the loop runs that is, nearly always, the
+        // line just typed. Replace with the writer snapshot the typing-path window is adding.
+        private string LastTypedLine()
+        {
+            return running ? (pendingStatus ?? "") : "";
+        }
+
+        private void UpdateCollapsedNote()
+        {
+            if (collapsedNote == null) return;
+            string line = LastTypedLine().Replace("\r", " ").Replace("\n", " ");
+            if (line != collapsedNoteSource)
+            {
+                collapsedNoteSource = line;
+                collapsedNote.Text = FitLine(line, collapsedNote.Font, collapsedNote.Width - Kit.Gap8);
+            }
+            // Shown only collapsed, and only with something to say (Mock.cs: the idle collapsed row has no note).
+            bool show = uiLocked && collapsedNote.Text.Length > 0;
+            if (collapsedNote.Visible != show) collapsedNote.Visible = show;
+        }
+
+        // Ellipsised the way Mock.cs Fit() does it: whole characters, then "...".
+        private static string FitLine(string s, Font f, int max)
+        {
+            if (string.IsNullOrEmpty(s) || max <= 0) return "";
+            if (Kit.TextW(s, f) <= max) return s;
+            const string tail = "...";
+            int n = s.Length;
+            while (n > 1 && Kit.TextW(s.Substring(0, n).TrimEnd() + tail, f) > max) n--;
+            return s.Substring(0, n).TrimEnd() + tail;
+        }
+
+        // ---------------------------------------------------------------- the rail: Start and Stop
+
+        private void BuildRunButtons()
+        {
+            btnStart = new ShadButton
+            {
+                Variant = ShadVariant.Secondary,
+                Glyph = ButtonGlyph.Play,
+                Text = "Start",
+                Font = Theme.FontBodySemi,
+                Radius = Kit.Radius,
+                Bounds = RailView.StartRect
+            };
+            // The legacy BuildBasic handler, plus one guard. The lever is never disabled - a disabled lever cannot
+            // look lit - so while the loop runs its click must do nothing rather than start the round over (the
+            // shipped Lock defect, REDESIGN.md section 13.1, was exactly that click). F8 is unchanged: WndProc.
+            btnStart.Click += delegate
+            {
+                if (running) return;
+                if (chkManual.Checked) ManualCycle(); else StartMacro();
+            };
+            rail.Controls.Add(btnStart);
+
+            btnStop = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Glyph = ButtonGlyph.Stop,
+                Text = "Stop",
+                Font = Theme.FontBodySemi,
+                Radius = Kit.Radius,
+                Bounds = RailView.StopRect,
+                Enabled = false
+            };
+            btnStop.Click += delegate { StopAll(); };
+            rail.Controls.Add(btnStop);
+
+            SyncRunButtons();
+        }
+
+        // The ONE place Start and Stop take their state from `running` (REDESIGN.md section 7). Start: the lever,
+        // lit (Primary) while running, always enabled. Stop: alive only while something runs. RunMacro, LaunchWorker
+        // and StopMacro still write Enabled the old way, but each of them ends in UpdateStatus -> PackStatusCard ->
+        // RailChanged, which lands here and settles the pair before anything is painted; the rail timer backs it up.
+        private void SyncRunButtons()
+        {
+            if (btnStart == null || btnStop == null) return;
+            bool on = running;
+
+            ShadVariant look = on ? ShadVariant.Primary : ShadVariant.Secondary;
+            // Dark text on Live gets fatter under ClearType: the lit caption drops one weight (REDESIGN.md 4.3).
+            Font face = on ? Theme.FontBodyMedium : Theme.FontBodySemi;
+            string startKey = KeyLabel(StartKey());
+            bool dirty = false;
+            if (btnStart.Variant != look) { btnStart.Variant = look; dirty = true; }
+            if (btnStart.Hint != startKey) { btnStart.Hint = startKey; dirty = true; }
+            if (!btnStart.Enabled) btnStart.Enabled = true;
+            if (!ReferenceEquals(btnStart.Font, face)) btnStart.Font = face;
+            if (dirty) btnStart.Invalidate();
+
+            string stopKey = KeyLabel(StopKey());
+            if (btnStop.Hint != stopKey) { btnStop.Hint = stopKey; btnStop.Invalidate(); }
+            if (btnStop.Enabled != on) btnStop.Enabled = on;
+        }
+
+        // The keys RebindHotkeys registers, with its own defaults.
+        private Keys StartKey() { return hkStart != null ? hkStart.Key : Keys.F8; }
+        private Keys StopKey() { return hkStop != null ? hkStop.Key : Keys.F9; }
+
+        private static string KeyLabel(Keys k)
+        {
+            return k == Keys.None ? "" : HotkeyBox.KeyName(k);
+        }
+
+        // ---------------------------------------------------------------- the rail: its model (section 6)
+
+        private void CreateRailTimer()
+        {
+            // Always on while the window has a handle: the questions count, the screen reading going stale and the
+            // round clock all change with nobody calling UpdateStatus. clockTimer only runs during a Start cycle.
+            // Tied to the handle, so a form the test suites build and never show runs no timer at all.
+            railTimer = new System.Windows.Forms.Timer();
+            railTimer.Interval = RailTickMs;
+            railTimer.Tick += delegate { RailChanged(); };
+            HandleCreated += delegate { railTimer.Start(); };
+            HandleDestroyed += delegate { railTimer.Stop(); };
+            Disposed += delegate { railTimer.Dispose(); };
+            if (IsHandleCreated) railTimer.Start();
+        }
+
+        // The common tail: PackStatusCard calls this after every status write and decision-pane refresh, and the rail
+        // timer every 500 ms. The rail repaints only when the model differs (RailView.Model ignores an equal one).
+        private void RailChanged()
+        {
+            if (!shellBuilt) return;
+            SyncRunButtons();
+            if (rail != null) rail.Model = ReadRail();
+            if (statusBar != null && lblHealth != null) statusBar.Health = lblHealth.Text;
+            UpdateCollapsedNote();
+        }
+
+        private RailModel ReadRail()
+        {
+            RailModel m = new RailModel();
+            m.StartKey = KeyLabel(StartKey());
+            m.StopKey = KeyLabel(StopKey());
+            m.ChStart = numTradeStart != null ? numTradeStart.Value : 1;
+            m.ChMax = numMaxTrade != null ? numMaxTrade.Value : m.ChStart;
+            // Nothing stops Start above Max; the sender then goes to the Start channel every round, so that is the
+            // whole range. A pointer outside the range is snapped the way InitRun snaps it before the next send.
+            if (m.ChMax < m.ChStart) m.ChMax = m.ChStart;
+            m.ChNow = tradeNum < m.ChStart || tradeNum > m.ChMax ? m.ChStart : tradeNum;
+            // HOOK: nothing publishes when the next send is due yet (needs a deadline and a phase from the typing
+            // path, REDESIGN.md section 12). Unknown is < 0.
+            m.NextSend = -1.0;
+            // Side-effect free: a copy of every open question taken under the Questions lock (as HasPhoneLeftovers).
+            m.Questions = questions.Expired(DateTime.MaxValue).Length;
+
+            // The engine, read under its lock exactly as RefreshDecisionPane reads it. No engine (auto-invite never
+            // switched on) = no party and no clock: both are simply absent.
+            double elapsed = -1.0;
+            bool clockFull = false, clockOn = false, full = false;
+            int seenNow = -1, slots = 0;
+            lock (engineLock)
+            {
+                if (engine != null)
+                {
+                    DateTime now = DateTime.UtcNow;
+                    elapsed = engine.Elapsed(now);
+                    clockFull = engine.FillSeconds >= 0;
+                    clockOn = engine.ClockRunning;
+                    seenNow = engine.ScreenFresh(now) ? engine.Seen : -1;
+                    slots = engine.Config.Slots;
+                    full = engine.PartyFull;
+                }
+            }
+            // The same test lblParty's "ПАТИ ПОЛНАЯ" uses.
+            bool partyFull = slots > 0 && (full || (seenNow >= 0 && seenNow >= slots));
+            m.Slots = slots;
+            m.PartyFull = partyFull;
+            // Only the screen says how many are in the party. Arrived is not a party size (RefreshDecisionPane's own
+            // warning: under the word "party" it read 3/5 with nobody there), so without a fresh reading the block is
+            // hidden - unless the engine declared the party full, which says N = M by itself.
+            if (slots <= 0) m.InParty = -1;
+            else if (seenNow >= 0) m.InParty = seenNow;
+            else m.InParty = partyFull ? slots : -1;
+
+            // The engine's own words for the clock, the same RefreshDecisionPane writes into lblFill.
+            string clock = RuClock(DecisionLog.Clock(elapsed, clockFull, clockOn));
+            int cut = clock.LastIndexOf(' ');
+            if (cut > 0)
+            {
+                m.ClockWord = clock.Substring(0, cut);
+                m.ClockDigits = clock.Substring(cut + 1);
+            }
+
+            // HOOK: "Ждёт окно игры" needs the volatile phase flag WorkerLoop sets at its focus gate and clears after it
+            // (REDESIGN.md section 12). WorkerLoop belongs to the typing-path window; until it publishes the flag a
+            // running loop always reads as Running.
+            bool waitingForGame = false;
+            string fault = HotkeyFault();
+            if (running)
+            {
+                m.Run = waitingForGame ? RailRun.WaitingForGame : RailRun.Running;
+                m.Word = waitingForGame ? "Ждёт окно игры" : "Работает";
+            }
+            else if (fault.Length > 0)
+            {
+                // HOOK: "the last send failed" is the other fault; it needs the typing path to say so.
+                m.Run = RailRun.Fault;
+                m.FaultText = fault;
+                m.Word = fault;
+            }
+            else if (partyFull)
+            {
+                m.Run = RailRun.PartyFull;
+                m.Word = "Пати полная";
+            }
+            else if (chkManual != null && chkManual.Checked)
+            {
+                m.Run = RailRun.Manual;
+                m.Word = "По кнопке";
+            }
+            else
+            {
+                m.Run = RailRun.Idle;
+                m.Word = "Ожидание";
+            }
+            return m;
+        }
+
+        // A bound Start or Stop key that RebindHotkeys could not register. Worded as RebindHotkeys' own status line
+        // words it (no new Russian): both names, then "заняты другой программой".
+        private string HotkeyFault()
+        {
+            Keys ks = StartKey(), kp = StopKey();
+            bool bad = (ks != Keys.None && !hotkeyStartOk) || (kp != Keys.None && !hotkeyStopOk);
+            if (!bad) return "";
+            return HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp) + " заняты другой программой";
+        }
+
+        // ---------------------------------------------------------------- status bar (section 5.2)
+
+        // The screen buttons report into lblScreen, which lives on Settings. Each new note is repeated on the status
+        // bar, pinned for a while, so a calibration or a hand-over can be followed from Session too.
+        private void MirrorScreenNotes()
+        {
+            Label screen = lblScreen;
+            if (screen == null) return;
+            screen.TextChanged += delegate
+            {
+                if (screen != lblScreen || statusBar == null || statusBar.IsDisposed) return;
+                statusBar.SayPinned(screen.Text, ScreenNotePinMs);
+            };
         }
     }
 }
