@@ -13,6 +13,7 @@ namespace PoeChatMacro
             Application.EnableVisualStyles();
 
             ChatLogTests.RunAll();
+            ChatFeedTests.RunAll();
             ClassifierTests.RunAll();
             ModelClassifierTests.RunAll();
             EngineTests.RunAll();

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -13,6 +14,24 @@ namespace PoeChatMacro
         public ChatKind Kind;
         public string Name;
         public string Text;
+        // The id of the overlay feed line made from the same log line, 0 when
+        // there is none. Parse never sets it: the watcher does, after the fact.
+        public long FeedId;
+    }
+
+    // The chat channels the overlay shows. ChatKind above is the engine's
+    // contract and stays as it is: these are for the eye, not for the engine.
+    internal enum FeedChannel { None, WhisperIn, WhisperOut, Trade, Global, Party, Guild, Local, System }
+
+    // One log line as the overlay reads it.
+    internal struct FeedParse
+    {
+        public FeedChannel Channel;
+        public string Name;      // "" on a system line
+        public string Tag;       // guild tag without its brackets, "" when there is none
+        public string Text;      // the whole message, never cut
+        public bool HasStamp;    // the line carried its own "yyyy/MM/dd HH:mm:ss"
+        public DateTime Stamp;   // local time, as the game wrote it
     }
 
     // Parsing and tailing of the game's own logs\Client.txt. No WinForms, no clock,
@@ -106,6 +125,157 @@ namespace PoeChatMacro
             }
             if (name.Length == 0 || name == "You") return Nothing;
             return new ChatLine { Kind = ChatKind.Whisper, Name = name, Text = text };
+        }
+
+        // ---- The overlay feed: a second reading of the same line ----
+
+        private const string ToTag = "@To ";
+        private const string StampFormat = "yyyy/MM/dd HH:mm:ss";
+
+        // A local line has no marker of its own, so its name is held to a
+        // shape: one word, and no longer than this.
+        private const int MaxLocalName = 40;
+
+        private static readonly FeedParse NoFeed =
+            new FeedParse { Channel = FeedChannel.None, Name = "", Tag = "", Text = "" };
+
+        // Every chat channel, where Parse knows only what the invite engine
+        // acts on. It stands beside Parse and never replaces it. The channel is
+        // decided by how the body STARTS and by nothing else: Parse finds
+        // "@From " anywhere after a space, and the eye must not be shown a
+        // whisper that somebody typed into a public channel.
+        public static FeedParse ParseFeed(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return NoFeed;
+
+            FeedParse feed = ParseChannel(line);
+            // The stamp belongs to the line, whatever the channel turned out to be.
+            DateTime stamp;
+            if (line.Length >= StampFormat.Length
+                && DateTime.TryParseExact(line.Substring(0, StampFormat.Length), StampFormat,
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out stamp))
+            {
+                feed.HasStamp = true;
+                feed.Stamp = stamp;
+            }
+            return feed;
+        }
+
+        private static FeedParse ParseChannel(string line)
+        {
+            // The body is cut exactly where Parse cuts it. A line with a header
+            // must be the client's INFO line: at DEBUG, WARN and CRIT the engine
+            // talks to itself. A line with no header at all is a bare body, the
+            // way a test or a paste gives it.
+            string body = line;
+            bool info = false;
+            int tag = line.IndexOf("] ", StringComparison.Ordinal);
+            if (tag >= 0)
+            {
+                if (!IsInfoHeader(line, tag)) return NoFeed;
+                info = true;
+                body = line.Substring(tag + 2);
+            }
+            body = body.Trim();
+            if (body.Length == 0) return NoFeed;
+
+            if (body.StartsWith(FromTag, StringComparison.Ordinal))
+            {
+                // The engine's own reading decides, so the feed never shows a
+                // whisper the engine refused, nor one under another name.
+                ChatLine whisper = ParseWhisper(body);
+                if (whisper.Kind != ChatKind.Whisper) return NoFeed;
+                string guild = ParseSpeaker(FeedChannel.WhisperIn, body.Substring(FromTag.Length)).Tag;
+                return new FeedParse
+                {
+                    Channel = FeedChannel.WhisperIn, Name = whisper.Name, Tag = guild, Text = whisper.Text
+                };
+            }
+            if (body.StartsWith(ToTag, StringComparison.Ordinal))
+                return ParseSpeaker(FeedChannel.WhisperOut, body.Substring(ToTag.Length));
+
+            FeedChannel marked = MarkedChannel(body[0]);
+            if (marked != FeedChannel.None)
+            {
+                // A character name is one word; anything else behind a marker
+                // is not somebody speaking.
+                FeedParse said = ParseSpeaker(marked, body.Substring(1));
+                return HasSpace(said.Name) ? NoFeed : said;
+            }
+
+            // What is left carries no marker and is told by shape alone, so it
+            // is believed only under the client's own header: a bare ": text"
+            // or "Name: text" could be anything.
+            if (!info) return NoFeed;
+            if (body[0] == ':')
+            {
+                string notice = body.Substring(1).Trim();
+                return new FeedParse { Channel = FeedChannel.System, Name = "", Tag = "", Text = notice };
+            }
+            return ParseLocal(body);
+        }
+
+        // "[INFO Client 15528]": the first word inside the brackets that close
+        // at `close` is the level.
+        private static bool IsInfoHeader(string line, int close)
+        {
+            int open = line.LastIndexOf('[', close);
+            if (open < 0) return false;
+            string group = line.Substring(open + 1, close - open - 1);
+            return group == "INFO" || group.StartsWith("INFO ", StringComparison.Ordinal);
+        }
+
+        private static FeedChannel MarkedChannel(char first)
+        {
+            switch (first)
+            {
+                case '$': return FeedChannel.Trade;
+                case '#': return FeedChannel.Global;
+                case '%': return FeedChannel.Party;
+                case '&': return FeedChannel.Guild;
+                default: return FeedChannel.None;
+            }
+        }
+
+        // "Name: text" or "<TAG> Name: text", what follows a channel marker.
+        // The first colon splits and the tag rule is ParseWhisper's own, only
+        // here the tag is kept.
+        private static FeedParse ParseSpeaker(FeedChannel channel, string rest)
+        {
+            int colon = rest.IndexOf(':');
+            if (colon < 0) return NoFeed;
+            string name = rest.Substring(0, colon).Trim();
+            string text = rest.Substring(colon + 1).Trim();
+            string guild = "";
+            if (name.StartsWith("<", StringComparison.Ordinal))
+            {
+                int close = name.IndexOf('>');
+                if (close < 0) return NoFeed;
+                guild = name.Substring(1, close - 1).Trim();
+                name = name.Substring(close + 1).Trim();
+            }
+            if (name.Length == 0) return NoFeed;
+            return new FeedParse { Channel = channel, Name = name, Tag = guild, Text = text };
+        }
+
+        // "Name: text" with nothing in front. "[SCENE] ..." is the engine's
+        // own tag, and "Tile hash: 123" has a space where a name has none.
+        private static FeedParse ParseLocal(string body)
+        {
+            if (body[0] == '[') return NoFeed;
+            int sep = body.IndexOf(": ", StringComparison.Ordinal);
+            if (sep <= 0) return NoFeed;
+            string name = body.Substring(0, sep);
+            string text = body.Substring(sep + 2).Trim();
+            if (name.Length > MaxLocalName || HasSpace(name)) return NoFeed;
+            return new FeedParse { Channel = FeedChannel.Local, Name = name, Tag = "", Text = text };
+        }
+
+        private static bool HasSpace(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+                if (char.IsWhiteSpace(s[i])) return true;
+            return false;
         }
     }
 
