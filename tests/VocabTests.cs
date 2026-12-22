@@ -16,6 +16,8 @@ namespace PoeChatMacro
             Context();
             Prompt();
             Editor();
+            MissingShippedWords();
+            EditorOffersTheNewWords();
             ContextLifetime();
             DeletedTopicsStayDeleted();
             CopySurvivesARawVocabulary();
@@ -1174,6 +1176,120 @@ namespace PoeChatMacro
                 TestKit.Ok(dlg.Result.BuyParts.Length > 0,
                     "an emptied list keeps its words rather than matching nothing");
             }
+        }
+
+        // ---- the words the program gained since he last edited his list
+
+        private static void MissingShippedWords()
+        {
+            TestKit.Suite("Vocabulary: words the program added");
+
+            // Padding and case are how the same word is written twice. Compared
+            // raw, "  ПАТИ  " would be offered to a man who already has "пати".
+            string[] mine = new string[] { "  ПАТИ  ", "подвез" };
+            string[] shipped = new string[] { "пати", "подвез", "своди" };
+            string[] miss = Vocabulary.MissingParts(mine, shipped, null);
+            TestKit.Eq(miss.Length, 1, "only the word his list really lacks is offered");
+            TestKit.Eq(miss.Length == 1 ? miss[0] : "", "своди", "and it is the new one");
+
+            // A word he said no to is gone for good, or it comes back every
+            // start and he never learns why.
+            TestKit.Eq(Vocabulary.MissingParts(mine, shipped, new string[] { " СВОДИ " }).Length, 0,
+                "a declined word is never offered a second time");
+
+            // The same word twice in the shipped list is one offer, not two.
+            TestKit.Eq(Vocabulary.MissingParts(new string[0],
+                    new string[] { "своди", "СВОДИ", "  своди  " }, null).Length, 1,
+                "a duplicate is never offered twice");
+
+            TestKit.Eq(Vocabulary.MissingParts(null, null, null).Length, 0,
+                "nothing shipped, nothing to offer");
+
+            // His vocabulary IS the shipped one: it owes him nothing.
+            TestKit.Eq(Vocabulary.MissingCount(Fresh(), Vocabulary.Default(), null), 0,
+                "a vocabulary equal to the shipped one offers nothing");
+            TestKit.Eq(Vocabulary.MissingCount(null, Vocabulary.Default(), null), 0,
+                "and a vocabulary that is not there asks for nothing");
+
+            // The profile that found the bug: one list edited by hand, so
+            // Pick() keeps it whole and every word the code gained is invisible.
+            Vocabulary edited = Fresh();
+            edited.BuyWords = new string[] { "го" };
+            TestKit.Eq(Vocabulary.MissingCount(edited, Vocabulary.Default(), null),
+                Vocabulary.Default().BuyWords.Length - 1,
+                "the shipped buy words his own list lacks are counted");
+            TestKit.Eq(Vocabulary.MissingCount(edited, Vocabulary.Default(),
+                    Vocabulary.Default().BuyWords), 0,
+                "declining them all leaves nothing to offer");
+        }
+
+        private static void EditorOffersTheNewWords()
+        {
+            TestKit.Suite("Vocabulary: the editor offers them");
+
+            Vocabulary d = Vocabulary.Default();
+
+            // A saved profile from before this evening: two lists he edited.
+            Vocabulary his = Fresh();
+            his.BuyWords = new string[] { "го", "+" };
+            his.BuyParts = new string[] { "пати", "подвез" };
+
+            using (VocabEditor dlg = new VocabEditor(his, "level", null))
+            {
+                int owed = Vocabulary.MissingCount(his, d, null);
+                TestKit.Ok(owed > 0, "the editor has something to offer");
+                TestKit.Eq(Call(dlg, "MissingTotal"), owed,
+                    "and it is the count the window shows");
+
+                string shown = (string)Call(dlg, "MissingText");
+                TestKit.Ok(shown.IndexOf("ujnjd") >= 0,
+                    "the words themselves are on screen before he decides");
+
+                Call(dlg, "AddMissing");
+
+                string[] words = dlg.Result.BuyWords;
+                TestKit.Eq(words[0], "го", "his own first entry stays first");
+                TestKit.Eq(words[1], "+", "and his second stays second");
+                TestKit.Eq(words.Length, d.BuyWords.Length,
+                    "the shipped words are appended, not substituted");
+                int gos = 0;
+                for (int i = 0; i < words.Length; i++) if (words[i] == "го") gos++;
+                TestKit.Eq(gos, 1, "a word he already had is not added twice");
+                TestKit.Eq(dlg.Result.BuyParts[0], "пати", "his other list keeps its order too");
+                TestKit.Ok(dlg.Result.BuyParts.Length > 2, "and gains what it lacked");
+                TestKit.Eq(Call(dlg, "MissingTotal"), 0, "after adding, nothing is owed");
+            }
+
+            // The other button: never offer these again.
+            using (VocabEditor no = new VocabEditor(his, "level", null))
+            {
+                Call(no, "DeclineMissing");
+                TestKit.Ok(no.Declined.Length > 0, "the declined words are remembered");
+                TestKit.Eq(Vocabulary.MissingCount(no.Result, d, no.Declined), 0,
+                    "and nothing is offered after that");
+                TestKit.Eq(no.Result.BuyWords.Length, 2,
+                    "declining adds nothing to his lists");
+            }
+
+            // A profile that already carries a declined list is offered nothing.
+            using (VocabEditor quiet = new VocabEditor(his, "level", AllOf(d)))
+            {
+                TestKit.Eq(Call(quiet, "MissingTotal"), 0,
+                    "a saved decline survives into the next sitting");
+            }
+        }
+
+        // Every shipped word, as one declined list.
+        private static string[] AllOf(Vocabulary v)
+        {
+            List<string> all = new List<string>();
+            all.AddRange(v.BuyParts);
+            all.AddRange(v.BuyWords);
+            all.AddRange(v.JunkParts);
+            all.AddRange(v.ThanksParts);
+            all.AddRange(v.ThanksWords);
+            all.AddRange(v.ItemParts);
+            return all.ToArray();
         }
     }
 }

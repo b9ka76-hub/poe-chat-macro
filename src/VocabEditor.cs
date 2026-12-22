@@ -22,18 +22,31 @@ namespace PoeChatMacro
         private readonly Vocabulary work;
 
         private ShadSelect selTopic, selList;
-        private ShadInput inpId, inpWords, inpRu, inpEn, inpList;
-        private Label lblHint, lblListHint;
+        private ShadInput inpId, inpWords, inpRu, inpEn, inpList, inpOffer;
+        private Label lblHint, lblListHint, lblOffer;
+        private ShadButton btnAdd, btnNever;
 
         private string current = "";      // the topic id on screen, "" for a new one
         private int listIndex;
         private bool loading;
 
+        // The shipped words he has already turned down. Cleaned on the way in,
+        // because it is compared against cleaned words; never null.
+        private string[] declined;
+
         public Vocabulary Result { get { return work; } }
 
+        // What he answered to the offer, for the caller to save. Unchanged
+        // unless he pressed "Never offer again".
+        public string[] Declined { get { return declined; } }
+
         public VocabEditor(Vocabulary source, string focusTopic)
+            : this(source, focusTopic, null) { }
+
+        public VocabEditor(Vocabulary source, string focusTopic, string[] declinedWords)
         {
             work = (source == null ? Vocabulary.Default() : source).Copy();
+            declined = Vocabulary.Clean(declinedWords);
 
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -135,11 +148,16 @@ namespace PoeChatMacro
             inpList = new ShadInput(true) { Location = new Point(16, 404), Size = new Size(588, 120) };
             Controls.Add(inpList);
 
+            // The footer sits under the offer when there is one and directly
+            // under the lists when there is not: a band of air with nothing in
+            // it is how a window teaches him to ignore that band.
+            int y = BuildOffer(inpList.Bottom + Ui.Gap16);
+
             var reset = new ShadButton
             {
                 Variant = ShadVariant.Outline,
                 Text = "Reset to defaults",
-                Location = new Point(16, 544),
+                Location = new Point(16, y),
                 Size = new Size(170, Theme.ControlHeight)
             };
             reset.Click += delegate { ResetAll(); };
@@ -149,7 +167,7 @@ namespace PoeChatMacro
             {
                 Variant = ShadVariant.Outline,
                 Text = "Cancel",
-                Location = new Point(416, 544),
+                Location = new Point(416, y),
                 Size = new Size(90, Theme.ControlHeight)
             };
             cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
@@ -158,11 +176,136 @@ namespace PoeChatMacro
             var save = new ShadButton
             {
                 Text = "Save",
-                Location = new Point(514, 544),
+                Location = new Point(514, y),
                 Size = new Size(90, Theme.ControlHeight)
             };
             save.Click += delegate { Commit(); };
             Controls.Add(save);
+
+            ClientSize = new Size(ClientSize.Width, y + Theme.ControlHeight + Ui.Gap16);
+        }
+
+        // ---- the words the program gained since he last edited a list
+
+        // Vocabulary.Repaired keeps his saved list WHOLE, so a word added to
+        // the code never reaches him once he has edited that list. He is shown
+        // how many there are and exactly which they are, and he decides: a
+        // silent merge would bring back every word he deleted on purpose, on
+        // every start, with nothing on screen to say why.
+        private int BuildOffer(int y)
+        {
+            string words = MissingText();
+            if (words.Length == 0) return y;
+
+            lblOffer = Ui.Small("Новых слов в программе: " + MissingTotal()
+                + " - в твоих списках их нет", 16, y, 420, Ui.LineH);
+            Controls.Add(lblOffer);
+            Ui.HelpAfter(this, lblOffer, 0, 320, HelpText);
+
+            inpOffer = new ShadInput(true)
+            {
+                Location = new Point(16, y + Ui.LineH + Ui.Gap8),
+                Size = new Size(588, Ui.PaneSm)
+            };
+            inpOffer.Inner.ReadOnly = true;      // a record to read, not a box to type in
+            inpOffer.Text = words;
+            Controls.Add(inpOffer);
+
+            string addCaption = "Add " + MissingTotal() + " words";
+            btnAdd = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = addCaption,
+                Location = new Point(16, inpOffer.Bottom + Ui.Gap16),
+                Size = new Size(Ui.ButtonW(addCaption), Theme.ControlHeight)
+            };
+            btnAdd.Click += delegate { AddMissing(); };
+            Controls.Add(btnAdd);
+
+            btnNever = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Never offer again",
+                Location = new Point(btnAdd.Right + Ui.Gap12, btnAdd.Top),
+                Size = new Size(Ui.ButtonW("Never offer again"), Theme.ControlHeight)
+            };
+            btnNever.Click += delegate { DeclineMissing(); };
+            Controls.Add(btnNever);
+
+            return btnNever.Bottom + Ui.Gap16;
+        }
+
+        private const string HelpText =
+            "Списки слов в программе пополняются: кто-то написал «своди», и "
+            + "теперь это слово ловится. Твой список главнее - программа его не "
+            + "переписывает и сама ничего не добавляет. Add допишет эти слова в "
+            + "конец твоих списков, не тронув ни одного твоего. Never offer "
+            + "again запомнит, что они тебе не нужны, и больше не предложит.";
+
+        // One line per list, so he sees which list each word is about to join.
+        private string MissingText()
+        {
+            Vocabulary d = Vocabulary.Default();
+            List<string> lines = new List<string>();
+            for (int i = 0; i < ListNames.Length; i++)
+            {
+                string[] miss = Vocabulary.MissingParts(Get(i), ListOf(d, i), declined);
+                if (miss.Length == 0) continue;
+                lines.Add(ListNames[i] + ": " + string.Join(", ", miss));
+            }
+            return string.Join("\r\n", lines.ToArray());
+        }
+
+        private int MissingTotal()
+        {
+            return Vocabulary.MissingCount(work, Vocabulary.Default(), declined);
+        }
+
+        // APPENDS. His entries keep their place and their order, and a word he
+        // already has is not written a second time - MissingParts saw to that.
+        private void AddMissing()
+        {
+            KeepList();                       // whatever he has typed stays his
+            Vocabulary d = Vocabulary.Default();
+            int added = 0;
+            for (int i = 0; i < ListNames.Length; i++)
+            {
+                string[] miss = Vocabulary.MissingParts(Get(i), ListOf(d, i), declined);
+                if (miss.Length == 0) continue;
+                List<string> all = new List<string>(Vocabulary.Clean(Get(i)));
+                all.AddRange(miss);
+                Set(i, all.ToArray());
+                added += miss.Length;
+            }
+            ShowList(listIndex);
+            Answered("Добавлено слов: " + added
+                + " - жми Save, потом сохрани настройки");
+        }
+
+        // The other answer: these words are not wanted, and the program must
+        // stop asking. Nothing is added to his lists.
+        private void DeclineMissing()
+        {
+            KeepList();
+            Vocabulary d = Vocabulary.Default();
+            List<string> no = new List<string>(declined);
+            for (int i = 0; i < ListNames.Length; i++)
+            {
+                string[] miss = Vocabulary.MissingParts(Get(i), ListOf(d, i), no.ToArray());
+                for (int k = 0; k < miss.Length; k++) if (!no.Contains(miss[k])) no.Add(miss[k]);
+            }
+            declined = no.ToArray();
+            Answered("Больше не предложу - жми Save, потом сохрани настройки");
+        }
+
+        // The question is answered: the line says what happened and the two
+        // buttons go, so neither can be pressed twice. The words stay on
+        // screen as the record of what he just did.
+        private void Answered(string said)
+        {
+            if (lblOffer != null) lblOffer.Text = said;
+            if (btnAdd != null) btnAdd.Visible = false;
+            if (btnNever != null) btnNever.Visible = false;
         }
 
         // ---- topics
@@ -267,14 +410,21 @@ namespace PoeChatMacro
 
         private string[] Get(int i)
         {
+            return ListOf(work, i);
+        }
+
+        // The same six lists on any vocabulary, so his copy and the shipped one
+        // are read by one index and the offer cannot compare the wrong pair.
+        private static string[] ListOf(Vocabulary v, int i)
+        {
             switch (i)
             {
-                case 0: return work.BuyParts;
-                case 1: return work.BuyWords;
-                case 2: return work.JunkParts;
-                case 3: return work.ThanksParts;
-                case 4: return work.ThanksWords;
-                default: return work.ItemParts;
+                case 0: return v.BuyParts;
+                case 1: return v.BuyWords;
+                case 2: return v.JunkParts;
+                case 3: return v.ThanksParts;
+                case 4: return v.ThanksWords;
+                default: return v.ItemParts;
             }
         }
 

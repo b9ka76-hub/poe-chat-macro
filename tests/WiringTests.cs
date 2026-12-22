@@ -101,6 +101,8 @@ namespace PoeChatMacro
             QuestionsTheSweep();
             QuestionsTheTypedAnswer();
             QuestionsAreSentWithButtons();
+            DeclinedWordsSurvive();
+            TheRussianChannelCodeIsLatin();
         }
 
 
@@ -1138,6 +1140,80 @@ namespace PoeChatMacro
             {
                 if (f != null) f.Dispose();
             }
+        }
+
+        // ---------------------------------------------------------------
+        // The words he was offered and refused. Off at its zero value: an old
+        // profile deserialises WordsDeclined as null, and null must read as
+        // "nothing declined" everywhere it is used.
+        // ---------------------------------------------------------------
+        private static void DeclinedWordsSurvive()
+        {
+            string old = "{\"ActivePreset\":0,\"DarkTheme\":true,\"MaxTrade\":10,"
+                + "\"Message\":\"old profile\",\"Steps\":\"{cmd} {t}|1000\"}";
+            Settings loaded;
+            using (var ms = new MemoryStream(new System.Text.UTF8Encoding(false).GetBytes(old)))
+            {
+                loaded = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(ms);
+            }
+            TestKit.Ok(loaded.WordsDeclined == null,
+                "an old profile really does deserialise with no declined list");
+            loaded.NormalisePool();
+            TestKit.Eq(Vocabulary.Clean(loaded.WordsDeclined).Length, 0,
+                "and it reads as declining nothing");
+            TestKit.Eq(Vocabulary.MissingCount(loaded.Words, Vocabulary.Default(),
+                    loaded.WordsDeclined), 0,
+                "a profile carrying the shipped words is owed nothing either");
+
+            Settings s = new Settings();
+            s.NormalisePool();
+            s.WordsDeclined = new string[] { "своди", "jxe" };
+            Settings back = Reserialize(s);
+            TestKit.Eq(Vocabulary.Clean(back.WordsDeclined).Length, 2,
+                "profile JSON keeps the declined words");
+            TestKit.Eq(back.WordsDeclined[0], "своди",
+                "including the Cyrillic one");
+
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+                SetF(f, "wordsDeclined", new string[] { "своди" });
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(Vocabulary.Clean(snap.WordsDeclined).Length, 1,
+                    "CaptureSettings keeps WordsDeclined");
+                Call(f, "BuildUi", Reserialize(snap));
+                TestKit.Eq(Vocabulary.Clean((string[])F(f, "wordsDeclined")).Length, 1,
+                    "and a save/load round trip puts it back");
+            }
+            finally { if (f != null) f.Dispose(); }
+        }
+
+        // The channel code the owner types every day. It shipped as Cyrillic
+        // "ру", which the game answers with "That realm does not exist", and
+        // a profile saved before 2026-12-22 still carries it: the fixed default
+        // only reaches a profile that was never filled in.
+        private static void TheRussianChannelCodeIsLatin()
+        {
+            Settings s = new Settings();
+            s.NormalisePool();
+            s.Presets[0].Language = "ру";
+            s.Presets[1].Language = "en";
+            s.NormalisePool();
+            TestKit.Eq(s.Presets[0].Language, "ru",
+                "an existing profile's Cyrillic channel code becomes latin ru");
+            TestKit.Eq(s.Presets[1].Language, "en", "and English is left alone");
+
+            Settings typed = new Settings();
+            typed.NormalisePool();
+            typed.Presets[2].Language = " РУ ";
+            typed.NormalisePool();
+            TestKit.Eq(typed.Presets[2].Language, "ru",
+                "however he capitalised or padded it");
+
+            Settings fresh = new Settings();
+            fresh.NormalisePool();
+            TestKit.Eq(fresh.Presets[0].Language, "ru", "a fresh install ships latin ru");
         }
 
         private static Settings Reserialize(Settings s)

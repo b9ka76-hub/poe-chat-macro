@@ -275,6 +275,47 @@ namespace PoeChatMacro
                 || ThanksParts != null || ThanksWords != null || ItemParts != null;
         }
 
+        // The shipped words a list of his does not have. Pick() above keeps
+        // his saved list WHOLE, so every word added to Default() is invisible
+        // to anybody who has ever edited that list - this is what the editor
+        // offers him instead. It offers, it does not merge: a word he deleted
+        // on purpose would otherwise come back on every start, and he would
+        // have no way of knowing why.
+        //
+        // Compared after Clean(), because padding and case are how the same
+        // word gets written twice: "  PARTY " and "party" are one word, and
+        // neither may be offered to a man who already has the other. Clean()
+        // also drops duplicates, so no word is ever offered twice.
+        public static string[] MissingParts(string[] mine, string[] shipped, string[] declined)
+        {
+            string[] want = Clean(shipped);
+            if (want.Length == 0) return new string[0];
+            List<string> have = new List<string>(Clean(mine));
+            have.AddRange(Clean(declined));
+            List<string> miss = new List<string>();
+            for (int i = 0; i < want.Length; i++)
+                if (!have.Contains(want[i])) miss.Add(want[i]);
+            return miss.ToArray();
+        }
+
+        // The same question over every word list the vocabulary holds, as one
+        // number for the line the editor shows.
+        //
+        // Topic keywords are deliberately NOT counted. A topic he deleted is a
+        // decision Repaired() already honours, and offering its words back -
+        // with no topic to put them on - would be the same ambush by another
+        // door. The six lists are the ones the code keeps gaining words in.
+        public static int MissingCount(Vocabulary mine, Vocabulary shipped, string[] declined)
+        {
+            if (mine == null || shipped == null) return 0;
+            return MissingParts(mine.BuyParts, shipped.BuyParts, declined).Length
+                 + MissingParts(mine.BuyWords, shipped.BuyWords, declined).Length
+                 + MissingParts(mine.JunkParts, shipped.JunkParts, declined).Length
+                 + MissingParts(mine.ThanksParts, shipped.ThanksParts, declined).Length
+                 + MissingParts(mine.ThanksWords, shipped.ThanksWords, declined).Length
+                 + MissingParts(mine.ItemParts, shipped.ItemParts, declined).Length;
+        }
+
         public TopicDef Find(string id)
         {
             return Find(Topics, id);

@@ -220,6 +220,10 @@ namespace PoeChatMacro
         [DataMember] public string[] AnswerRu;
         [DataMember] public string[] AnswerEn;
         [DataMember] public Vocabulary Words;
+        // The shipped words he was offered and turned down. Null is the zero
+        // value an old profile deserialises to, and it means "nothing
+        // declined" - so the offer appears once, and his "no" is final.
+        [DataMember] public string[] WordsDeclined;
         [DataMember] public double AskPriceDiv = Classifier.OwnerPriceDiv;
         // Inverted on purpose: an old profile deserializes every bool as
         // false, and false must mean "follow the newest line", which is how
@@ -396,6 +400,12 @@ namespace PoeChatMacro
                 if (m.Text == null) m.Text = "";
                 if (m.Command == null) m.Command = "";
                 if (m.Language == null) m.Language = "";
+                // The Russian channel code is LATIN "ru". It shipped as
+                // Cyrillic "ру" until the owner said so on 2026-12-22, and the
+                // game answers that with "That realm does not exist". The
+                // fixed default below only reaches a profile nobody ever
+                // filled in, so an existing one is repaired right here.
+                if (m.Language.Trim().ToLowerInvariant() == "ру") m.Language = "ru";
             }
             // Slots are LANGUAGES, not regions. PoE has no language channels: a
             // channel is league + number + realm, so an EN and a RU client on the
@@ -696,6 +706,9 @@ namespace PoeChatMacro
         // The live vocabulary: topics, their answers and the word lists.
         // Mirrored here like every other setting so a rebuild of the UI keeps it.
         private Vocabulary vocab = Vocabulary.Default();
+        // The shipped words he refused. Never null here, so every reader can
+        // hand it straight to MissingCount.
+        private string[] wordsDeclined = new string[0];
         private double askPriceDiv = Classifier.OwnerPriceDiv;
 
         // ---- Invites tab widgets. Every handler below writes into the mirror
@@ -2775,10 +2788,11 @@ namespace PoeChatMacro
         private void EditVocabulary(string focusTopic)
         {
             if (vocab == null) vocab = Vocabulary.Default();
-            using (VocabEditor dlg = new VocabEditor(vocab, focusTopic))
+            using (VocabEditor dlg = new VocabEditor(vocab, focusTopic, wordsDeclined))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 vocab = dlg.Result;
+                wordsDeclined = dlg.Declined;
             }
             SyncEngineConfig();
             RefreshVocabLine();
@@ -6649,6 +6663,7 @@ namespace PoeChatMacro
             apiModel = cfg.ApiModel;
             apiOn = cfg.ApiOn;
             vocab = (cfg.Words == null ? new Vocabulary() : cfg.Words).Repaired();
+            wordsDeclined = Vocabulary.Clean(cfg.WordsDeclined);
             askPriceDiv = cfg.AskPriceDiv;
             followDecisions = !cfg.DecisionsNoFollow;
 
@@ -6976,6 +6991,7 @@ namespace PoeChatMacro
                 ApiModel = apiModel,
                 ApiOn = apiOn,
                 Words = vocab,
+                WordsDeclined = wordsDeclined,
                 DecisionsNoFollow = !FollowingDecisions(),
                 AskPriceDiv = askPriceDiv
             };
