@@ -50,8 +50,11 @@ namespace PoeChatMacro
             int y = Kit.PadY;
             partyPinned.Clear();
 
-            // ---- what counts as a full party
-            chkGameFull = Kit.Check(s, "Full party = only the game says so", 0, y);
+            // ---- what counts as a full party. On, the invite count stops nothing, and the round still ends on the
+            // screen count first (InviteEngine.SeeParty), on the game's refusal, or on the arrivals while the screen
+            // is not reading. The legacy caption ("Full party = only the game says so") and bubble said only the
+            // game's refusal counts, so both say what the switch does instead (the owner, 2026-12-23).
+            chkGameFull = Kit.Check(s, "Keep inviting until the party is full", 0, y);
             chkGameFull.Checked = onlyGameFull;
             chkGameFull.CheckedChanged += delegate
             {
@@ -61,18 +64,21 @@ namespace PoeChatMacro
             Kit.Help(s, chkGameFull,
                 "Что считать полной пати.\r\n\r\n"
                 + "Выключено (как было): программа считает свои инвайты и "
-                + "на пятом (сколько стоит в Slots на вкладке Invites) "
-                + "останавливает спам и инвайты.\r\n\r\n"
-                + "Включено: счёт инвайтов больше ничего не останавливает. "
-                + "Программа зовёт дальше, пока игра сама не ответит "
-                + "\"your party is already full\" - только это и считается "
-                + "полной пати.\r\n\r\n"
+                + "на N-м (N - это Party slots на Session) останавливает "
+                + "спам и инвайты.\r\n\r\n"
+                + "Включено: счёт инвайтов ничего не останавливает. "
+                + "Программа зовёт дальше, пока пати не наберётся на самом "
+                + "деле. Если включена галочка "
+                + "\"Count the party off the screen\", решает экран: он "
+                + "видит последнего, кто зашёл, раньше, чем игра успеет "
+                + "кому-то отказать. Без экрана - отказ самой игры "
+                + "\"your party is already full\" или сколько позванных "
+                + "реально зашло.\r\n\r\n"
                 + "Зачем: пять инвайтов - это не пять человек. Кто-то "
                 + "отказался, кто-то не нажал, и ты остаёшься с неполной "
                 + "пати и макросом, который считает, что всё готово.\r\n\r\n"
                 + "Каждого зовёт по одному разу, так что лишних инвайтов "
-                + "одному и тому же человеку не будет. Таймер и строка "
-                + "PARTY FULL тоже ждут слова игры.",
+                + "одному и тому же человеку не будет.",
                 460);
             y += Kit.ListPitch;
 
@@ -432,10 +438,11 @@ namespace PoeChatMacro
             chkTgDaily = Kit.Check(s, "Daily summary in Telegram", 0, y);
             chkTgDaily.Checked = tgDaily;
             chkTgDaily.CheckedChanged += delegate { tgDaily = chkTgDaily.Checked; };
+            // A whisper is "dm" here as everywhere else (docs/REDESIGN.md section 11, the owner's word).
             Kit.Help(s, chkTgDaily,
                 "Вчерашние цифры одним сообщением, без звука. Только числа." + "\r\n\r\n"
                 + "Раз в сутки бот присылает одно сообщение с цифрами за "
-                + "прошлый день: сколько личных сообщений прочитано, кого "
+                + "прошлый день: сколько dm прочитано, кого "
                 + "позвали, сколько пати собрано и за какое время, сколько "
                 + "ошибок. Приходит без звука - это вчерашние цифры, будить "
                 + "ими не нужно.\r\n\r\n"

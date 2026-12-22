@@ -1419,7 +1419,31 @@ namespace PoeChatMacro
             {
                 ShadCheck box = (ShadCheck)F(f, "chkGameFull");
                 TestKit.Ok(box != null, "the switch exists");
-                TestKit.Ok(!box.Checked, "and the game is not the only judge by default");
+                TestKit.Ok(!box.Checked, "and the invite count still stops the round by default");
+
+                // It says what it does (the owner, 2026-12-23). It never handed
+                // the decision to the game alone: with the screen counting, the
+                // screen sees the last man join before the game refuses anyone,
+                // and the players who really joined count too.
+                TestKit.Eq(box.Text, "Keep inviting until the party is full",
+                    "its caption says what it does");
+                TestKit.Ok(box.Text.IndexOf("only the game", StringComparison.OrdinalIgnoreCase) < 0,
+                    "and no longer says the game alone decides");
+                // Its bubble stated the same false rule. It has to name the
+                // switch that decides first by that switch's own caption, and
+                // the Session field that stops the round when it is off.
+                HelpBadge memo = TestKit.BadgeBeside(box);
+                ShadCheck screen = (ShadCheck)F(f, "chkScreen");
+                TestKit.Ok(memo != null, "the switch carries a help badge");
+                TestKit.Ok(memo != null && screen != null
+                        && memo.Help.IndexOf(screen.Text, StringComparison.Ordinal) >= 0,
+                    "whose bubble says the screen count decides first");
+                TestKit.Ok(memo != null && memo.Help.IndexOf("Party slots", StringComparison.Ordinal) >= 0,
+                    "and names Party slots as what stops the round while it is off");
+                TestKit.Ok(memo != null
+                        && memo.Help.IndexOf("только это и считается", StringComparison.Ordinal) < 0
+                        && memo.Help.IndexOf("ждут слова игры", StringComparison.Ordinal) < 0,
+                    "and no longer says only the game's word counts");
 
                 Panel sec = TestKit.SettingsSection(f, "Party and screen");
                 TestKit.Ok(TestKit.IsDescendant(box, sec),
