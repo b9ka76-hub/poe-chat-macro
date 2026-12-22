@@ -1776,6 +1776,14 @@ namespace PoeChatMacro
                 "Кто-то зовёт тебя в пати - программа зовёт его в ответ, к "
                 + "себе. Принимать его приглашение нельзя: ты окажешься в ЕГО "
                 + "пати и перестанешь быть лидером.\r\n\r\n"
+                + "КАК ЭТО РАБОТАЕТ ТЕПЕРЬ: программа читает плашку "
+                + "приглашения справа (SENT A PARTY INVITE), берёт с неё ник "
+                + "персонажа и печатает в чат /invite ник - той же очередью, "
+                + "что и ответы покупателям, не останавливая спам. Мышь не "
+                + "трогает, соц. панель не открывает, калибровка не нужна. "
+                + "Одного и того же игрока зовёт не чаще раза в две минуты.\r\n\r\n"
+                + "Всё, что ниже про клики, - запасной путь, он включается "
+                + "только если чтение экрана выключено (нет model.bin).\r\n\r\n"
                 + "Делает это руками, как ты: жмёт клавишу соц. панели, "
                 + "правый клик по строке в \"Invitation Received\", "
                 + "\"INVITE TO PARTY\". Ничьё имя при этом не читается - "
@@ -6358,8 +6366,50 @@ namespace PoeChatMacro
             }
         }
 
+        // Inviting back by reading: the plate is found by its caption, the
+        // inviter's character is read off it, and "/invite <name>" goes into
+        // the ordinary chat queue - the one writer types it between the lines
+        // of the cycle. No mouse, no social panel, no calibration. The click
+        // sequence below stays only for a program whose eyes are shut.
+        private readonly Dictionary<string, DateTime> invitedBack = new Dictionary<string, DateTime>();
+
+        private bool PollInvitesByReading(DateTime now)
+        {
+            if (screenEyes == null || screenEyes.Blind.Length > 0) return false;
+            if (!InviteBack.MayRun(inviteBackOn, RoundLive(), PartyIsFull(), StillTheGame(),
+                                   true, now, lastInviteTry,
+                                   InviteBack.InviteBackEverySeconds)) return true;
+            lastInviteTry = now;
+
+            string account;
+            string name = InviteNotice.Find(screenEyes, ScreenGrab.ScreenWidth, ScreenGrab.ScreenHeight,
+                out account, delegate(string line) { J(Journal.Screen, "invite notice: " + line); });
+            if (name == null) return true;      // nobody is inviting us; the common case
+
+            if (!InviteNotice.MayRepeat(invitedBack, name, now)) return true;
+            invitedBack[name.ToLowerInvariant()] = now;
+
+            lock (engineLock)
+            {
+                if (engine != null && engine.IsIgnored(name))
+                {
+                    J(Journal.Invite, "refused back: " + name + " is on the ignore list");
+                    return true;
+                }
+            }
+
+            PostChatLine("/invite " + name);
+            invitesBack++;
+            J(Journal.Invite, "sent back by /invite to " + name
+                + (account.Length > 0 ? " (" + account + ")" : "") + " #" + invitesBack);
+            SayInviteBack("позвал в ответ через /invite (#" + invitesBack + ")");
+            return true;
+        }
+
         private void PollInvites(DateTime now)
         {
+            if (PollInvitesByReading(now)) return;
+
             if (!InviteBack.MayRun(inviteBackOn, RoundLive(), PartyIsFull(), StillTheGame(),
                                    NoticeStencil().W > 0, now, lastInviteTry,
                                    InviteBack.InviteBackEverySeconds)) return;
