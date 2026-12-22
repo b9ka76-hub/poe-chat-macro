@@ -7,17 +7,21 @@ using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
-    // The overlay window and its shield, without a single real window: no
-    // Show, no handle, no screen, no mouse. The form is poked through a test
-    // subclass that hands it messages directly; the shield runs on fake window
-    // operations and a fake clock, so "wait until hidden" and "quiet for
-    // 300 ms" are counted, not slept.
+    // The overlay window and its shield, with a single exception without a
+    // real window: no Show, no handle, no screen, no mouse. The exception is
+    // ShowingItLeavesTheGameActive, which shows real windows, because who is
+    // active after a Show is WinForms' answer as much as our flags' - like the
+    // macro suite, it must only ever run through tools\quiet. The form is
+    // poked through a test subclass that hands it messages directly; the
+    // shield runs on fake window operations and a fake clock, so "wait until
+    // hidden" and "quiet for 300 ms" are counted, not slept.
     internal static class OverlayWindowTests
     {
         public static void RunAll()
         {
             TestKit.Suite("Overlay window: never the game, never the focus");
             TheWindowNeverStealsTheGame();
+            ShowingItLeavesTheGameActive();
             TheTitleIsNeverTheGame();
             ADoubleClickOnTheBodyIsSwallowed();
 
@@ -303,6 +307,107 @@ namespace PoeChatMacro
             finally { f.Dispose(); }
         }
 
+        [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hWnd, int index);
+        [DllImport("user32.dll")] private static extern uint GetQueueStatus(uint flags);
+        private const int GWL_EXSTYLE = -20;
+        private const uint QS_ALLINPUT = 0x04FF;
+        private const int WindowThreadMs = 30000;
+
+        // The owner's question: the game is in front and the overlay comes up -
+        // is the game still the active window? Only real windows can answer,
+        // because WinForms has a say beside our flags: Form.SetVisibleCore gives
+        // the focus (SetFocus) to a form whose TopMost property is set, and that
+        // activates it whatever ShowWithoutActivation and WS_EX_NOACTIVATE say.
+        //
+        // The windows live on a thread of their own, so pumping them runs nothing
+        // an earlier suite left queued on this one. On the quiet runner's private
+        // desktop nothing is ever in the foreground, so what is asked is that
+        // thread's active window; the game's own process is the live check
+        // (docs\overlay\HANDOFF.md, 7).
+        private static void ShowingItLeavesTheGameActive()
+        {
+            Exception died = null;
+            Thread t = new Thread(delegate()
+            {
+                try { ShowTheGameThenTheOverlay(); }
+                catch (Exception ex) { died = ex; }
+            });
+            t.SetApartmentState(ApartmentState.STA);
+            t.IsBackground = true;
+            t.Start();
+            bool ended = t.Join(WindowThreadMs);
+            TestKit.Check(ended && died == null, "the window thread ran to its end",
+                !ended ? "still running after " + WindowThreadMs + " ms"
+                : died == null ? "" : died.GetType().Name + ": " + died.Message);
+        }
+
+        // Runs on the window thread; it alone calls TestKit while the suite's
+        // thread waits in Join. Far off every screen, like the macro suite's form.
+        private static void ShowTheGameThenTheOverlay()
+        {
+            Form game = new Form();
+            OverlayForm overlay = new OverlayForm();
+            OverlayForm topMost = new OverlayForm();
+            try
+            {
+                game.Text = "stand-in for the game";
+                game.ShowInTaskbar = false;
+                game.StartPosition = FormStartPosition.Manual;
+                game.Bounds = new Rectangle(-4000, -4000, 400, 300);
+                game.Show();
+                Drain();
+                IntPtr active = GetActiveWindow();
+                TestKit.Check(active == game.Handle, "control: a plain window, shown, is the active window",
+                    active == game.Handle ? "" : "active: " + Who(active, game, null));
+
+                overlay.Bounds = new Rectangle(-4000, -3000, 300, 120);
+                overlay.Show();
+                Drain();
+                active = GetActiveWindow();
+                TestKit.Check(active == game.Handle, "the overlay, shown, leaves the game the active window",
+                    active == game.Handle ? "" : "active: " + Who(active, game, overlay));
+                int ex = GetWindowLong(overlay.Handle, GWL_EXSTYLE);
+                TestKit.Ok((ex & OverlayForm.WS_EX_TOPMOST) != 0, "and lies above it: WS_EX_TOPMOST on the real window");
+                TestKit.Ok((ex & OverlayForm.WS_EX_NOACTIVATE) != 0, "WS_EX_NOACTIVATE on the real window");
+
+                topMost.TopMost = true;
+                topMost.Bounds = new Rectangle(-4000, -2000, 300, 120);
+                topMost.Show();
+                Drain();
+                active = GetActiveWindow();
+                TestKit.Check(active == topMost.Handle,
+                    "control: the same window with the TopMost property set takes the activation on Show - the check sees a theft",
+                    active == topMost.Handle ? "" : "active: " + Who(active, game, topMost));
+            }
+            finally
+            {
+                topMost.Dispose();
+                overlay.Dispose();
+                game.Dispose();
+            }
+        }
+
+        // Runs what was queued on this thread until nothing is left, so "who is
+        // active" is asked once WinForms and the window manager are done, not
+        // after a guessed sleep. Bounded, should something keep posting.
+        private static void Drain()
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                Application.DoEvents();
+                if ((GetQueueStatus(QS_ALLINPUT) >> 16) == 0) return;
+            }
+        }
+
+        private static string Who(IntPtr h, Form game, Form overlay)
+        {
+            if (h == IntPtr.Zero) return "no window";
+            if (game.IsHandleCreated && h == game.Handle) return "the stand-in game";
+            if (overlay != null && overlay.IsHandleCreated && h == overlay.Handle) return "the overlay";
+            return "another window 0x" + h.ToString("x");
+        }
+
         private static void TheTitleIsNeverTheGame()
         {
             Probe f = new Probe();
@@ -314,7 +419,8 @@ namespace PoeChatMacro
                 TestKit.Eq(f.FormBorderStyle, FormBorderStyle.None, "no border");
                 TestKit.Ok(!f.ShowInTaskbar, "not on the taskbar");
                 TestKit.Eq(f.StartPosition, FormStartPosition.Manual, "placed by hand");
-                TestKit.Ok(f.TopMost, "above the game");
+                TestKit.Ok((f.Params.ExStyle & OverlayForm.WS_EX_TOPMOST) != 0,
+                    "above the game: WS_EX_TOPMOST through CreateParams (the TopMost property would make Show take the focus)");
                 TestKit.Ok(f.Owner == null, "nobody owns it: minimising the main window does not hide it");
                 TestKit.Ok(f.MinimumSize.Width > 0 && f.MinimumSize.Height > 0, "it has a minimum size");
                 TestKit.Ok(!f.MaximizeBox, "nothing to maximise");
