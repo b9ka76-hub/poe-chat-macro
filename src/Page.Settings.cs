@@ -152,7 +152,11 @@ namespace PoeChatMacro
             stepsCap.Bounds = new Rectangle(0, y + 2, stepsCap.Width, Kit.HeadH);
             Kit.Help(s, stepsCap,
                 "Одна строка - один шаг круга: текст|пауза в миллисекундах.\r\n\r\n"
-                + "При отправке подставляются {cmd} {t} {lang} {tag} {msg} {price} {n} {max}.", 460);
+                + "При отправке подставляются {cmd} {t} {lang} {tag} {msg} {price} {n} {max} "
+                + "{party}.\r\n\r\n"
+                + "{party} - сколько человек показывает панель пати и сколько всего мест, "
+                + "например 3/5, пока чтение экрана свежее. Когда экран не читается, {party} "
+                + "не подставляет ничего, и строка уходит так, будто его в ней и не было.", 460);
             int paneTop = y + 2 + Kit.HeadH + 2;
             inpSteps = Kit.Pane(s, 0, paneTop, Kit.SectionW, SettingsSaveTop + Kit.RowH - paneTop, true, false);
             inpSteps.SetPlaceholder("one line per step: text|delay in ms");
