@@ -431,13 +431,14 @@ state word `Работает` is `Live` only while really sending, every other s
 | Word | Use |
 |---|---|
 | `очередь N` | the queue size |
-| `лички N за 5 мин`, `последняя 40 с назад` | whispers: the program's own word for a whisper is «личка» |
+| `dm N за 5 мин`, `последнее 40 с назад` | whispers: the owner's word for a whisper is «dm» (decided 2026-12-23) |
 | `шлюз отвечает` / `шлюз выключен` / `шлюз не отвечает` | the gateway: the heads of the existing health phrases |
 | `зашёл <ник> 12 с назад` / `вышел <ник> 12 с назад` | the last party event |
 | `сегодня: групп N` | Today. Not «кругов»: a «круг» is one pass over a channel |
 
-Open: the day summary on Telegram says «Шёпотов» where the window says «лички» (the owner decides); the
-hand-over words are to come from the integrator.
+Decided by the owner (2026-12-23): a whisper is «dm» everywhere - the window, the overlay strip and the
+Telegram day summary (which still says «Шёпотов» in Journal.cs: the integrator changes it). The hand-over
+words are to come from the integrator.
 
 ## 12. What the mockup shows that is not free
 

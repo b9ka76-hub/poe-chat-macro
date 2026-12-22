@@ -254,7 +254,7 @@ namespace PoeChatMacro
         private const string SessionInviteHelp =
             "Читает СОБСТВЕННЫЙ лог игры - не смотрит в экран, не лезет в память "
             + "и сам по себе ничего не пишет, кроме строк, которые ты задал ниже.\r\n\r\n"
-            + "Каждое сообщение в личку раскладывается по пяти корзинам: buy, question, "
+            + "Каждое сообщение в dm раскладывается по пяти корзинам: buy, question, "
             + "haggle, thanks, junk. /invite уходит только на buy. Ответ уходит только "
             + "на question, и только если ты написал ответ для его темы. На торг, "
             + "спасибо и мусор программа молчит.\r\n\r\n"
@@ -272,7 +272,7 @@ namespace PoeChatMacro
 
         // helpDecisions: the columns of the decision decisionFeed.
         private const string SessionDecisionsHelp =
-            "Лента решений: одна строка — одно сообщение в личку и то, что "
+            "Лента решений: одна строка — одно сообщение в dm и то, что "
             + "программа по нему сделала. Новые внизу, в памяти последние 200.\r\n\r\n"
             + "Колонки слева направо:\r\n"
             + "— время;\r\n"
@@ -296,7 +296,7 @@ namespace PoeChatMacro
         // The decision decisionFeed while it is empty.
         private const string SessionDecisionsEmpty =
             "Здесь появятся решения по входящим сообщениям."
-            + "\r\nНажми «Start», и каждая личка добавит строку: кто написал, "
+            + "\r\nНажми «Start», и каждое сообщение в dm добавит строку: кто написал, "
             + "что программа поняла и что сделала.";
 
         // helpQueue: the waiting list.
