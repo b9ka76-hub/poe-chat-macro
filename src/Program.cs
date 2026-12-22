@@ -3583,6 +3583,14 @@ namespace PoeChatMacro
                 }
             }
 
+            // The Session page's feed shows the same log, one row per decision; the hidden pane above
+            // keeps the full text the tests read.
+            if (feed != null)
+            {
+                feed.Follow = followDecisions;
+                feed.SetRows(FeedList.FromDecisions(decisions));
+            }
+
             double elapsed = -1.0;
             bool clockFull = false, clockOn = false;
             int seenNow = -1, arrivedNow = 0, slots = 0;
@@ -3693,6 +3701,8 @@ namespace PoeChatMacro
             string queue, pending;
             int invited, arrived;
             bool full;
+            int slots = 0;
+            bool haveEngine = false;
             lock (engineLock)
             {
                 if (engine == null)
@@ -3710,6 +3720,8 @@ namespace PoeChatMacro
                     invited = engine.InvitesSent;
                     arrived = engine.Arrived;
                     full = engine.PartyFull;
+                    slots = engine.Config.Slots;
+                    haveEngine = true;
                 }
             }
 
@@ -3719,6 +3731,18 @@ namespace PoeChatMacro
             // it explains why nothing is being invited and why the spam died.
             lblCounters.Text = "invited " + invited + ", arrived " + arrived
                 + (full ? "  -  PARTY FULL, press START for the next one" : "");
+
+            // The Session page's round tally: lblCounters' two numbers, the invites against the cap.
+            // No engine (auto-invite never switched on) means there is nothing to count: no tally.
+            if (sessionTally != null)
+            {
+                if (haveEngine)
+                    sessionTally.SetParts("позвано",
+                        invited.ToString(CultureInfo.InvariantCulture) + "/"
+                            + slots.ToString(CultureInfo.InvariantCulture),
+                        "зашло", arrived.ToString(CultureInfo.InvariantCulture));
+                if (sessionTally.Visible != haveEngine) sessionTally.Visible = haveEngine;
+            }
         }
 
         // A working starting point: join the channel of the active slot, post its
