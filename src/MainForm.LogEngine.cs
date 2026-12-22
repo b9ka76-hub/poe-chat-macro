@@ -995,7 +995,13 @@ namespace PoeChatMacro
                 out w, out h, out error);
             if (grey == null)
             {
-                SayScreen("экран не читается: " + error);
+                // Said once per stretch of failures, like the journal line
+                // under it: the poll comes round every two seconds and
+                // SayScreen pins the note for twelve, so saying it on every
+                // failed frame would renew the pin for as long as the capture
+                // fails and bury "Waiting for...", the typed line and
+                // "Stopped" (docs/REDESIGN.md 5.2).
+                if (!screenQuiet) SayScreen("экран не читается: " + error);
                 if (!screenQuiet) J(Journal.Screen, "capture failed: " + error);
                 screenQuiet = true;
                 return;

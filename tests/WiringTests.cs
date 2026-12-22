@@ -89,6 +89,7 @@ namespace PoeChatMacro
             TheWatcherThreadKeepsOffTheUi();
             ASecondRoundHearsFromTheScreen();
             ThePanelShapeIsOnlyReadUnderItsLock();
+            AFailingCaptureDoesNotPinTheBar();
             OldProfilesStayOff();
             TheSequenceIsWired();
             TheCursorAlwaysGoesBack();
@@ -3168,6 +3169,65 @@ namespace PoeChatMacro
             string poll = Body(src, "private void PollPanel(");
             TestKit.Ok(poll != null && poll.IndexOf("PanelNow()") >= 0,
                 "and so does the poll that counts the party");
+        }
+
+        // A capture that keeps failing is polled every two seconds, and
+        // SayScreen pins its note to the status bar for twelve. Said on every
+        // failed frame, the pin is renewed for as long as the capture fails,
+        // and "Waiting for...", the typed line and "Stopped" can never be seen
+        // again. So the note is said once per stretch of failures, like the
+        // journal line beside it (docs/REDESIGN.md 5.2).
+        private static void AFailingCaptureDoesNotPinTheBar()
+        {
+            TestKit.Suite("A failing capture does not keep the bar pinned");
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("MainForm's source beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string poll = Body(src, "private void PollPanel(");
+            TestKit.Ok(poll != null, "PollPanel is in the source");
+            if (poll == null) return;
+
+            string code = CodeOnly(poll);
+            int fail = code.IndexOf("grey == null");
+            TestKit.Ok(fail >= 0, "it still has the branch for a capture that failed");
+            if (fail < 0) return;
+            int say = code.IndexOf("SayScreen(", fail);
+            TestKit.Ok(say >= 0, "and still says what went wrong");
+            if (say < 0) return;
+
+            // The guard goes on the same line as the call, as it does on the
+            // journal line under it, so this reads one statement and not the
+            // whole branch.
+            int bol = code.LastIndexOf('\n', say) + 1;
+            string guard = code.Substring(bol, say - bol);
+            TestKit.Ok(guard.IndexOf("if (!screenQuiet)") >= 0,
+                "said once per stretch of failures, not every two seconds: " + guard.Trim() + "SayScreen(...)");
+
+            // And a screen note is pinned in one place only, so nothing renews
+            // a pin behind the other's back.
+            string mirror = CodeOnly(Body(src, "private void MirrorScreenNotes(") ?? "");
+            TestKit.Ok(mirror.IndexOf("SayPinned") < 0,
+                "the mirror of the screen note does not pin a second time");
+            string said = CodeOnly(Body(src, "private void SayScreen(") ?? "");
+            TestKit.Ok(said.IndexOf("SayPinned") >= 0,
+                "SayScreen is the one place that pins it");
+
+            // The mechanism the guard protects, on a real bar: a pinned note
+            // hides every routine line for as long as it lasts.
+            StatusBarView bar = new StatusBarView();
+            try
+            {
+                bar.SayPinned("Экран: экран не читается", 12000);
+                bar.Say("Waiting for a slot");
+                TestKit.Eq(bar.Shown, "Экран: экран не читается",
+                    "a pinned note hides routine lines while it is up");
+            }
+            finally { bar.Dispose(); }
         }
 
         // The seam itself, without threads.
