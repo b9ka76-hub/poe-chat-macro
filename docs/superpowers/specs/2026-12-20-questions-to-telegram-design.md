@@ -97,6 +97,16 @@ Things that would make this a failure even if it technically worked:
 - **Nothing happens while the macro is stopped.** No round, no questions on the
   phone — the same gate the party counter and the auto-invite use.
 
+- **One owner of getUpdates, and only one.** Telegram allows a bot a single
+  getUpdates in flight and kills the loser with "Conflict: terminated by other
+  getUpdates request". On 2026-12-22 the owner's own journal caught exactly
+  that, from this program racing itself: the «Найти мой чат» button started a
+  thread per press. The poller introduced here makes that collision continuous
+  rather than occasional, so: the poller is the only caller of getUpdates while
+  it runs, it keeps the update offset so nothing is read twice, and «Найти мой
+  чат» either waits for it or borrows its result. A press that comes back twice
+  would invite the same player twice.
+
 ## Constraints
 
 - C# 5, .NET Framework 4.x, WinForms, in-box `csc.exe`, no third-party libraries.
