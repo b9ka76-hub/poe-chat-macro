@@ -343,4 +343,113 @@ namespace PoeChatMacro
             catch (Exception) { return false; }
         }
     }
+
+    // The gateway on the second machine can go quiet, and then every whisper
+    // waited out the whole timeout before the word list decided anyway. After
+    // FailuresInARow failures in a row the gate shuts the gateway out: nobody
+    // asks it, the word list decides at once, and RetrySeconds later exactly
+    // one call goes out as a probe. The probe's answer lets every call ask
+    // again; its failure starts another pause. Each change is one line for the
+    // journal - one per change, never one per whisper.
+    // Pure: the caller passes the clock, nothing here sleeps or reads the time.
+    // One lock, because up to ten classify threads ask at once.
+    internal sealed class GatewayGate
+    {
+        public const int FailuresInARow = 2;
+        public const double RetrySeconds = 300.0;   // five minutes between probes
+
+        private readonly object _lock = new object();
+        private int _failures;        // in a row, counted while the gateway is asked
+        private bool _open;           // true: the gateway is shut out
+        private DateTime _retryAt;    // when the next probe may go; MinValue while not shut
+
+        // True while the gateway is shut out and the word list decides alone.
+        public bool Open { get { lock (_lock) { return _open; } } }
+
+        // When the next probe may go. DateTime.MinValue while nothing is shut.
+        public DateTime RetryAt { get { lock (_lock) { return _retryAt; } } }
+
+        // May this call ask the gateway? Not shut: yes, and not as a probe.
+        // Shut: no until RetryAt; then exactly one caller hears yes with probe
+        // set, and RetryAt moves a whole pause on at once. That keeps the other
+        // threads on the word list while the probe is out, and a probe that
+        // never reports back cannot keep the gateway shut out for good.
+        public bool MayAsk(DateTime now, out bool probe)
+        {
+            lock (_lock)
+            {
+                probe = false;
+                if (!_open) return true;
+                if (now < _retryAt) return false;
+                _retryAt = now.AddSeconds(RetrySeconds);
+                probe = true;
+                return true;
+            }
+        }
+
+        // The gateway was asked and did not answer; probe is what MayAsk said
+        // for this call. Returns the one line for the journal, or "".
+        public string Failed(DateTime now, bool probe, string why)
+        {
+            lock (_lock)
+            {
+                if (_open)
+                {
+                    // Already on the wire when the gateway was shut out: the
+                    // line has been written and the pause stands.
+                    if (!probe) return "";
+                    _retryAt = now.AddSeconds(RetrySeconds);
+                    return "gateway: still not answering" + Because(why)
+                         + " - next try at " + Clock(_retryAt);
+                }
+
+                // Not shut - a probe from before a Reset included: an ordinary
+                // failure, and it counts.
+                _failures++;
+                if (_failures < FailuresInARow) return "";
+                _open = true;
+                _retryAt = now.AddSeconds(RetrySeconds);
+                return "gateway: " + FailuresInARow.ToString(CultureInfo.InvariantCulture)
+                     + " failures in a row" + Because(why)
+                     + " - word list only, next try at " + Clock(_retryAt);
+            }
+        }
+
+        // The gateway answered - the probe, or any call still on the wire. now
+        // is the caller's clock like everywhere here; the line names no time.
+        public string Answered(DateTime now)
+        {
+            lock (_lock)
+            {
+                bool wasShut = _open;
+                ClearUnderLock();
+                return wasShut ? "gateway: answering again" : "";
+            }
+        }
+
+        // A fresh start: nothing counted, nothing shut, no probe awaited.
+        public void Reset()
+        {
+            lock (_lock) { ClearUnderLock(); }
+        }
+
+        private void ClearUnderLock()
+        {
+            _failures = 0;
+            _open = false;
+            _retryAt = DateTime.MinValue;
+        }
+
+        // The reason on one line, in brackets; nothing at all when there is none.
+        private static string Because(string why)
+        {
+            string s = DecisionLog.OneLine(why);
+            return s.Length > 0 ? " (" + s + ")" : "";
+        }
+
+        private static string Clock(DateTime t)
+        {
+            return t.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        }
+    }
 }
