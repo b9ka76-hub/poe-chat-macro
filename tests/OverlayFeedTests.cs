@@ -382,6 +382,7 @@ namespace PoeChatMacro
             Run("Overlay feed: unticking revives a dead tail for the overlay", UntickingRevivesADeadTailForTheOverlay);
             Run("Overlay feed: a failed thread does not switch off its successor", AFailedThreadDoesNotSwitchOffItsSuccessor);
             Run("Overlay feed: a profile with auto-invite off stops the tail", AProfileWithAutoInviteOffStopsTheTail);
+            Run("Overlay feed: a profile that switches the auto-invite off says so", AProfileThatSwitchesTheAutoInviteOffSaysSo);
         }
 
         // ---------------------------------------------------------------
@@ -2582,6 +2583,79 @@ namespace PoeChatMacro
                 Retire(f);
                 TryDelete(path);
             }
+        }
+
+        // ---------------------------------------------------------------
+        // A profile may carry the auto-invite switched off, and loading one
+        // used to switch it off in silence: the owner saw "Profile "X"
+        // loaded." and nothing else, then waited for invites that were never
+        // going to come. The switch now says the owner's own words, pinned in
+        // the status bar so the next routine line cannot push them out, and
+        // writes them into the journal. Keyed on the on->off switch, not on
+        // the watcher, which may stay up for the overlay's feed.
+        // ---------------------------------------------------------------
+        private static void AProfileThatSwitchesTheAutoInviteOffSaysSo()
+        {
+            MainForm f = QuietForm();
+            try
+            {
+                StatusBarView bar = (StatusBarView)F(f, "statusBar");
+                TestKit.Ok(bar != null, "there is a status bar to pin the words in");
+                if (bar == null) return;
+
+                Settings off = (Settings)Call(f, "CaptureSettings");
+                off.InviteOn = false;
+                Settings on = (Settings)Call(f, "CaptureSettings");
+                on.InviteOn = true;
+
+                // On -> off, with the feed still wanting the tail: the words.
+                SetF(f, "inviteOn", true);
+                SetF(f, "feedWanted", true);
+                bar.SayPinned("", 1);
+                bar.Say("routine chatter");
+                Call(f, "AdoptInviteSettings", off);
+                TestKit.Eq(bar.Shown, MainForm.AutoInviteOffByProfile,
+                    "a profile that switches the auto-invite off says so in the status bar");
+                bar.Say("later chatter");
+                TestKit.Eq(bar.Shown, MainForm.AutoInviteOffByProfile,
+                    "and it is pinned, so later chatter cannot push it out");
+
+                // A profile that leaves it on says nothing.
+                SetF(f, "inviteOn", true);
+                bar.SayPinned("", 1);
+                bar.Say("quiet");
+                Call(f, "AdoptInviteSettings", on);
+                TestKit.Eq(bar.Shown, "quiet",
+                    "a profile that keeps the auto-invite on says nothing");
+
+                // Already off: nothing was switched, so nothing is said.
+                SetF(f, "inviteOn", false);
+                bar.SayPinned("", 1);
+                bar.Say("quiet");
+                Call(f, "AdoptInviteSettings", off);
+                TestKit.Eq(bar.Shown, "quiet",
+                    "and neither does one that was already off");
+
+                // The journal line, pinned in the source: it is written where
+                // the switch is seen, as APP, with the owner's words.
+                string src = Src("Program.cs");
+                if (src == null)
+                {
+                    TestKit.Skip("MainForm's source beside the suite", "source tree not next to the tests");
+                    return;
+                }
+                string adopt = Body(src, "private void AdoptInviteSettings(") ?? "";
+                string code = CodeOnly(adopt);
+                TestKit.Ok(code.IndexOf("J(Journal.App,") >= 0 && code.IndexOf("Journal.Error") < 0,
+                    "the switch is journalled as APP, not as an error");
+                TestKit.Ok(adopt.IndexOf("AutoInviteOffByProfile") >= 0,
+                    "and the journal line carries the owner's own words");
+                TestKit.Ok(code.IndexOf("wasOn") >= 0 && code.IndexOf("SayPinned") >= 0,
+                    "keyed on the on->off switch, and pinned in the bar");
+                TestKit.Ok(code.IndexOf("watcherRunning && ") < 0 || code.IndexOf("wasOn && !inviteOn") >= 0,
+                    "not keyed on the watcher, which may stay up for the feed");
+            }
+            finally { Retire(f); }
         }
     }
 }
