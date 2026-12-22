@@ -1812,7 +1812,7 @@ namespace PoeChatMacro
                 Size = new Size(60, Theme.ControlHeight),
                 Text = socialKey
             };
-            inpSocialKey.TextChanged += delegate { socialKey = inpSocialKey.Text; };
+            inpSocialKey.Inner.TextChanged += delegate { socialKey = inpSocialKey.Text; };
             pg.Controls.Add(inpSocialKey);
 
             y += 36;
@@ -1883,7 +1883,7 @@ namespace PoeChatMacro
                 Size = new Size(200, Theme.ControlHeight),
                 Text = runnerNick
             };
-            inpRunner.TextChanged += delegate { runnerNick = inpRunner.Text; };
+            inpRunner.Inner.TextChanged += delegate { runnerNick = inpRunner.Text; };
             pg.Controls.Add(inpRunner);
 
             y += 36;
