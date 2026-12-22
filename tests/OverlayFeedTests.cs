@@ -79,6 +79,8 @@ namespace PoeChatMacro
 
         private static string Src(string name)
         {
+            // MainForm's whole source: Program.cs and its other partial files.
+            if (name == "Program.cs") return TestKit.FormSource();
             string path = Path.Combine(Path.Combine(TestsDir(), ".." + Path.DirectorySeparatorChar + "src"), name);
             return File.Exists(path) ? File.ReadAllText(path) : null;
         }
@@ -1605,7 +1607,9 @@ namespace PoeChatMacro
                 TestKit.Ok(post.IndexOf("IsHandleCreated") >= 0,
                     "and refuses a form with no handle, like every other hop here");
             }
-            string code = CodeOnly(src);
+            // Both are read inside the constructor: MainForm's source is several
+            // files, and an order across files would say nothing about this.
+            string code = CodeOnly(Body(src, "public MainForm()") ?? "");
             int made = code.IndexOf("feed = new ChatFeed(ChatFeed.DefaultCapacity, PostFeed);");
             TestKit.Ok(made >= 0, "the feed is made with that road to its listeners and no other");
             int built = code.IndexOf("BuildUi(cfg);");

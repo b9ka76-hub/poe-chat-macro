@@ -502,6 +502,7 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform
   /reference:System.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Runtime.Serialization.dll,System.ServiceModel.Web.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll ^
   src\ChatFeed.cs src\Taught.cs src\OverlayModel.cs src\OverlayWindow.cs src\OverlayShield.cs ^
   src\Program.cs src\Theme.cs src\Controls.cs src\ChatLog.cs src\Classifier.cs src\InviteEngine.cs src\DecisionLog.cs src\Updater.cs src\Telegram.cs src\ScreenGrab.cs src\PartyPanel.cs src\VocabEditor.cs ^
+  src\MainForm.LogEngine.cs src\MainForm.ScreenParty.cs src\MainForm.Settings.cs src\MainForm.Telegram.cs src\MainForm.Typing.cs ^
   src\Journal.cs src\Questions.cs src\Stencil.cs src\InviteBack.cs src\GameText.cs src\GameEyes.cs src\Promote.cs src\InviteNotice.cs ^
   src\Kit.cs src\Bands.cs src\FeedList.cs src\Shell.cs src\Page.Session.cs src\Page.Messages.cs src\Page.Settings.cs src\Page.SettingsMore.cs
 ```

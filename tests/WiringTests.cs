@@ -2850,19 +2850,12 @@ namespace PoeChatMacro
             return File.Exists(path) ? File.ReadAllText(path) : null;
         }
 
-        // Every file of the form, one after another: MainForm is partial since
-        // the redesign (Program.cs, Shell.cs, Page.*.cs). Null without a tree.
+        // Every file of the form, one after another: MainForm is partial
+        // (Program.cs, the MainForm.*.cs parts, Shell.cs, Page.*.cs). The one
+        // list the suites share is TestKit.FormFiles. Null without a tree.
         private static string FormSrc()
         {
-            string dir = Path.Combine(TestsDir(), ".." + Path.DirectorySeparatorChar + "src");
-            if (!Directory.Exists(dir)) return null;
-            StringBuilder all = new StringBuilder();
-            foreach (string file in Directory.GetFiles(dir, "*.cs"))
-            {
-                string text = File.ReadAllText(file);
-                if (text.IndexOf("partial class MainForm") >= 0) all.Append(text).Append('\n');
-            }
-            return all.ToString();
+            return TestKit.FormSource();
         }
 
         // The text of one method body, from its signature to the brace that
