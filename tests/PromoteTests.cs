@@ -10,9 +10,10 @@ namespace PoeChatMacro
     // whole thing exists for - no point is ever returned unless the caption
     // under it was read and said PROMOTE TO LEADER.
     //
-    // Most of this runs against substituted eyes, which is the point: a screen
-    // where the button is missing, or carries another caption, or belongs to
-    // another player, is a screen nobody can produce on demand in a live game.
+    // Most of this runs against a substituted screen, which is the point: a
+    // menu where the button is missing, or carries another caption, or belongs
+    // to another player, is a screen nobody can produce on demand in a live
+    // game. The last two suites run the real model over the owner's own frames.
     internal static class PromoteTests
     {
         private const string Runner = "RunnerGuy";
@@ -21,11 +22,14 @@ namespace PoeChatMacro
         {
             TestKit.Suite("Promote");
 
-            TheMeasuredGeometry();
+            TheTextIsFoundByItsOwnInk();
             TheGeometryScales();
-            TheCandidatesStartAtTheGuess();
-            ARememberedOffsetGoesFirst();
+            TheOffsetsStartAtTheGuess();
             TheGate();
+            TheLeaderNoticeIsRecognised();
+            OnlyANewLeaderNoticeCounts();
+            TheAccountIsTheKey();
+            TheNoticeRowsStackUpward();
 
             NoEyesNoPoint();
             BlindEyesNoPoint();
@@ -39,13 +43,285 @@ namespace PoeChatMacro
 
             AnOldProfileReadsAsOff();
             TheButtonWaitsForTheGame();
-            OnTheRealFrame();
+            OnBothRealFrames();
         }
 
-        // A press puts THIS window in front, so a button that needs the game in
-        // front has to wait rather than refuse. Checked on 2026-12-22: the
-        // Calibrate button guarded on the foreground and was reached by a
-        // mouse click, so it could never pass its own guard.
+        // ---- the piece everything rests on -------------------------------
+
+        private static byte[] Band(int w, int h, int[][] runs)
+        {
+            byte[] b = new byte[w * h];
+            for (int i = 0; i < runs.Length; i++)
+                for (int y = h / 2 - 4; y <= h / 2 + 4; y++)
+                    for (int x = runs[i][0]; x <= runs[i][1]; x++)
+                        if (x >= 0 && x < w && y >= 0 && y < h) b[y * w + x] = 200;
+            return b;
+        }
+
+        private static void TheTextIsFoundByItsOwnInk()
+        {
+            // One caption, nothing else.
+            List<int[]> r = Promote.TextRuns(Band(400, 23, new int[][] { new int[] { 100, 268 } }), 400, 23, 60);
+            TestKit.Eq(r.Count, 1, "одна надпись - один участок");
+            TestKit.Eq(r[0][0] + ".." + r[0][1], "100..268", "и он ровно по её чернилам");
+
+            // Letters are 2-3 px apart and must not split the caption; the
+            // plate's own chrome is 13 px away and must not join it.
+            byte[] gappy = Band(400, 23, new int[][] {
+                new int[] { 100, 140 }, new int[] { 148, 200 },   // 7 px gap: one word
+                new int[] { 260, 268 } });                        // 59 px away: not ours
+            List<int[]> g = Promote.TextRuns(gappy, 400, 23, 60);
+            TestKit.Eq(g[0][0] + ".." + g[0][1], "100..200", "буквенный просвет не рвёт надпись");
+            TestKit.Eq(g.Count, 1, "а далёкий кусок плашки к ней не приклеивается");
+
+            // The longest run comes first, so the caption wins over clutter.
+            byte[] noisy = Band(400, 23, new int[][] {
+                new int[] { 10, 80 }, new int[] { 150, 330 } });
+            List<int[]> n = Promote.TextRuns(noisy, 400, 23, 60);
+            TestKit.Eq(n[0][0] + ".." + n[0][1], "150..330", "самый длинный участок пробуется первым");
+
+            TestKit.Eq(Promote.TextRuns(new byte[400 * 23], 400, 23, 60).Count, 0,
+                       "в пустой полосе текста нет");
+            TestKit.Eq(Promote.TextRuns(null, 400, 23, 60).Count, 0, "и в отсутствующей тоже");
+            TestKit.Eq(Promote.TextRuns(new byte[10], 400, 23, 60).Count, 0,
+                       "обрезанный буфер не роняет программу");
+        }
+
+        private static void TheGeometryScales()
+        {
+            TestKit.Eq(Promote.Scale(23, 1080, 2160), 46, "высота кнопки удваивается на удвоенном экране");
+            TestKit.Eq(Promote.Scale(100, 0, 500), 100, "нулевой эталон ничего не ломает");
+            TestKit.Eq(Promote.Scale(1889, 1920, 2560), 2519, "полоса оповещений тоже масштабируется");
+        }
+
+        private static void TheOffsetsStartAtTheGuess()
+        {
+            List<int> d = Promote.Offsets(1080, Promote.Unknown);
+            TestKit.Eq(d[0], 95, "первым пробуется самый вероятный сдвиг");
+            TestKit.Eq(d[1], 90, "потом ближний сосед сверху");
+            TestKit.Eq(d[2], 100, "потом снизу");
+            TestKit.Ok(d.Contains(60) && d.Contains(130), "и перебор доходит до краёв");
+
+            List<int> known = Promote.Offsets(1080, 112);
+            TestKit.Eq(known[0], 112, "запомненный сдвиг пробуется первым");
+
+            List<string> seen = new List<string>();
+            int dup = 0;
+            for (int i = 0; i < known.Count; i++)
+            {
+                string k = known[i].ToString();
+                if (seen.Contains(k)) dup++; else seen.Add(k);
+            }
+            TestKit.Eq(dup, 0, "один и тот же сдвиг не читается дважды");
+        }
+
+        private static void TheGate()
+        {
+            DateTime now = new DateTime(2026, 12, 22, 20, 0, 0);
+            DateTime old = now.AddSeconds(-30);
+
+            TestKit.Ok(Promote.MayRun(true, true, true, true, true, now, old, 8.0), "всё готово - можно");
+            TestKit.Ok(!Promote.MayRun(false, true, true, true, true, now, old, 8.0), "выключено - нельзя");
+            TestKit.Ok(!Promote.MayRun(true, false, true, true, true, now, old, 8.0), "без ника бегуна - нельзя");
+            TestKit.Ok(!Promote.MayRun(true, true, false, true, true, now, old, 8.0),
+                       "глаза слепы - нельзя (это главное: не читаем - не кликаем)");
+            TestKit.Ok(!Promote.MayRun(true, true, true, false, true, now, old, 8.0), "игра не впереди - нельзя");
+            TestKit.Ok(!Promote.MayRun(true, true, true, true, false, now, old, 8.0), "бегуна нет в пати - нельзя");
+            TestKit.Ok(!Promote.MayRun(true, true, true, true, true, now, now.AddSeconds(-2), 8.0),
+                       "две секунды назад уже пробовали - рано");
+            TestKit.Ok(Promote.MayRun(true, true, true, true, true, now, now.AddSeconds(30), 8.0),
+                       "часы ушли назад - не блокируемся на часы");
+        }
+
+        private static void TheLeaderNoticeIsRecognised()
+        {
+            TestKit.Ok(Promote.SaysLeader("RunnerGuy has become a leader of your party.", Runner),
+                       "оповещение о смене главы узнано");
+            TestKit.Ok(Promote.SaysLeader("runnerguy has become a leader of your party.", Runner),
+                       "регистр не мешает");
+            TestKit.Ok(!Promote.SaysLeader("SomebodyElse has become a leader of your party.", Runner),
+                       "главой стал не тот - не засчитано");
+            TestKit.Ok(!Promote.SaysLeader("RunnerGuy has joined your party.", Runner),
+                       "зашёл в пати - это не смена главы");
+            TestKit.Ok(!Promote.SaysLeader("RunnerGuy has been invited to your party.", Runner),
+                       "приглашён - тоже не она");
+            TestKit.Ok(!Promote.SaysLeader(null, Runner), "пустая строка ничего не подтверждает");
+            TestKit.Ok(!Promote.SaysLeader("has become a leader of your party.", Runner),
+                       "без имени впереди - не засчитано");
+            TestKit.Ok(Promote.SaysLeader("Anyone has become a leader of your party.", ""),
+                       "без указанного бегуна достаточно самого предложения");
+        }
+
+        // The confirmation is the count going up across the click. A stale
+        // notice - even one naming the very same runner - was there before, so
+        // it must not pass for a new one.
+        private static void OnlyANewLeaderNoticeCounts()
+        {
+            FakeEyes none = new FakeEyes("");
+            none.Put("Somebody has joined your party.", 1500, 1880, 796);
+            TestKit.Eq(Promote.LeaderNotices(none, 1920, 1080, null), 0,
+                       "зашёл в пати - не смена главы, счёт 0");
+
+            FakeEyes stale = new FakeEyes("");
+            stale.Put("RunnerGuy has become a leader of your party.", 1400, 1880, 796);
+            int before = Promote.LeaderNotices(stale, 1920, 1080, null);
+            TestKit.Eq(before, 1, "старое оповещение посчитано до клика");
+
+            // nothing new arrived: the count did not go up, so no confirmation
+            TestKit.Ok(!(Promote.LeaderNotices(stale, 1920, 1080, null) > before),
+                       "то же самое старое оповещение не засчитывается как новое");
+
+            // the stack shifted up and a new line came in at the bottom
+            FakeEyes fresh = new FakeEyes("");
+            fresh.Put("RunnerGuy has become a leader of your party.", 1400, 1880, 769);
+            fresh.Put("RunnerGuy has become a leader of your party.", 1400, 1880, 796);
+            List<string> seen = new List<string>();
+            int after = Promote.LeaderNotices(fresh, 1920, 1080, delegate(string t) { seen.Add(t); });
+            TestKit.Ok(after > before, "появилось новое - счёт вырос, передача подтверждена");
+            TestKit.Eq(seen.Count, 2, "и каждая такая строка попала в журнал");
+
+            TestKit.Eq(Promote.LeaderNotices(new FakeEyes("окно игры не впереди"), 1920, 1080, null), 0,
+                       "слепые глаза ничего не насчитывают");
+            TestKit.Eq(Promote.LeaderNotices(null, 1920, 1080, null), 0, "и отсутствующие тоже");
+        }
+
+        private static void TheAccountIsTheKey()
+        {
+            TestKit.Eq(Promote.Bare("(Hansken1#7674)"), "Hansken1#7674", "скобки аккаунта снимаются");
+            TestKit.Eq(Promote.Bare("Hansken1#7674"), "Hansken1#7674", "и без скобок ничего не ломается");
+            TestKit.Eq(Promote.Bare(null), null, "и пустое остаётся пустым");
+            TestKit.Ok(Promote.SameAccount("Hansken1#7674", "Hansken1#7674"), "полный аккаунт совпадает");
+            TestKit.Ok(Promote.SameAccount("Hansken1#7674", "hansken1"), "и часть до решётки тоже");
+            TestKit.Ok(!Promote.SameAccount("Hansken1#7674", "Hansken"), "а похожая - нет");
+            TestKit.Ok(!Promote.SameAccount("Hansken1#7674", "7674"), "и часть после решётки - нет");
+            TestKit.Ok(!Promote.SameAccount(null, "x"), "нечего сравнивать - не совпало");
+        }
+
+        private static void TheNoticeRowsStackUpward()
+        {
+            List<int> ys = Promote.NoticeRows(1080);
+            TestKit.Eq(ys[0], 796, "нижнее оповещение там, где измерено на его кадрах");
+            TestKit.Eq(ys[1], 769, "следующее - на шаг выше");
+            TestKit.Eq(ys.Count, Promote.NoticeLines, "читается вся пачка");
+            for (int i = 1; i < ys.Count; i++)
+                if (ys[i] >= ys[i - 1]) { TestKit.Ok(false, "строки идут снизу вверх"); return; }
+            TestKit.Ok(true, "строки идут снизу вверх");
+        }
+
+        // ---- the decision, against a substituted screen -------------------
+
+        private static void NoPoint(PromoteAim aim, string what)
+        {
+            TestKit.Check(!aim.Found && aim.ClickX == 0 && aim.ClickY == 0 && aim.Reason.Length > 0,
+                          what, aim.Found ? "ВЕРНУЛ ТОЧКУ " + aim.ClickX + "," + aim.ClickY : aim.Reason);
+        }
+
+        // A menu exactly where his own frame has one: the caption's ink at
+        // x 610..778, the entry below it, and the header 76 px above.
+        private static FakeEyes AMenu()
+        {
+            FakeEyes e = new FakeEyes("");
+            e.Put(Promote.LeaderCaption, 111, 279, 335);
+            e.Put(Promote.KickCaption, 123, 266, 380);
+            e.Put("(" + Runner + "#1234)", 120, 270, 283);
+            return e;
+        }
+
+        private static void NoEyesNoPoint()
+        {
+            NoPoint(Promote.Aim(null, 88, 240, 1920, 1080, Promote.Unknown, Runner, null),
+                    "без глаз точка не возвращается");
+        }
+
+        private static void BlindEyesNoPoint()
+        {
+            NoPoint(Promote.Aim(new FakeEyes("окно игры не впереди"), 88, 240, 1920, 1080,
+                                Promote.Unknown, Runner, null),
+                    "слепые глаза - точка не возвращается");
+        }
+
+        private static void NoRunnerNoPoint()
+        {
+            NoPoint(Promote.Aim(AMenu(), 88, 240, 1920, 1080, 95, "   ", null),
+                    "без аккаунта бегуна точка не возвращается, даже если кнопка на месте");
+        }
+
+        private static void ACaptionThatIsNotThereIsNotClicked()
+        {
+            PromoteAim aim = Promote.Aim(new FakeEyes(""), 88, 240, 1920, 1080,
+                                         Promote.Unknown, Runner, null);
+            NoPoint(aim, "кнопки нет на экране - ни одного клика");
+        }
+
+        private static void AnotherCaptionOnTheButtonIsNotClicked()
+        {
+            // The plate is there, in exactly the right place - and it says
+            // KICK FROM PARTY. This is the anti-goal, as a test.
+            FakeEyes e = new FakeEyes("");
+            e.Put(Promote.KickCaption, 111, 279, 335);
+            e.Put("(" + Runner + "#1234)", 120, 270, 283);
+            NoPoint(Promote.Aim(e, 88, 240, 1920, 1080, 95, Runner, null),
+                    "на кнопке другая надпись (KICK FROM PARTY) - ни одного клика");
+        }
+
+        private static void AMenuStillMovingIsNotClicked()
+        {
+            FakeEyes e = AMenu();
+            e.AcceptOnce = true;                 // first frame yes, second no
+            PromoteAim aim = Promote.Aim(e, 88, 240, 1920, 1080, 95, Runner, null);
+            NoPoint(aim, "меню ещё двигалось - ни одного клика");
+            TestKit.Ok(aim.Reason.IndexOf("двигалось", StringComparison.Ordinal) >= 0,
+                       "и причина названа: " + aim.Reason);
+        }
+
+        private static void AnotherPlayersMenuIsNotClicked()
+        {
+            FakeEyes e = new FakeEyes("");
+            e.Put(Promote.LeaderCaption, 111, 279, 335);
+            e.Put("(SomebodyElse#9999)", 120, 270, 283);
+            PromoteAim aim = Promote.Aim(e, 88, 240, 1920, 1080, 95, Runner, null);
+            NoPoint(aim, "меню чужого игрока - ни одного клика");
+            TestKit.Eq(aim.Who, "SomebodyElse#9999", "и в журнал попадает, чьё меню это было");
+        }
+
+        private static void AnUnreadableHeaderIsNotClicked()
+        {
+            FakeEyes e = new FakeEyes("");
+            e.Put(Promote.LeaderCaption, 111, 279, 335);   // no account line at all
+            NoPoint(Promote.Aim(e, 88, 240, 1920, 1080, 95, Runner, null),
+                    "аккаунт в шапке не прочитался - ни одного клика");
+        }
+
+        private static void TheRightMenuIsAimedAt()
+        {
+            List<string> log = new List<string>();
+            PromoteAim aim = Promote.Aim(AMenu(), 88, 240, 1920, 1080, 95, Runner,
+                                         delegate(string t) { log.Add(t); });
+            TestKit.Ok(aim.Found, "правильное меню - точка возвращается");
+            TestKit.Eq(aim.ClickX, 195, "клик в середину надписи по горизонтали");
+            TestKit.Eq(aim.ClickY, 335, "и ровно в её центр по вертикали");
+            TestKit.Eq(aim.Dy, 95, "сдвиг запоминается");
+            TestKit.Ok(aim.BoxW >= 169 + 2 * Promote.Pad - 1,
+                       "прямоугольник шире надписи на поля с обеих сторон: " + aim.BoxW);
+            TestKit.Ok(log.Count >= 2, "в журнал попали и подтверждение, и строка ниже");
+        }
+
+        // ---- settings and the focus trap ---------------------------------
+
+        private static void AnOldProfileReadsAsOff()
+        {
+            string json = "{\"InviteOn\":true,\"ScreenOn\":true}";
+            var ser = new DataContractJsonSerializer(typeof(Settings));
+            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+            {
+                Settings old = (Settings)ser.ReadObject(ms);
+                TestKit.Ok(!old.PromoteOn, "старый профиль: передача лидерства выключена");
+                TestKit.Ok(string.IsNullOrEmpty(old.RunnerNick), "старый профиль: ника бегуна нет");
+                TestKit.Ok(!old.PromoteOffsetKnown, "старый профиль: сдвиг меню не выучен");
+                TestKit.Eq(old.PromoteDy, 0, "и ноль в нём не означает выученный ноль");
+            }
+        }
+
         private static void TheButtonWaitsForTheGame()
         {
             TestKit.Ok(GameFocus.WaitFor(delegate { return true; }, 1000, 10),
@@ -65,262 +341,163 @@ namespace PoeChatMacro
             TestKit.Ok(!GameFocus.WaitFor(null, 100, 10), "без проверки ждать нечего");
         }
 
-        // The serializer does not run field initialisers, so a profile written
-        // before this feature existed has to READ as off, with no runner and no
-        // remembered offset. Zero is a legal offset, which is why there is a
-        // separate flag saying whether one was ever learned: without it every
-        // old profile would claim to know that the menu opens exactly at the
-        // cursor.
-        private static void AnOldProfileReadsAsOff()
+        // ---- and against the real model on the owner's own frames ---------
+        //
+        // Two frames of the SAME menu, taken differently: one plate is 218 px
+        // wide, the other 242, and the captions sit at different x in each.
+        // Both must work, or the box is still being guessed.
+        private static void OnBothRealFrames()
         {
-            string json = "{\"InviteOn\":true,\"ScreenOn\":true}";
-            var ser = new DataContractJsonSerializer(typeof(Settings));
-            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json)))
-            {
-                Settings old = (Settings)ser.ReadObject(ms);
-                TestKit.Ok(!old.PromoteOn, "старый профиль: передача лидерства выключена");
-                TestKit.Ok(string.IsNullOrEmpty(old.RunnerNick), "старый профиль: ника бегуна нет");
-                TestKit.Ok(!old.PromoteOffsetKnown, "старый профиль: смещение меню не выучено");
-                TestKit.Eq(old.PromoteDx, 0, "и ноль в нём не означает выученный ноль");
-            }
+            AimAtAFrame(GameEyesTests.Menu, "кадр из пакета", 335, 75);
+            AimAtAFrame(GameEyesTests.Social, "кадр соц-панели", 539, 553);
+            TheNoticesAreReadOnTheRealFrames();
         }
 
-        // ---- geometry --------------------------------------------------
-
-        private static void TheMeasuredGeometry()
+        private static void AimAtAFrame(FrameEyes frame, string label, int promoteCentreY, int cursorX)
         {
-            int x, y, w, h;
-            Promote.ButtonRect(100, 335, 1920, 1080, out x, out y, out w, out h);
-            TestKit.Eq(x + "," + y + "," + w + "," + h, "100,324,192,23",
-                       "кнопка PROMOTE - ровно тот прямоугольник, на котором мерили");
-
-            Promote.ButtonRect(100, 380, 1920, 1080, out x, out y, out w, out h);
-            TestKit.Eq(y, 369, "кнопка KICK - на 45 px ниже");
-            TestKit.Eq(Promote.KickCentreY(335, 1080), 380, "KICK строкой ниже PROMOTE");
-
-            Promote.HeaderNameRect(100, 335, 1920, 1080, out x, out y, out w, out h);
-            TestKit.Eq(x + "," + y + "," + w + "," + h, "110,247,170,26",
-                       "шапка меню - узкий прямоугольник, на котором имя читается");
-        }
-
-        private static void TheGeometryScales()
-        {
-            int x, y, w, h;
-            Promote.ButtonRect(200, 670, 3840, 2160, out x, out y, out w, out h);
-            TestKit.Eq(w, 384, "ширина кнопки удваивается на удвоенном экране");
-            TestKit.Eq(h, 46, "и высота тоже");
-            TestKit.Eq(y, 648, "верх считается от центра в тех же долях");
-            TestKit.Eq(Promote.Scale(100, 0, 500), 100, "нулевой эталон ничего не ломает");
-        }
-
-        private static void TheCandidatesStartAtTheGuess()
-        {
-            List<int[]> c = Promote.Candidates(88, 240, 1920, 1080, Promote.Unknown, Promote.Unknown);
-            TestKit.Ok(c.Count > 0, "список смещений не пуст (" + c.Count + ")");
-
-            // The first rectangle tried must be the one measured on the
-            // owner's frame: x 100, caption centre 335. A box 12 px to the
-            // left also confirms, but with no background margin at all, so
-            // the order of the search is itself a safety property.
-            TestKit.Eq(c[0][0] + "," + c[0][1], "100,335",
-                       "первым пробуется измеренный прямоугольник, а не просто какой-то подходящий");
-            TestKit.Eq(Promote.Outwards(95, 5, 15).Count, 7, "перебор идёт от догадки наружу");
-            TestKit.Eq(Promote.Outwards(95, 5, 15)[1], 90, "сначала ближний сосед снизу");
-
-            bool hasMeasured = false;
-            for (int i = 0; i < c.Count; i++)
-                if (c[i][0] == 100 && c[i][1] == 335) hasMeasured = true;
-            TestKit.Ok(hasMeasured, "измеренная геометрия есть среди кандидатов");
-
-            List<string> seen = new List<string>();
-            int dup = 0;
-            for (int i = 0; i < c.Count; i++)
-            {
-                string k = c[i][0] + ":" + c[i][1];
-                if (seen.Contains(k)) dup++; else seen.Add(k);
-            }
-            TestKit.Eq(dup, 0, "один и тот же прямоугольник не читается дважды");
-        }
-
-        private static void ARememberedOffsetGoesFirst()
-        {
-            List<int[]> c = Promote.Candidates(88, 240, 1920, 1080, 12, 95);
-            TestKit.Eq(c[0][0] + "," + c[0][1], "100,335",
-                       "запомненное смещение пробуется первым");
-        }
-
-        private static void TheGate()
-        {
-            DateTime now = new DateTime(2026, 12, 22, 20, 0, 0);
-            DateTime old = now.AddSeconds(-30);
-
-            TestKit.Ok(Promote.MayRun(true, true, true, true, true, now, old, 8.0),
-                       "всё готово - можно");
-            TestKit.Ok(!Promote.MayRun(false, true, true, true, true, now, old, 8.0),
-                       "выключено - нельзя");
-            TestKit.Ok(!Promote.MayRun(true, false, true, true, true, now, old, 8.0),
-                       "без ника бегуна - нельзя");
-            TestKit.Ok(!Promote.MayRun(true, true, false, true, true, now, old, 8.0),
-                       "глаза слепы - нельзя (это главное: не читаем - не кликаем)");
-            TestKit.Ok(!Promote.MayRun(true, true, true, false, true, now, old, 8.0),
-                       "игра не впереди - нельзя");
-            TestKit.Ok(!Promote.MayRun(true, true, true, true, false, now, old, 8.0),
-                       "бегуна ещё нет в пати - нельзя");
-            TestKit.Ok(!Promote.MayRun(true, true, true, true, true, now, now.AddSeconds(-2), 8.0),
-                       "две секунды назад уже пробовали - рано");
-            TestKit.Ok(Promote.MayRun(true, true, true, true, true, now, now.AddSeconds(30), 8.0),
-                       "часы ушли назад - не блокируемся на часы");
-        }
-
-        // ---- the decision, against substituted screens -------------------
-
-        private static void NoPoint(PromoteAim aim, string what)
-        {
-            TestKit.Check(!aim.Found && aim.ClickX == 0 && aim.ClickY == 0 && aim.Reason.Length > 0,
-                          what, aim.Found ? "ВЕРНУЛ ТОЧКУ " + aim.ClickX + "," + aim.ClickY
-                                          : aim.Reason);
-        }
-
-        private static void NoEyesNoPoint()
-        {
-            NoPoint(Promote.Aim(null, 88, 240, 1920, 1080, Promote.Unknown, Promote.Unknown, Runner, null),
-                    "без глаз точка не возвращается");
-        }
-
-        private static void BlindEyesNoPoint()
-        {
-            NoPoint(Promote.Aim(new FakeEyes("окно игры не впереди"), 88, 240, 1920, 1080,
-                                Promote.Unknown, Promote.Unknown, Runner, null),
-                    "слепые глаза - точка не возвращается");
-        }
-
-        private static void NoRunnerNoPoint()
-        {
-            FakeEyes e = new FakeEyes("");
-            e.Accept(Promote.LeaderCaption, 100, 335);
-            e.Name = Runner;
-            NoPoint(Promote.Aim(e, 88, 240, 1920, 1080, 12, 95, "   ", null),
-                    "без ника бегуна точка не возвращается, даже если кнопка на месте");
-        }
-
-        private static void ACaptionThatIsNotThereIsNotClicked()
-        {
-            FakeEyes e = new FakeEyes("");       // confirms nothing at all
-            e.Name = Runner;
-            PromoteAim aim = Promote.Aim(e, 88, 240, 1920, 1080,
-                                         Promote.Unknown, Promote.Unknown, Runner, null);
-            NoPoint(aim, "кнопки нет на экране - ни одного клика");
-            TestKit.Ok(aim.Looks > 10, "и программа честно просмотрела все кандидаты (" + aim.Looks + ")");
-        }
-
-        private static void AnotherCaptionOnTheButtonIsNotClicked()
-        {
-            // The plate is there, in exactly the right place - and it says
-            // KICK FROM PARTY. This is the anti-goal, as a test.
-            FakeEyes e = new FakeEyes("");
-            e.Accept(Promote.KickCaption, 100, 335);
-            e.Name = Runner;
-            NoPoint(Promote.Aim(e, 88, 240, 1920, 1080, 12, 95, Runner, null),
-                    "на кнопке другая надпись (KICK FROM PARTY) - ни одного клика");
-        }
-
-        private static void AMenuStillMovingIsNotClicked()
-        {
-            FakeEyes e = new FakeEyes("");
-            e.Accept(Promote.LeaderCaption, 100, 335);
-            e.AcceptOnce = true;                 // first frame yes, second no
-            e.Name = Runner;
-            PromoteAim aim = Promote.Aim(e, 88, 240, 1920, 1080, 12, 95, Runner, null);
-            NoPoint(aim, "меню ещё двигалось - ни одного клика");
-            TestKit.Ok(aim.Reason.IndexOf("двигалось", StringComparison.Ordinal) >= 0,
-                       "и причина названа: " + aim.Reason);
-        }
-
-        private static void AnotherPlayersMenuIsNotClicked()
-        {
-            FakeEyes e = new FakeEyes("");
-            e.Accept(Promote.LeaderCaption, 100, 335);
-            e.Name = "SomebodyElse";
-            PromoteAim aim = Promote.Aim(e, 88, 240, 1920, 1080, 12, 95, Runner, null);
-            NoPoint(aim, "меню чужого игрока - ни одного клика");
-            TestKit.Eq(aim.Who, "SomebodyElse", "и в журнал попадает, чьё меню это было");
-        }
-
-        private static void AnUnreadableHeaderIsNotClicked()
-        {
-            FakeEyes e = new FakeEyes("");
-            e.Accept(Promote.LeaderCaption, 100, 335);
-            e.Name = null;                       // header refuses
-            NoPoint(Promote.Aim(e, 88, 240, 1920, 1080, 12, 95, Runner, null),
-                    "имя в шапке не прочиталось - ни одного клика");
-        }
-
-        private static void TheRightMenuIsAimedAt()
-        {
-            FakeEyes e = new FakeEyes("");
-            e.Accept(Promote.LeaderCaption, 100, 335);
-            e.Accept(Promote.KickCaption, 100, 380);
-            e.Name = Runner;
-            List<string> log = new List<string>();
-            PromoteAim aim = Promote.Aim(e, 88, 240, 1920, 1080, 12, 95, Runner,
-                                         delegate(string s) { log.Add(s); });
-            TestKit.Ok(aim.Found, "правильное меню - точка возвращается");
-            TestKit.Eq(aim.ClickX, 196, "клик в середину плашки по горизонтали");
-            TestKit.Eq(aim.ClickY, 335, "и ровно в центр надписи по вертикали");
-            TestKit.Eq(aim.Dx + "," + aim.Dy, "12,95", "смещение запоминается");
-            TestKit.Ok(log.Count >= 2, "в журнал попали и подтверждение, и строка ниже");
-        }
-
-        // ---- and against the real model on the real frame ----------------
-
-        private static void OnTheRealFrame()
-        {
-            if (GameEyesTests.Menu == null)
-            {
-                TestKit.Skip("Aim на настоящем кадре", "нет model.bin или кадра");
-                return;
-            }
+            if (frame == null) { TestKit.Skip("Aim: " + label, "нет model.bin или кадра"); return; }
 
             // The runner's name is read off the frame rather than written into
-            // this file: it belongs to a real player.
-            int hx, hy, hw, hh;
-            Promote.HeaderNameRect(GameEyesTests.StripX0, 335, 1920, 1080, out hx, out hy, out hw, out hh);
-            string note;
-            string who = GameEyesTests.Menu.ReadLine(hx, hy, hw, hh, out note);
-            if (who == null) { TestKit.Skip("Aim на настоящем кадре", "имя не прочиталось: " + note); return; }
+            // this file: it belongs to a real player. The band is the one the
+            // right-click point would give, so the name is hunted exactly where
+            // Aim hunts it.
+            int cursorY = promoteCentreY - Promote.GuessDy;
+            int bandX = cursorX - Promote.BandLeft;
+            if (bandX < 0) bandX = 0;
+            string account = Promote.HeaderAccount(frame, bandX,
+                                            Promote.BandLeft + Promote.BandRight,
+                                            promoteCentreY, 1920, 1080,
+                                            Promote.Pad, Promote.MinRun);
+            if (account == null) { TestKit.Skip("Aim: " + label, "аккаунт в шапке не прочитался"); return; }
+            string who = Promote.Bare(account);
 
             List<string> log = new List<string>();
-            PromoteAim aim = Promote.Aim(GameEyesTests.Menu,
-                                         GameEyesTests.CursorX, GameEyesTests.CursorY,
-                                         1920, 1080, Promote.Unknown, Promote.Unknown,
-                                         who, delegate(string s) { log.Add(s); });
-            TestKit.Check(aim.Found, "на настоящем кадре кнопка найдена чтением",
+            PromoteAim aim = Promote.Aim(frame, cursorX, cursorY, 1920, 1080, Promote.Unknown, who,
+                                         delegate(string t) { log.Add(t); });
+            TestKit.Check(aim.Found, "Aim: " + label + " - кнопка найдена чтением",
                           aim.Found ? "прочитано прямоугольников: " + aim.Looks : aim.Reason);
             for (int i = 0; i < log.Count; i++) Console.WriteLine("      " + log[i]);
             if (aim.Found)
             {
-                TestKit.Eq(aim.ClickY, 335, "точка клика - центр PROMOTE TO LEADER");
-                TestKit.Ok(aim.ClickX > 100 && aim.ClickX < 292, "и внутри плашки: x=" + aim.ClickX);
-                TestKit.Ok(Promote.SameName(aim.Who, who), "имя в шапке совпало с тем, кому передаём");
+                TestKit.Eq(aim.ClickY, promoteCentreY, "Aim: " + label + " - точка клика в центре надписи");
+                TestKit.Ok(Promote.SameAccount(aim.Who, who), "Aim: " + label + " - аккаунт в шапке совпал");
             }
 
-            // Same frame, same menu, a different runner: nothing is clicked.
-            PromoteAim other = Promote.Aim(GameEyesTests.Menu,
-                                           GameEyesTests.CursorX, GameEyesTests.CursorY,
-                                           1920, 1080, 12, 95, "NotThisPlayer", null);
-            NoPoint(other, "настоящий кадр, но в пати не тот игрок - ни одного клика");
+            PromoteAim other = Promote.Aim(frame, cursorX, cursorY, 1920, 1080, Promote.GuessDy,
+                                           "NotThisPlayer", null);
+            // The reason names the account it read, which belongs to a real
+            // player, so the check is made here and only the verdict printed.
+            TestKit.Check(!other.Found && other.ClickX == 0 && other.Reason.Length > 0,
+                          "Aim: " + label + " - в пати не тот игрок, ни одного клика",
+                          other.Found ? "ВЕРНУЛ ТОЧКУ" : "отказ назван, аккаунт не печатаем");
+        }
+
+        private static void TheNoticesAreReadOnTheRealFrames()
+        {
+            if (GameEyesTests.Eyes == null || !GameEyesTests.Eyes.Available)
+            { TestKit.Skip("оповещения на кадрах", "нет model.bin"); return; }
+
+            CheckNotice("party-leader-notice-1920x1080.png", true);
+            CheckNotice("party-join-notices-1920x1080.png", false);
+            CountOnFrame("party-leader-notice-1920x1080.png", 1);
+            CountOnFrame("party-join-notices-1920x1080.png", 0);
+        }
+
+        private static void CountOnFrame(string file, int want)
+        {
+            int w, h;
+            byte[] grey = FrameEyes.LoadGrey(Path.Combine(GameEyesTests.FramesDir(), file), out w, out h);
+            if (grey == null) { TestKit.Skip("счёт оповещений: " + file, "нет кадра"); return; }
+            FrameEyes eye = new FrameEyes(grey, w, h, GameEyesTests.Eyes);
+            TestKit.Eq(Promote.LeaderNotices(eye, w, h, null), want,
+                       "счёт оповещений о смене главы: " + file);
+        }
+
+        // A refusal note carries what was read, and what was read starts with
+        // a real player's name: keep the reason and the sentence, drop the name.
+        private static string Masked(string note)
+        {
+            if (note == null) return "";
+            string key = "(прочитано \"";
+            int at = note.IndexOf(key, StringComparison.Ordinal);
+            if (at < 0) return note;
+            string head = note.Substring(0, at + key.Length);
+            string rest = note.Substring(at + key.Length);
+            int sp = rest.IndexOf(' ');
+            return sp > 0 ? head + "<ник>" + rest.Substring(sp) : head + rest;
+        }
+
+        private static void CheckNotice(string file, bool expectLeader)
+        {
+            int w, h;
+            byte[] grey = FrameEyes.LoadGrey(
+                Path.Combine(GameEyesTests.FramesDir(), file), out w, out h);
+            if (grey == null) { TestKit.Skip("оповещения: " + file, "нет кадра"); return; }
+            FrameEyes eye = new FrameEyes(grey, w, h, GameEyesTests.Eyes);
+
+            List<int> rows = Promote.NoticeRows(h);
+            int read = 0;
+            bool leader = false;
+            string whoGotIt = null;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                int top = rows[i] - Promote.NoticeH / 2;
+                int gw, gh;
+                string note;
+                byte[] band = eye.Grab(Promote.NoticeX0, top,
+                                       Promote.NoticeX1 - Promote.NoticeX0 + 1,
+                                       Promote.NoticeH, out gw, out gh, out note);
+                if (band == null) continue;
+                List<int[]> runs = Promote.TextRuns(band, gw, gh, Promote.MinRun);
+                for (int r = 0; r < runs.Count; r++)
+                {
+                    int x = Promote.NoticeX0 + runs[r][0] - Promote.Pad;
+                    int bw = runs[r][1] - runs[r][0] + 1 + 2 * Promote.Pad;
+                    string line = eye.ReadLine(x, top, bw, Promote.NoticeH, out note);
+                    if (line == null || line.Trim().Length == 0)
+                    {
+                        Console.WriteLine("      y=" + rows[i] + "  отказ в x " + x + ".." + (x + bw - 1)
+                                          + ": " + Masked(note));
+                        continue;
+                    }
+                    read++;
+                    // The sentence is printed, the player's name is not.
+                    int at = line.IndexOf(' ');
+                    Console.WriteLine("      y=" + rows[i] + "  <ник> " +
+                                      (at > 0 ? line.Substring(at + 1) : "(без пробела)"));
+                    if (Promote.SaysLeader(line, ""))
+                    {
+                        leader = true;
+                        whoGotIt = at > 0 ? line.Substring(0, at) : null;
+                    }
+                }
+            }
+            TestKit.Check(read > 0, "оповещения: " + file + " - строки прочитаны", read + " шт.");
+            TestKit.Eq(leader, expectLeader,
+                       "оповещения: " + file + (expectLeader
+                           ? " - смена главы пати найдена" : " - смены главы тут нет"));
+            if (expectLeader && whoGotIt != null)
+                TestKit.Ok(!Promote.SaysLeader("NotThisPlayer has become a leader of your party.", whoGotIt),
+                           "и имя из оповещения не совпадает с посторонним");
         }
     }
 
-    // Eyes that confirm exactly what the test tells them to confirm.
+    // A screen with text on it, put there by the test. Grab draws the ink, so
+    // TextRuns really has to find it; Confirm accepts a rectangle only when it
+    // holds the whole line, which is what a too-narrow box would fail.
     internal sealed class FakeEyes : IScreenText
     {
-        private readonly string blind;
-        private readonly List<string> accepted = new List<string>();
-        private readonly List<string> used = new List<string>();
+        private sealed class Line
+        {
+            public int X0;
+            public int X1;
+            public int CentreY;
+            public string Text;
+        }
 
-        // The display name the header returns; null means it refuses.
-        public string Name = "";
+        private readonly List<Line> lines = new List<Line>();
+        private readonly List<string> used = new List<string>();
+        private readonly string blind;
 
         // When true a rectangle confirms the first time it is read and refuses
         // afterwards - a menu caught half-way through its animation.
@@ -330,33 +507,70 @@ namespace PoeChatMacro
 
         public string Blind { get { return blind; } }
 
-        // "this caption is on the button whose caption centre is at centreY"
-        public void Accept(string caption, int stripX0, int centreY)
+        public void Put(string text, int x0, int x1, int centreY)
         {
-            int x, y, w, h;
-            Promote.ButtonRect(stripX0, centreY, 1920, 1080, out x, out y, out w, out h);
-            accepted.Add(Key(x, y, w, h, caption));
+            Line l = new Line();
+            l.X0 = x0; l.X1 = x1; l.CentreY = centreY; l.Text = text;
+            lines.Add(l);
         }
 
-        private static string Key(int x, int y, int w, int h, string caption)
+        public byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string note)
         {
-            return x + ":" + y + ":" + w + ":" + h + ":" + caption;
+            note = ""; gotW = 0; gotH = 0;
+            if (w <= 0 || h <= 0) { note = "пустая область"; return null; }
+            byte[] b = new byte[w * h];
+            for (int i = 0; i < lines.Count; i++)
+            {
+                Line l = lines[i];
+                int ly = l.CentreY - y;
+                for (int ry = ly - 4; ry <= ly + 4; ry++)
+                {
+                    if (ry < 0 || ry >= h) continue;
+                    for (int lx = l.X0; lx <= l.X1; lx++)
+                    {
+                        int rx = lx - x;
+                        if (rx >= 0 && rx < w) b[ry * w + rx] = 200;
+                    }
+                }
+            }
+            gotW = w; gotH = h;
+            return b;
+        }
+
+        private Line At(int x, int y, int w, int h)
+        {
+            for (int i = 0; i < lines.Count; i++)
+            {
+                Line l = lines[i];
+                if (l.CentreY < y || l.CentreY >= y + h) continue;
+                if (l.X0 < x || l.X1 > x + w - 1) continue;   // the box must hold it whole
+                return l;
+            }
+            return null;
         }
 
         public bool Confirm(int x, int y, int w, int h, string expected, out string note)
         {
-            string k = Key(x, y, w, h, expected);
-            if (!accepted.Contains(k)) { note = "not the expected text"; return false; }
-            if (AcceptOnce && used.Contains(k)) { note = "unstable"; return false; }
-            used.Add(k);
+            Line l = At(x, y, w, h);
+            if (l == null) { note = "no text"; return false; }
+            if (l.Text != expected)
+            {
+                note = "not the expected text (прочитано \"" + l.Text + "\")";
+                return false;
+            }
+            string key = x + ":" + y + ":" + w + ":" + h + ":" + expected;
+            if (AcceptOnce && used.Contains(key)) { note = "unstable"; return false; }
+            used.Add(key);
             note = "подтверждено";
             return true;
         }
 
         public string ReadLine(int x, int y, int w, int h, out string note)
         {
-            note = Name == null ? "low confidence" : "conf 0.990";
-            return Name;
+            Line l = At(x, y, w, h);
+            if (l == null) { note = "low confidence"; return null; }
+            note = "conf 0.990";
+            return l.Text;
         }
     }
 }

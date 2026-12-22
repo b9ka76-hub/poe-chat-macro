@@ -281,7 +281,6 @@ namespace PoeChatMacro
         [DataMember] public bool PromoteOn;
         [DataMember] public string RunnerNick = "";
         [DataMember] public bool PromoteOffsetKnown;
-        [DataMember] public int PromoteDx;
         [DataMember] public int PromoteDy;
         [DataMember] public string StencilNotice = "";  // "" means not harvested
 
@@ -1841,25 +1840,34 @@ namespace PoeChatMacro
                 "Пати собрана, бегун приглашён пятым - программа делает его "
                 + "главой пати, а дальше ты пишешь в чат, кому платить, и "
                 + "ливаешь сам.\r\n\r\n"
-                + "Впиши ниже ник бегуна - того самого персонажа, которого "
-                + "видно в пати. Без ника кнопка не работает вообще.\r\n\r\n"
+                + "Впиши ниже АККАУНТ бегуна - то, что стоит в скобках во "
+                + "второй строке меню участника: (Имя#1234). Можно целиком, "
+                + "можно только часть до решётки. Ник персонажа не подойдёт: "
+                + "его строку в меню программа прочитать не может, плашка "
+                + "подогнана под него вплотную. Не совпало - в журнале будет "
+                + "написано, какой аккаунт она там увидела.\r\n\r\n"
                 + "Как она это делает: правый клик по строке участника, потом "
-                + "ЧИТАЕТ надпись на плашке и имя в шапке меню. Жмёт только "
-                + "если на кнопке написано ровно PROMOTE TO LEADER и в шапке "
-                + "стоит твой бегун. Любое другое чтение - меню закрывается и "
-                + "в журнал пишется, что именно прочиталось.\r\n\r\n"
+                + "ЧИТАЕТ надпись на плашке и аккаунт в шапке меню. Жмёт "
+                + "только если на кнопке написано ровно PROMOTE TO LEADER, "
+                + "дважды подряд, и в шапке стоит твой бегун. Любое другое "
+                + "чтение - меню закрывается, в журнал пишется, что именно "
+                + "прочиталось.\r\n\r\n"
                 + "Почему так строго: KICK FROM PARTY - соседняя кнопка, на "
                 + "45 пикселей ниже. Клик по позиции когда-нибудь выкинул бы "
                 + "покупателя из пати, поэтому по позиции она не кликает "
                 + "никогда.\r\n\r\n"
-                + "Проверено на сохранённом кадре твоего меню: 10 надписей из "
-                + "10 узнаны на своих кнопках, 0 из 90 чужих приняты. В живой "
-                + "игре ещё ни разу не запускалось - первый раз нажми сам и "
+                + "После клика она ждёт до 5 секунд, пока игра сама напишет "
+                + "\"... has become a leader of your party\", и говорит, "
+                + "подтвердилось или нет.\r\n\r\n"
+                + "Проверено на трёх твоих кадрах: кнопка найдена чтением на "
+                + "обоих кадрах меню, чужая надпись не принята ни разу, "
+                + "оповещение о смене главы прочитано. В живой игре ещё ни "
+                + "разу не запускалось - первый раз нажми сам, в хайдауте, и "
                 + "смотри на экран.");
 
             y += AdvCheckStep;
 
-            pg.Controls.Add(Ui.Text("Runner's name in the party", AdvPadX, y + 6,
+            pg.Controls.Add(Ui.Text("Runner's account (Name#1234)", AdvPadX, y + 6,
                 AdvColX - AdvPadX - 8, true));
             inpRunner = new ShadInput(false)
             {
@@ -6537,7 +6545,6 @@ namespace PoeChatMacro
         private string runnerNick = "";
         private GameEyes eyes;
         private ScreenEyes screenEyes;
-        private int promoteDx = Promote.Unknown;
         private int promoteDy = Promote.Unknown;
         private DateTime lastPromoteTry = DateTime.MinValue;
         private volatile bool promoteBusy;
@@ -6633,7 +6640,7 @@ namespace PoeChatMacro
             string who = runnerNick == null ? "" : runnerNick.Trim();
             if (who.Length == 0)
             {
-                SayPromote("не указан ник бегуна - впиши его в поле рядом");
+                SayPromote("не указан аккаунт бегуна - впиши его в поле рядом");
                 return;
             }
             string blind = screenEyes == null ? "глаза не загружены" : screenEyes.Blind;
@@ -6671,6 +6678,14 @@ namespace PoeChatMacro
                 int rows = screenSeen;
                 if (rows > PanelRows) rows = PanelRows;
 
+                // How many "has become a leader" notices are on screen BEFORE
+                // anything is clicked. The handover is confirmed by this
+                // number going up, so a stale notice from an earlier round
+                // cannot pass for this one.
+                int leadersBefore = Promote.LeaderNotices(screenEyes,
+                    ScreenGrab.ScreenWidth, ScreenGrab.ScreenHeight, null);
+                J(Journal.Screen, "handover: " + leadersBefore + " leader notice(s) on screen before the click");
+
                 J(Journal.Party, "handover: looking for \"" + who + "\" among "
                     + rows + " row(s), panel row=" + p.Y0 + " pitch=" + p.Pitch);
 
@@ -6698,8 +6713,7 @@ namespace PoeChatMacro
 
                     int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
                     int atRow = row;
-                    PromoteAim aim = Promote.Aim(screenEyes, cx, cy, sw, sh,
-                        promoteDx, promoteDy, who,
+                    PromoteAim aim = Promote.Aim(screenEyes, cx, cy, sw, sh, promoteDy, who,
                         delegate(string line) { J(Journal.Screen, "handover row " + atRow + ": " + line); });
 
                     if (!aim.Found)
@@ -6734,11 +6748,10 @@ namespace PoeChatMacro
                     // The offset from the right-click to the plate is now
                     // known: the next handover costs a couple of readings
                     // instead of up to a hundred.
-                    if (promoteDx != aim.Dx || promoteDy != aim.Dy)
+                    if (promoteDy != aim.Dy)
                     {
-                        promoteDx = aim.Dx;
                         promoteDy = aim.Dy;
-                        J(Journal.Screen, "handover: menu offset learned, dx=" + aim.Dx + " dy=" + aim.Dy);
+                        J(Journal.Screen, "handover: menu offset learned, dy=" + aim.Dy);
                         try { BeginInvoke(new Action(SaveQuietly)); }
                         catch (Exception) { }
                     }
@@ -6746,12 +6759,30 @@ namespace PoeChatMacro
                     J(Journal.Party, "handover: clicked PROMOTE TO LEADER at "
                         + aim.ClickX + "," + aim.ClickY + " for \"" + aim.Who
                         + "\" (#" + handovers + ")");
-                    SayPromote("передал лидерство (#" + handovers + ") - проверь оповещение в правом нижнем углу");
-                    ProbeNotices();
+                    // The notice arrives after a server round trip, so the
+                    // stack is read again until the count has gone up or the
+                    // time is out - the notice itself is the only thing there
+                    // is to wait on.
+                    bool told = false;
+                    int until = Environment.TickCount + HandoverCheckMs;
+                    while (!told && Environment.TickCount - until < 0)
+                    {
+                        int now = Promote.LeaderNotices(screenEyes, sw, sh,
+                            delegate(string line) { J(Journal.Screen, "handover notice " + line); });
+                        told = now > leadersBefore;
+                    }
+                    J(Journal.Party, told
+                        ? "handover CONFIRMED by a new leader notice"
+                        : "handover NOT confirmed: no new leader notice within "
+                          + (HandoverCheckMs / 1000) + " s");
+                    SayPromote(told
+                        ? "передал лидерство (#" + handovers + ") - игра подтвердила"
+                        : "нажал \"" + Promote.LeaderCaption + "\" (#" + handovers
+                          + "), но подтверждения в оповещениях не увидел - проверь сам");
                     return;
                 }
 
-                SayPromote("никого из " + rows + " в пати не зовут \"" + who + "\" - ничего не нажимал");
+                SayPromote("ни у кого из " + rows + " в пати аккаунт не \"" + who + "\" - ничего не нажимал");
                 J(Journal.Party, "handover: nobody on the panel is the runner, nothing clicked");
             }
             catch (Exception ex)
@@ -6781,54 +6812,9 @@ namespace PoeChatMacro
             catch (Exception ex) { J(Journal.Error, "handover: Escape failed: " + ex); }
         }
 
-        // NOT a check that the handover worked - a probe that collects the
-        // evidence for building one.
-        //
-        // He says the game prints party events ("so-and-so is now the leader")
-        // in the lower right, possibly nearer the middle. There is no saved
-        // frame of that area, so nothing can be read from it on purpose yet.
-        // This grabs the band, keeps it beside the journal and reads it in
-        // strips, writing down whatever comes back. Reading never clicks, so
-        // the probe cannot do harm, and after one real handover the journal
-        // will say where the line actually is.
-        public const int NoticeBandFromX = 55;     // per cent of the width
-        public const int NoticeBandFromY = 55;     // per cent of the height
-        public const int NoticeBandToY = 95;
-        public const int NoticeStripH = 26;
-
-        private void ProbeNotices()
-        {
-            if (screenEyes == null || eyes == null || !eyes.Available) return;
-            try
-            {
-                int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
-                int x = sw * NoticeBandFromX / 100;
-                int y0 = sh * NoticeBandFromY / 100;
-                int y1 = sh * NoticeBandToY / 100;
-                int w = sw - x;
-
-                int gw, gh;
-                string err;
-                byte[] band = ScreenGrab.GreyStrip(x, y0, w, y1 - y0, out gw, out gh, out err);
-                if (band != null) KeepShot("handover notice band", band, gw, gh);
-                else J(Journal.Screen, "handover: notice band did not grab: " + err);
-
-                int found = 0;
-                for (int y = y0; y + NoticeStripH <= y1; y += NoticeStripH)
-                {
-                    string note;
-                    string line = screenEyes.ReadLine(x, y, w, NoticeStripH, out note);
-                    if (line != null && line.Trim().Length > 0)
-                    {
-                        found++;
-                        J(Journal.Screen, "handover notice y=" + y + ": \"" + line + "\" (" + note + ")");
-                    }
-                }
-                J(Journal.Screen, "handover: notice probe read " + found + " line(s) in the band x>="
-                    + x + " y " + y0 + ".." + y1);
-            }
-            catch (Exception ex) { J(Journal.Error, "handover: notice probe failed: " + ex); }
-        }
+        // How long the notice stack is watched after the click. The check
+        // itself is Promote.LeaderNotices, before and after.
+        public const int HandoverCheckMs = 5000;
 
         // ---- learning the invite notification -----------------------------
         //
@@ -7035,7 +7021,6 @@ namespace PoeChatMacro
             inviteBackOn = cfg.InviteBackOn;
             promoteOn = cfg.PromoteOn;
             runnerNick = cfg.RunnerNick == null ? "" : cfg.RunnerNick;
-            promoteDx = cfg.PromoteOffsetKnown ? cfg.PromoteDx : Promote.Unknown;
             promoteDy = cfg.PromoteOffsetKnown ? cfg.PromoteDy : Promote.Unknown;
             socialKey = cfg.SocialKey == null ? "" : cfg.SocialKey;
             stencilNotice = cfg.StencilNotice == null ? "" : cfg.StencilNotice;
@@ -7369,8 +7354,7 @@ namespace PoeChatMacro
                 InviteBackOn = inviteBackOn,
                 PromoteOn = promoteOn,
                 RunnerNick = runnerNick,
-                PromoteOffsetKnown = promoteDx != Promote.Unknown && promoteDy != Promote.Unknown,
-                PromoteDx = promoteDx == Promote.Unknown ? 0 : promoteDx,
+                PromoteOffsetKnown = promoteDy != Promote.Unknown,
                 PromoteDy = promoteDy == Promote.Unknown ? 0 : promoteDy,
                 SocialKey = socialKey,
                 StencilNotice = stencilNotice,

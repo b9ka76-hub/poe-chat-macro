@@ -32,6 +32,12 @@ namespace PoeChatMacro
         // reason on a refusal, the confidence on a reading.
         string ReadLine(int x, int y, int w, int h, out string note);
 
+        // The raw grey rectangle, or null and a reason. Promote needs the
+        // pixels, not a reading: the menu's entries are centred on a plate
+        // whose width depends on the member's name, so the rectangle to read
+        // has to be built around the caption's own ink.
+        byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string note);
+
         // Why the eyes are not working, or "" when they are. Checked before a
         // sequence starts, so it can say so instead of silently doing nothing.
         string Blind { get; }
@@ -248,7 +254,7 @@ namespace PoeChatMacro
 
         // null plus a reason, never an exception: this runs on the watcher
         // thread and on the UI thread, and neither may die of a screen grab.
-        private byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string reason)
+        public byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string reason)
         {
             gotW = 0; gotH = 0; reason = "";
 

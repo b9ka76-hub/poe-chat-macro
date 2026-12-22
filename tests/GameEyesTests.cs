@@ -41,6 +41,14 @@ namespace PoeChatMacro
             }
         }
 
+        public byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string note)
+        {
+            note = "";
+            byte[] c = Crop(x, y, w, h, out gotW, out gotH);
+            if (c == null) note = "прямоугольник вне кадра";
+            return c;
+        }
+
         private byte[] Crop(int x, int y, int w, int h, out int gotW, out int gotH)
         {
             gotW = 0; gotH = 0;
@@ -83,12 +91,14 @@ namespace PoeChatMacro
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
             try
             {
+                // LockBits converts straight out of the decoded PNG. Drawing
+                // it into another bitmap first does NOT give the same bytes -
+                // measured 2026-12-22: a notice line that the reader accepts
+                // at 0.97 from the locked pixels was refused as "low
+                // confidence" after a DrawImageUnscaled round trip.
                 using (Bitmap src = new Bitmap(path))
-                using (Bitmap bmp = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppRgb))
                 {
-                    using (Graphics g = Graphics.FromImage(bmp))
-                        g.DrawImageUnscaled(src, 0, 0);
-
+                    Bitmap bmp = src;
                     int bw = bmp.Width, bh = bmp.Height;
                     BitmapData data = bmp.LockBits(new Rectangle(0, 0, bw, bh),
                         ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
@@ -128,11 +138,24 @@ namespace PoeChatMacro
             return string.IsNullOrEmpty(p) ? "" : p;
         }
 
-        public static string MenuFramePath()
+        public static string FramesDir()
         {
             string d = Environment.GetEnvironmentVariable("POE_FRAMES");
-            if (string.IsNullOrEmpty(d)) return "";
+            return string.IsNullOrEmpty(d) ? "" : d;
+        }
+
+        public static string MenuFramePath()
+        {
+            string d = FramesDir();
+            if (d.Length == 0) return "";
             return Path.Combine(d, "party-member-context-menu-1920x1080.png");
+        }
+
+        public static string SocialFramePath()
+        {
+            string d = FramesDir();
+            if (d.Length == 0) return "";
+            return Path.Combine(d, "party-member-context-menu-social-1920x1080.png");
         }
 
         // The ten entries, with the y of each caption's centre, measured on
@@ -150,11 +173,11 @@ namespace PoeChatMacro
         // Where the PROMOTE box would be if the cursor had been at the plate's
         // top-left corner: the guessed offset lands exactly on the measured
         // geometry, which is what the live search starts from.
-        public const int CursorX = StripX0 - Promote.GuessDx;   // 88
         public const int CursorY = 335 - Promote.GuessDy;       // 240
 
         public static GameEyes Eyes;
         public static FrameEyes Menu;
+        public static FrameEyes Social;
 
         public static void RunAll()
         {
@@ -162,6 +185,7 @@ namespace PoeChatMacro
 
             ABadModelIsRefusedNotThrown();
             AMissingModelIsRefusedNotThrown();
+            TheVendoredPairIsTheDocumentedOne();
 
             Eyes = GameEyes.Load(ModelPath());
             if (!Eyes.Available)
@@ -181,9 +205,56 @@ namespace PoeChatMacro
             TestKit.Check(w == 1920 && h == 1080, "кадр меню загрузился", w + "x" + h);
             Menu = new FrameEyes(grey, w, h, Eyes);
 
+            int sw, sh;
+            byte[] social = FrameEyes.LoadGrey(SocialFramePath(), out sw, out sh);
+            if (social != null)
+            {
+                Social = new FrameEyes(social, sw, sh, Eyes);
+                TestKit.Check(sw == 1920 && sh == 1080, "кадр меню из соц-панели загрузился", sw + "x" + sh);
+            }
+            else TestKit.Skip("кадр меню из соц-панели", "нет файла " + SocialFramePath());
+
             TheCaptionIsConfirmedOnItsOwnButtonOnly();
-            TheHeaderNameReads();
+            TheHeaderAccountReads();
             TheHeartbeatCounts();
+        }
+
+        // The reader ships as a PAIR, and docs\READER.md records which pair this
+        // repository holds. On 2026-12-22 the reader project released new
+        // weights while this suite was still running the old ones, and an
+        // afternoon of measurements was taken with one model and tested with
+        // the other. So the files on disk are compared with the documented
+        // hashes: replace one file without the other, or without the table,
+        // and this goes red.
+        private static void TheVendoredPairIsTheDocumentedOne()
+        {
+            string model = ModelPath();
+            if (model.Length == 0 || !File.Exists(model))
+            {
+                TestKit.Skip("сверка пары с docs\\READER.md", "нет model.bin");
+                return;
+            }
+            string root = Path.GetDirectoryName(Path.GetFullPath(model));
+            string doc = Path.Combine(root, "docs", "READER.md");
+            string code = Path.Combine(root, "src", "GameText.cs");
+            if (!File.Exists(doc) || !File.Exists(code))
+            {
+                TestKit.Skip("сверка пары с docs\\READER.md", "нет docs\\READER.md или src\\GameText.cs");
+                return;
+            }
+
+            string text = File.ReadAllText(doc);
+            TestKit.Check(text.IndexOf(Sha256(model), StringComparison.OrdinalIgnoreCase) >= 0,
+                          "model.bin на диске - тот, что записан в docs\\READER.md", Sha256(model).Substring(0, 16));
+            TestKit.Check(text.IndexOf(Sha256(code), StringComparison.OrdinalIgnoreCase) >= 0,
+                          "src\\GameText.cs на диске - тот, что записан в docs\\READER.md", Sha256(code).Substring(0, 16));
+        }
+
+        private static string Sha256(string path)
+        {
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+                return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
         }
 
         private static void ABadModelIsRefusedNotThrown()
@@ -222,8 +293,7 @@ namespace PoeChatMacro
             int own = 0, wrong = 0, missed = 0;
             for (int i = 0; i < CaptionY.Length; i++)
             {
-                int x, y, w, h;
-                Promote.ButtonRect(StripX0, CaptionY[i], 1920, 1080, out x, out y, out w, out h);
+                int x = StripX0, y = CaptionY[i] - 11, w = 192, h = 23;
                 for (int j = 0; j < Captions.Length; j++)
                 {
                     string note;
@@ -249,9 +319,8 @@ namespace PoeChatMacro
 
             // The two that matter, named on their own: PROMOTE is confirmed
             // where it is and refused where KICK is, and the reason is shown.
-            int px, py, pw, ph, kx, ky, kw, kh;
-            Promote.ButtonRect(StripX0, 335, 1920, 1080, out px, out py, out pw, out ph);
-            Promote.ButtonRect(StripX0, 380, 1920, 1080, out kx, out ky, out kw, out kh);
+            int px = StripX0, py = 324, pw = 192, ph = 23;
+            int kx = StripX0, ky = 369, kw = 192, kh = 23;
             string n1, n2;
             TestKit.Check(Menu.Confirm(px, py, pw, ph, Promote.LeaderCaption, out n1),
                           "PROMOTE TO LEADER подтверждён на своей кнопке", n1);
@@ -263,24 +332,28 @@ namespace PoeChatMacro
         // player, so the test never prints it and never carries it as a
         // literal: it reads the same name twice, from the menu header and from
         // the party panel row behind the menu, and requires the two to agree.
-        private static void TheHeaderNameReads()
+        private static void TheHeaderAccountReads()
         {
-            int hx, hy, hw, hh;
-            Promote.HeaderNameRect(StripX0, 335, 1920, 1080, out hx, out hy, out hw, out hh);
+            // The ACCOUNT line, 52 px above the first caption, is what the
+            // handover matches on: the display name above it has no margin to
+            // its right, because the plate is sized to that name.
+            int hx = 106, hy = 269, hw = 177, hh = 26;
             string note;
-            string who = Menu.ReadLine(hx, hy, hw, hh, out note);
+            string who = Promote.Bare(Menu.ReadLine(hx, hy, hw, hh, out note));
             TestKit.Check(who != null && who.Length > 0,
-                          "имя в шапке меню прочиталось", who == null ? note : (who.Length + " символов, " + note));
+                          "аккаунт в шапке меню прочитался", who == null ? note : (who.Length + " символов, " + note));
             if (who == null) return;
+            TestKit.Ok(who.IndexOf('#') > 0, "и он выглядит как аккаунт (есть решётка)");
 
-            // The same player's name on the party panel, measured at x 92 y 215.
+            // The same player's display name on the party panel, measured at
+            // x 92 y 215 - read here only to show the panel is readable too.
             string note2;
             string onPanel = Menu.ReadLine(92, 215, 150, 23, out note2);
-            TestKit.Check(onPanel != null && Promote.SameName(who, onPanel),
-                          "то же имя прочитано на панели пати", note2);
+            TestKit.Check(onPanel != null && onPanel.Length > 0,
+                          "имя того же игрока прочитано на панели пати", note2);
 
-            TestKit.Ok(!Promote.SameName(who, "NOBODY"), "и это не произвольная строка");
-            TestKit.Ok(Promote.SameName(who, who.ToUpperInvariant()), "сравнение имён не зависит от регистра");
+            TestKit.Ok(!Promote.SameAccount(who, "NOBODY"), "и это не произвольная строка");
+            TestKit.Ok(Promote.SameAccount(who, who.ToUpperInvariant()), "сравнение не зависит от регистра");
         }
 
         private static void TheHeartbeatCounts()
