@@ -83,7 +83,6 @@ namespace PoeChatMacro
         private int MacroHotkeysRefused { get { return hotkeyMacrosRefused; } }
 
         private const int RailTickMs = 500;
-        private const int ScreenNotePinMs = 8000;    // a screen button's report outlives routine chatter this long
         private System.Windows.Forms.Timer railTimer;
 
         private void BuildShell(Settings cfg)
@@ -533,8 +532,9 @@ namespace PoeChatMacro
 
         // ---------------------------------------------------------------- status bar (section 5.2)
 
-        // The screen buttons report into lblScreen, which lives on Settings. Each new note is repeated on the status
-        // bar, pinned for a while, so a calibration or a hand-over can be followed from Session too.
+        // The screen buttons report into lblScreen, which lives on Settings, and SayScreen pins each note to the
+        // status bar itself, so a calibration or a hand-over can be followed from Session too. A note written into
+        // the label by any other hand is repeated here - routine, not pinned: one note, one pin, in one place.
         private void MirrorScreenNotes()
         {
             Label screen = lblScreen;
@@ -542,7 +542,7 @@ namespace PoeChatMacro
             screen.TextChanged += delegate
             {
                 if (screen != lblScreen || statusBar == null || statusBar.IsDisposed) return;
-                statusBar.SayPinned(screen.Text, ScreenNotePinMs);
+                statusBar.Say(screen.Text);
             };
         }
     }

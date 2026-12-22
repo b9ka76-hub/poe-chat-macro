@@ -66,7 +66,7 @@ namespace PoeChatMacro
                 else StopWatcher("Watcher off.");
             };
             HelpBadge helpInvite = Kit.Help(page, chkInvite,
-                "Watch the game log and invite buyers\r\n\r\n" + SessionInviteHelp, 470);
+                "Читает лог игры и зовёт покупателей в пати.\r\n\r\n" + SessionInviteHelp, 470);
 
             Label capSlots = Kit.Caption(page, "Party slots", 0, y);
             numSlots = Kit.Numeric(page, 0, y, SessionNumW, 1, 20, 1);

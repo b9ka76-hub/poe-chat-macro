@@ -315,7 +315,7 @@ Field names never change. `(new)` = a control that did not exist.
 
 | Row | Controls |
 |---|---|
-| 1 | `chkInvite` captioned **`Auto-invite`** (its old sentence "Watch the game log and invite buyers" opens its help bubble) · `Party slots` `numSlots` · `Asking price` `inpAskPrice` + unit `div` · right: `Reset counters` `btnReset` (text button) |
+| 1 | `chkInvite` captioned **`Auto-invite`** (its old sentence, in Russian as the prose rule asks, opens its help bubble) · `Party slots` `numSlots` · `Asking price` `inpAskPrice` + unit `div` · right: `Reset counters` `btnReset` (text button) |
 | head | **`Decisions`** + `helpDecisions` · the round tally `позвано N/M` `зашло N` (from `lblCounters`' numbers) · right: `chkFollow` `Auto-scroll` |
 | feed | the decision feed, 9 lines (§10) |
 | heads | **`Waiting for a slot`** + `helpQueue` (left, 196 wide) · **`Needs an answer`** + `helpPending` (right) |

@@ -615,7 +615,7 @@ namespace PoeChatMacro
             List<Step> parsed = ParseSteps(inpSteps.Text);
             if (parsed.Count == 0)
             {
-                UpdateStatus("No steps defined on the Advanced tab.");
+                UpdateStatus("нет ни одного шага: Settings -> Chat and timing, поле \"Delay between steps\"");
                 return false;
             }
             // Editing the channel numbers must take effect without a Reset first.

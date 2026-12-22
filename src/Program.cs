@@ -1773,7 +1773,7 @@ namespace PoeChatMacro
             if (refused > 0) extra += "  · занято чужими: " + refused;
             UpdateStatus(a && b
                 ? "горячие клавиши " + names + " работают" + extra
-                : names + " заняты другой программой — выбери другие клавиши на вкладке «Дополнительно»" + extra);
+                : names + " заняты другой программой — выбери другие клавиши: Settings -> Typing and window" + extra);
         }
 
         private void SelectPreset(int slot)
