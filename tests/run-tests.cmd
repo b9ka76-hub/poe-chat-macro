@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 rem Builds and runs both suites. Neither needs the game running:
 rem   PoEChatMacro-macro-tests.exe   drives the real MainForm (macros, hotkeys),
 rem                                  pointed at a window title that does not exist
@@ -8,10 +8,12 @@ setlocal
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
 set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Telegram.cs" "%~dp0..\src\ScreenGrab.cs" "%~dp0..\src\PartyPanel.cs" "%~dp0..\src\Stencil.cs" "%~dp0..\src\InviteBack.cs" "%~dp0..\src\VocabEditor.cs" "%~dp0..\src\Journal.cs" "%~dp0..\src\Questions.cs" "%~dp0..\src\GameText.cs" "%~dp0..\src\GameEyes.cs" "%~dp0..\src\Promote.cs"
-rem The reader pair and the evidence frames live outside git: the tests
-rem that need them skip honestly when they are not there.
-set POE_MODEL=%~dp0..\model.bin
-set POE_FRAMES=%~dp0..\..\poe-craft\ocr-handoff\frames
+rem The evidence frames live outside git: the tests that need them skip
+rem honestly when they are not there. Both paths can be set from outside,
+rem which is how a second worktree of this repository points at the one
+rem copy of the frames instead of silently skipping every frame test.
+if not defined POE_MODEL set POE_MODEL=%~dp0..\model.bin
+if not defined POE_FRAMES set POE_FRAMES=%~dp0..\..\poe-craft\ocr-handoff\frames
 
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 

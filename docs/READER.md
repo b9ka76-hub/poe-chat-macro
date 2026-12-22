@@ -1,4 +1,4 @@
-﻿# The reader (src\GameText.cs + model.bin)
+# The reader (src\GameText.cs + model.bin)
 
 The program reads the game's own on-screen text with a vendored copy of the
 reader built in `poe-craft\ocr`. **The two files are a pair and are never
