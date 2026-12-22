@@ -895,6 +895,12 @@ namespace PoeChatMacro
         {
             base.OnShown(e);
             J(Journal.App, "start version=" + Updater.Version);
+            // Yesterday's numbers are owed whether or not he spams again today.
+            // The watcher tick is the usual path, but it only runs while the
+            // auto-invite does, so a day he opens the program and closes it
+            // would never settle its debt. Safe here: the send is a worker
+            // thread and the stored day comes back through BeginInvoke.
+            PollDaySummary(DateTime.Now);
         }
 
         protected override void OnHandleCreated(EventArgs e)
