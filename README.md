@@ -1,11 +1,11 @@
-﻿# PoE Chat Macro
+# PoE Chat Macro
 
 Works with **Path of Exile 1 and Path of Exile 2** - the chat commands and the key
 sequence are identical, and the default window filter `Path of Exile` matches both
 (PoE 2 titles its window `Path of Exile 2`).
 
-Rotates Path of Exile trade channels and posts a message in each one, and - on the
-Invites tab - reads the game's own chat log to invite the buyers who answer.
+Rotates Path of Exile trade channels and posts a message in each one, and - with
+**Auto-invite** on - reads the game's own chat log to invite the buyers who answer.
 A single .NET Framework 4.x WinForms binary, no dependencies, no injection — it only
 synthesizes keystrokes with `SendInput`, the same thing AutoHotkey and Awakened PoE
 Trade do.
@@ -15,18 +15,25 @@ Trade do.
 Run `PoEChatMacro.exe` (it asks for Administrator — without elevation the keystrokes
 silently do not reach the game, because PoE runs at a higher integrity level).
 
-## Basic tab
+## The window
 
-| Control | Meaning |
-|---|---|
-| Message | The paste. Keep the leading `$` — that is PoE's trade-chat tag, so the line lands in trade whatever tab is focused. |
-| Max trade channel | Highest channel in the rotation; it wraps back to "Start at channel" after this one. |
-| Start at channel | First channel of the cycle. |
-| Delay between channels | Wait after a full cycle before moving to the next channel. |
-| Manual mode | F8 posts exactly one cycle and advances the channel. No timer. |
-| START / STOP | Also `F8` / `F9` globally. `Pause`/`Break` is a panic stop that works while the game has focus. |
+One small fixed window, 560 x 518, with three tabs - **Session** (what you watch while
+selling: auto-invite, the decision feed, who waits, what needs an answer), **Messages**
+(what gets typed: the message pool and the macros) and **Settings** (a list of
+sections). Above the tabs' pages sits the rail: **Start** / **Stop** with their real
+hotkeys, the state word, the party, the channel sweep and the round clock. The chevron
+in the title row collapses the window to the rail alone (560 x 96); Start and Stop keep
+working there.
 
-## Advanced tab
+| Control | Where | Meaning |
+|---|---|---|
+| Message | Messages -> Pool | The paste of the active slot. Keep the leading `$` — that is PoE's trade-chat tag, so the line lands in trade whatever tab is focused. |
+| Trade channels `N to M` | Messages -> Pool | First and highest channel of the rotation; it wraps back to the first after the highest. |
+| Delay between channels | Settings -> Chat and timing | Wait after a full cycle before moving to the next channel. |
+| Manual mode | Messages -> Pool | F8 posts exactly one cycle and advances the channel. No timer. |
+| Start / Stop | the rail | Also `F8` / `F9` globally (or the keys bound in Settings -> Typing and window). `Pause`/`Break` is a panic stop that works while the game has focus. |
+
+## Steps and placeholders (Settings -> Chat and timing)
 
 Steps are one chat message per line: `text|delay_ms`.
 
@@ -37,7 +44,7 @@ ${msg}|2500
 
 Placeholders:
 
-- `{msg}` — the message from the Basic tab
+- `{msg}` — the active slot's message (Messages -> Pool)
 - `{t}` — current trade channel, +1 each cycle, wraps at max
 - `{n}` — free counter, start value and step are configurable (this is the "command with a
   number that goes +1 on every send")
@@ -45,11 +52,13 @@ Placeholders:
 
 A line starting with `#` is a comment. If a line has no trailing `|number`, it gets 1000 ms.
 
-Other settings: delays around opening chat and pressing Enter, random jitter added to every
-wait, clipboard-vs-typing mode, `Ctrl+A` pre-clear, `Escape` after sending, and the window
-title the macro requires to be focused.
+Other settings: delays around opening chat and pressing Enter and random jitter added to every
+wait (Chat and timing); clipboard-vs-typing mode, `Ctrl+A` pre-clear, `Escape` after sending,
+and the window title the macro requires to be focused (Typing and window). Messages -> Pool
+shows the round's lines exactly as they will be typed, and how long a round and a full sweep
+take.
 
-Press **Save settings** to write `poe-chat-macro.json` next to the script; it is reloaded
+Press **Save** to write `poe-chat-macro.json` next to the script; it is reloaded
 at startup.
 
 ### Updates
@@ -104,7 +113,7 @@ build keeps offering itself the same update.
 ## Topics and words
 
 Everything the program decides by is data in the profile, edited from
-**Invites -> Edit topics and words**, not compiled in:
+**Settings -> Auto-invite -> Edit topics and words**, not compiled in:
 
 - **Question topics.** Each has an id, its keywords, and a Russian and an
   English answer. Add, rename and delete them freely. The id travels into the
@@ -145,7 +154,7 @@ about somebody invited by hand or left over from the last run.
 
 On that line it stops the spam cycle and stops inviting. Questions are still
 answered, and anybody who writes meanwhile keeps his place in the queue and is
-invited first when the next round opens. Only pressing START clears it.
+invited first when the next round opens. Only pressing Start clears it.
 
 The counters line says PARTY FULL while it holds.
 
@@ -156,8 +165,8 @@ the game only refuses an invite when the macro tries to add somebody to a party
 that is already full, and nobody wrote after the last man joined. Arrivals are
 the honest measure in either mode: invites are not players.
 
-**Full party = only the game says so** (Advanced) hands the decision to the
-game entirely. Off, the default, the slot count on the Invites tab decides: the
+**Full party = only the game says so** (Settings -> Party and screen) hands the decision to the
+game entirely. Off, the default, **Party slots** on Session decides: the
 Nth invite stops the spam cycle and parks everyone after it on the waiting
 list. On, that count stops nothing - invites keep going out until the game
 itself refuses one. Five invites are not five players: somebody declines and
@@ -167,15 +176,15 @@ spam one person; the run clock and PARTY FULL wait for the game as well.
 
 ## The run clock
 
-Right of the decision feed's caption, the Basic tab runs a clock. START starts
+The rail runs a clock, bottom right. Start starts
 it, it ticks while the run is on (`running 1:30`), and it freezes:
 
-- on STOP, as `stopped at 1:30`;
+- on Stop, as `остановлен 1:30`;
 - when the party fills, as `party full in 0:45` - the fifth invite or the
   game's own refusal, whichever came first.
 
 It is one clock, started once per round, so the number after a full party is
-how long that party took to fill. The next START clears it.
+how long that party took to fill. The next Start clears it.
 
 The detection needs both halves of the sentence - "failed to send invit" and
 "party is already full" - because the same log also carries `Failed to join
@@ -186,7 +195,7 @@ sentence at him.
 ## Telegram when the party is full
 
 He is AFK with his phone while the macro spams, so the one thing worth a push
-is that the party is done. The Advanced tab has a switch, a box for a bot token
+is that the party is done. Settings -> Telegram has a switch, a box for a bot token
 and a **Find my chat** button.
 
 Setting it up once: @BotFather -> `/newbot` -> paste the token -> write anything
@@ -200,8 +209,8 @@ The chat holds **at most two messages**, by design:
 
 - **The round.** One message, created once and edited in place for ever. It
   reads `Круг идёт 4:12` / `Позвано: 3 из 5, в пати: 2`, resets to the new
-  round on START and freezes on the result. Editing raises no notification,
-  which is the point: he pressed START himself and does not need telling - and
+  round on Start and freezes on the result. Editing raises no notification,
+  which is the point: he pressed Start himself and does not need telling - and
   the message is created silent too, so the only thing that ever buzzes is the
   push below. With "Full party = only the game says so" on, invites are
   unbounded and the party size is what ends the round, so the limit moves to
@@ -276,7 +285,7 @@ hideout, and a fixed anchor read that as nonsense: the "bottom" window landed
 on the next frame's top line. Live, the locked row wandered between 200 and 204
 even between two readings in the same hideout.
 
-**Calibrate** (Advanced) finds the first row, the pitch, the band and the
+**Calibrate** (Settings -> Party and screen) finds the first row, the pitch, the band and the
 threshold from a frame with at least two people in the party, so nothing is
 hardcoded to one monitor or one UI scale. It refuses, in plain Russian, rather
 than inventing a pitch from a single row.
@@ -299,12 +308,12 @@ either way - it is the game's truth, not a count of ours - and the invite cap
 stays whatever the owner set it to.
 
 What it decides: `count >= Slots` ends the round, exactly as the log signals
-do. Somebody leaving does **not** restart it - his call - unless **"Снова
-набирать, если кто-то вышел"** is on, and then the invite budget is set to what
+do. Somebody leaving does **not** restart it - his call - unless **Refill when
+somebody leaves** is on, and then the invite budget is set to what
 is actually in the party rather than to what the old counter said.
 
-The Basic tab carries the count where he looks: `party 3/5` next to the clock,
-and **FULL PARTY** in green when the round is done. It reads the screen when the
+The rail carries the count where he looks: `3/5` with a pip per seat and the word
+`пати`, all of it lit together with the state word `Пати полная` when the round is done. It reads the screen when the
 screen is watching and the arrivals counter when it is not.
 
 ## Inviting back the people who invite you
@@ -350,8 +359,8 @@ so on a 1080p monitor the feature works with nothing pressed at all.
 
 On any other resolution or UI scale, teach it the notification yourself:
 
-1. Turn on **«Звать в ответ тех, кто зовёт меня»** on the Advanced tab.
-2. With **no** party invite on screen, press **«Калибровать приглашения»**. It
+1. Turn on **Invite back whoever invites me** in Settings -> Party and screen.
+2. With **no** party invite on screen, press **Calibrate invites**. It
    says it has remembered the background.
 3. Get somebody to invite you, and with the notification up press it again. It
    diffs the two frames and keeps whatever appeared - that region *is* the
@@ -362,7 +371,7 @@ The background is deliberately not saved to the profile: a background from last
 week is another zone, another time of day and another notice stack. One press
 costs nothing.
 
-**«Клавиша соц. панели»** is the key that opens the Social panel, `J` unless you
+**Social panel key** is the key that opens the Social panel, `J` unless you
 rebound it. Leave it empty for `J`. It is sent as a physical scancode, so a
 Russian keyboard layout does not matter.
 
@@ -449,22 +458,23 @@ only when the message on its own matched nothing, so context can turn silence
 into an action but never the other way round. `[+2 ctx]` in the decision log
 marks a decision that used it.
 
-## Invites tab
+## Auto-invite
 
 Reads the game's own `logs\Client.txt` - never the screen - and sorts each incoming
 whisper into buy / question / haggle / thanks / junk.
 
 | Control | Meaning |
 |---|---|
-| Watch the game log | Starts and stops the watcher. `F9` and the Stop button stop it too, and untick it. |
-| Game log | Path to `Path of Exile\logs\Client.txt`. `Browse` picks it. |
-| Party slots | How many invites one round may send. The cap counts invites **sent**, not arrivals. |
-| Asking price, div | Your advertised price. A smaller offer is haggling; the same price in a question is a price question. |
-| Classifier model / API key / Use the model | The gateway that sorts whispers. Off, or unreachable, and the built-in word list decides instead. |
-| Never invite these | One name per line. Wins over everything else. |
-| Answers | Your own words per topic, Russian and English. The model never writes text - it only picks the topic. |
-| Waiting for a slot / Counters | The queue, and `invited N, arrived M`. |
-| Needs an answer | Whispers nothing was written for. Click a line, pick a topic, press **Make a topic**. |
+| Auto-invite (Session) | Starts and stops the watcher. `F9` and the Stop button stop it too, and untick it. |
+| Game log (Settings -> Auto-invite) | Path to `Path of Exile\logs\Client.txt`. `Browse` picks it. |
+| Party slots (Session) | How many invites one round may send. The cap counts invites **sent**, not arrivals. |
+| Asking price, div (Session) | Your advertised price. A smaller offer is haggling; the same price in a question is a price question. |
+| Classifier model / API key / Use the model (Settings -> Auto-invite) | The gateway that sorts whispers. Off, or unreachable, and the built-in word list decides instead. |
+| Never invite these (Settings -> Auto-invite) | One name per line. Wins over everything else. |
+| Edit topics and words (Settings -> Auto-invite) | Your own words per topic, Russian and English. The model never writes text - it only picks the topic. |
+| Decisions (Session) | One row per whisper and what was done about it; beside the head, the round tally `позвано N/M`, `зашло N`. |
+| Waiting for a slot (Session) | The queue. |
+| Needs an answer (Session) | Whispers nothing was written for. Click a line, pick a topic, press **Make a topic**. |
 
 A buy gets `/invite <name>`, built directly and never through a placeholder. A question
 is answered, **not** invited - with only five invites to spend, one must not go to
@@ -555,13 +565,12 @@ lower one.
 
 ### Look
 
-The UI is drawn by hand from the shadcn/ui Figma kit's tokens (see the comment block at
-the top of `src/Theme.cs` for which node each value came from). Light and dark both ship;
-the dark values are the same neutral scale swapped end for end, not read from the file.
+The UI is drawn by hand in one dark palette whose colours come from the game itself
+(the currency tan for digits, the Normal-item grey for text, the Rare yellow for a buyer
+waiting on you); every value lives in `src/Theme.cs`. The rules are in `docs/FRONTEND.md`,
+the contract in `docs/REDESIGN.md`.
 
-`fonts/` holds Geist and Geist Mono (Vercel, OFL) as the primary pair, with Inter - the
-family the kit itself specifies - and JetBrains Mono kept as the fallback chain. Licenses
-ship alongside. They are registered with
-`AddFontResourceEx(..., FR_PRIVATE)` at startup - loaded for this process only, nothing is
-installed into Windows. Keep the `fonts/` folder next to the exe; without it the app falls
-back to Segoe UI Variable and Consolas and still runs.
+`fonts/` holds IBM Plex Sans (text) and Martian Mono (digits), both OFL, with their
+licence texts. They are registered with `AddFontResourceEx(..., FR_PRIVATE)` at startup -
+loaded for this process only, nothing is installed into Windows. Keep the `fonts/` folder
+next to the exe; without it the app falls back to Segoe UI and Consolas and still runs.
