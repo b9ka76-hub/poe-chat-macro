@@ -185,6 +185,36 @@ namespace PoeChatMacro
         }
     }
 
+    // Pressing a button in this program makes THIS window the foreground one -
+    // which is exactly the state every screen-reading step refuses to work in.
+    // Checked on 2026-12-22: "Calibrate" guards on the game being in front and
+    // is reached by a mouse click, so the guard could never pass. A press that
+    // needs the game in front therefore does not refuse on the spot; it
+    // watches the foreground for a few seconds while he switches back.
+    //
+    // Observed, not slept through: it returns the moment the game is there.
+    internal static class GameFocus
+    {
+        public const int WaitMs = 10000;
+        public const int StepMs = 100;
+
+        public static bool WaitFor(Func<bool> ready, int limitMs, int stepMs)
+        {
+            if (ready == null) return false;
+            if (ready()) return true;
+            if (limitMs <= 0) return false;
+            if (stepMs < 1) stepMs = 1;
+
+            int start = Environment.TickCount;
+            while (Environment.TickCount - start < limitMs)
+            {
+                System.Threading.Thread.Sleep(stepMs);
+                if (ready()) return true;
+            }
+            return false;
+        }
+    }
+
     // The live eyes: the real screen, with the gates in front of it.
     //
     // Three things are checked before any rectangle is believed, because a

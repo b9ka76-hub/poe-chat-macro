@@ -38,7 +38,31 @@ namespace PoeChatMacro
             TheRightMenuIsAimedAt();
 
             AnOldProfileReadsAsOff();
+            TheButtonWaitsForTheGame();
             OnTheRealFrame();
+        }
+
+        // A press puts THIS window in front, so a button that needs the game in
+        // front has to wait rather than refuse. Checked on 2026-12-22: the
+        // Calibrate button guarded on the foreground and was reached by a
+        // mouse click, so it could never pass its own guard.
+        private static void TheButtonWaitsForTheGame()
+        {
+            TestKit.Ok(GameFocus.WaitFor(delegate { return true; }, 1000, 10),
+                       "игра уже впереди - ждать нечего");
+
+            int calls = 0;
+            bool came = GameFocus.WaitFor(delegate { calls++; return calls >= 3; }, 2000, 10);
+            TestKit.Ok(came, "игра вышла вперёд во время ожидания - работаем");
+            TestKit.Ok(calls >= 3, "и проверка повторялась, а не спала вслепую (" + calls + ")");
+
+            int before = Environment.TickCount;
+            TestKit.Ok(!GameFocus.WaitFor(delegate { return false; }, 300, 10),
+                       "игра так и не вышла вперёд - отказ, а не вечное ожидание");
+            int spent = Environment.TickCount - before;
+            TestKit.Ok(spent >= 250 && spent < 3000, "и ожидание кончилось вовремя (" + spent + " мс)");
+
+            TestKit.Ok(!GameFocus.WaitFor(null, 100, 10), "без проверки ждать нечего");
         }
 
         // The serializer does not run field initialisers, so a profile written

@@ -1716,7 +1716,7 @@ namespace PoeChatMacro
                 Location = new Point(AdvPadX + 26, y),
                 Size = new Size(120, Theme.ControlHeight)
             };
-            btnCal.Click += delegate { CalibratePanel(); };
+            btnCal.Click += delegate { AfterSwitchToGame("калибровка", CalibratePanel); };
             pg.Controls.Add(btnCal);
 
             y += 38;
@@ -1817,7 +1817,7 @@ namespace PoeChatMacro
                 Location = new Point(AdvPadX + 26, y),
                 Size = new Size(200, Theme.ControlHeight)
             };
-            btnCalInv.Click += delegate { CalibrateInvites(); };
+            btnCalInv.Click += delegate { AfterSwitchToGame("калибровка приглашений", CalibrateInvites); };
             pg.Controls.Add(btnCalInv);
 
             y += 38;
@@ -1879,7 +1879,7 @@ namespace PoeChatMacro
                 Location = new Point(AdvPadX + 26, y),
                 Size = new Size(200, Theme.ControlHeight)
             };
-            btnPromote.Click += delegate { HandOver(); };
+            btnPromote.Click += delegate { AfterSwitchToGame("передача лидерства", HandOver); };
             pg.Controls.Add(btnPromote);
 
             y += 38;
@@ -6587,6 +6587,38 @@ namespace PoeChatMacro
         private void SayPromote(string what)
         {
             LogGameSaid("promote", what);
+        }
+
+        // Every button that has to look at the screen goes through here: the
+        // press itself put this window in front, so the work waits until he
+        // has switched back to the game, and is abandoned if he does not.
+        private void AfterSwitchToGame(string what, Action work)
+        {
+            if (StillTheGame()) { work(); return; }
+
+            SayScreen(what + ": переключись в " + WindowTitleWanted()
+                + " - жду " + (GameFocus.WaitMs / 1000) + " с");
+            J(Journal.Calib, what + ": waiting for the game to come forward");
+
+            var wait = new Thread(delegate()
+            {
+                bool came = GameFocus.WaitFor(StillTheGame, GameFocus.WaitMs, GameFocus.StepMs);
+                try
+                {
+                    BeginInvoke(new Action(delegate()
+                    {
+                        if (came) work();
+                        else
+                        {
+                            SayScreen(what + ": игра так и не вышла вперёд - ничего не делал");
+                            J(Journal.Calib, what + ": the game never came forward");
+                        }
+                    }));
+                }
+                catch (Exception) { }
+            });
+            wait.IsBackground = true;
+            wait.Start();
         }
 
         private void HandOver()
