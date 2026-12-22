@@ -39,7 +39,7 @@ set SRC=%SRC% "%~dp0..\src\MainForm.LogEngine.cs" "%~dp0..\src\MainForm.ScreenPa
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
-"%~dp0MacroTests.cs"
+"%CSC%" -nologo -target:exe -platform:x64 -main:MacroTests -out:"%OUT1%" %REFS% %SRC% %NEW% "%~dp0MacroTests.cs"
 if errorlevel 1 exit /b 1
 
 set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
@@ -52,8 +52,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs" ^
   "%~dp0DebtorsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
-  "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" ^
-  "%~dp0LedgerTests.cs" ^
+  "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" "%~dp0LedgerTests.cs" ^
   "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"
 if errorlevel 1 exit /b 1
 

@@ -21,20 +21,9 @@ namespace PoeChatMacro
         Collecting
     }
 
-    // A row's state, from the invite to the end of collection (section 5).
-    internal enum PayState
-    {
-        Invited,        // the invite is out
-        InParty,        // seen in the party
-        Queued,         // collection has started, this one's turn has not come
-        RequestSent,    // a /tradewith went out
-        TradeOpen,      // the trade window is open with this player
-        Paid,           // paid >= price
-        Traded,         // stage 1: a trade happened, the amount was never read
-        Underpaid,      // paid something, less than the price
-        NoAnswer,       // the request was never answered
-        LeftArea        // walked out; not final, they may come back and pay
-    }
+    // The row state is Ledger.cs's PayState: one enum for the ledger and the
+    // panel, so a state can never mean two things. The panel adds none of its
+    // own - if it needs a new one, it belongs in the ledger first.
 
     // One ledger row as the panel needs it. Immutable, and it refuses nonsense
     // at the boundary rather than painting it.
