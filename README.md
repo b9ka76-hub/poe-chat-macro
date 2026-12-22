@@ -165,14 +165,19 @@ the game only refuses an invite when the macro tries to add somebody to a party
 that is already full, and nobody wrote after the last man joined. Arrivals are
 the honest measure in either mode: invites are not players.
 
-**Full party = only the game says so** (Settings -> Party and screen) hands the decision to the
-game entirely. Off, the default, **Party slots** on Session decides: the
-Nth invite stops the spam cycle and parks everyone after it on the waiting
-list. On, that count stops nothing - invites keep going out until the game
-itself refuses one. Five invites are not five players: somebody declines and
-somebody never clicks, and the round ends with a half-empty party and a macro
-that thinks it is done. Each name is still invited once, so the switch cannot
-spam one person; the run clock and PARTY FULL wait for the game as well.
+**Keep inviting until the party is full** (Settings -> Party and screen)
+decides whether the invite count may end a round. Off, the default, it does:
+**Party slots** on Session decides, and the Nth invite stops the spam cycle and
+parks everyone after it on the waiting list. On, that count stops nothing -
+invites keep going out until the party is really full. With **Count the party
+off the screen** on, the screen decides: it sees the last man join before the
+game has anybody to refuse. Without it, the game's own refusal or
+`Arrived >= Slots` does. Five invites are not five players: somebody declines
+and somebody never clicks, and the round ends with a half-empty party and a
+macro that thinks it is done. Each name is still invited once, so the switch
+cannot spam one person. The switch used to be called "Full party = only the
+game says so"; the profile keeps its old key, `InviteOnlyGameFull`, so a saved
+setting survives the rename.
 
 ## The run clock
 
@@ -212,7 +217,7 @@ The chat holds **at most two messages**, by design:
   round on Start and freezes on the result. Editing raises no notification,
   which is the point: he pressed Start himself and does not need telling - and
   the message is created silent too, so the only thing that ever buzzes is the
-  push below. With "Full party = only the game says so" on, invites are
+  push below. With "Keep inviting until the party is full" on, invites are
   unbounded and the party size is what ends the round, so the limit moves to
   the number it limits: `Позвано: 6, в пати: 4 из 5`.
 - **The party.** `Пати собрана за 1:12`, once per round, at the moment the run
