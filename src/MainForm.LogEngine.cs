@@ -43,6 +43,11 @@ namespace PoeChatMacro
         private Thread watcher;
         private InviteConfig engineCfg;
         private ModelClassifier model;
+        // Measured on his friend's PC: 133 of 133 decisions waited the whole
+        // 12 s for a gateway that never answered, and the word list decided
+        // them anyway. After two failures in a row this stops the asking, and
+        // one probe goes out when the pause is over.
+        private readonly GatewayGate gatewayGate = new GatewayGate();
         internal bool FeedWanted { get { return feedWanted; } }
         // Every watcher thread is started with the next number and leaves once
         // the number has moved on. Stop followed at once by Start - picking a
@@ -96,6 +101,9 @@ namespace PoeChatMacro
 
         private void RebuildModel()
         {
+            // A new key, a new model or the switch itself is a fresh chance:
+            // whatever was wrong may be exactly what was just changed.
+            gatewayGate.Reset();
             if (!apiOn || apiKey.Trim().Length == 0) { model = null; return; }
             model = new ModelClassifier(
                 Classifier.HttpTransport(ApiBaseUrl, apiKey.Trim(), apiModel, ApiTimeoutMs));
@@ -126,6 +134,20 @@ namespace PoeChatMacro
                 return read.Verdict;
             }
 
+            // The gateway has failed twice in a row and the pause is not over:
+            // the word list decides at once instead of waiting out the timeout
+            // one more time. This is not a failure of its own - the feed would
+            // otherwise read "failed=yes" on every whisper for five minutes.
+            bool probe;
+            if (!gatewayGate.MayAsk(DateTime.Now, out probe))
+            {
+                read.Gateway = false;
+                read.Failed = false;
+                read.TookSec = -1.0;
+                read.Verdict = Classifier.ByWords(history, text);
+                return read.Verdict;
+            }
+
             var sw = System.Diagnostics.Stopwatch.StartNew();
             Verdict v = m.Classify(history, text);
             sw.Stop();
@@ -133,6 +155,13 @@ namespace PoeChatMacro
             // ModelClassifier falls back to the word list on its own and leaves the
             // reason in LastError: that is the only way a gateway failure shows.
             bool failed = !string.IsNullOrEmpty(m.LastError);
+
+            // One line per change of state, never one per whisper.
+            string say = failed
+                ? gatewayGate.Failed(DateTime.Now, probe, m.LastError)
+                : gatewayGate.Answered(DateTime.Now);
+            if (say.Length > 0) J(Journal.App, say);
+
             read.Gateway = !failed;
             read.Failed = failed;
             read.TookSec = failed ? -1.0 : sw.Elapsed.TotalSeconds;
