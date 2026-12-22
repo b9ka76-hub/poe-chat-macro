@@ -24,6 +24,7 @@ namespace PoeChatMacro
             ThemeTests.RunAll();
             StencilTests.RunAll();
             InviteBackTests.RunAll();
+            SeamTests.RunAll();
             ControlsTests.RunAll();
             JournalTests.RunAll();
             QuestionsTests.RunAll();
