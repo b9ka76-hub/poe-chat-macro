@@ -582,7 +582,7 @@ namespace PoeChatMacro
 
     // ------------------------------------------------------------------- form
 
-    internal sealed class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
         [DllImport("user32.dll")]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -894,19 +894,16 @@ namespace PoeChatMacro
             // exist until the handle does, so the ClientSize set here is
             // quietly short by the frame in BOTH directions. OnHandleCreated
             // asks again once the frame is real.
-            wantedClient = new Size(
-                Math.Max(cfg.WindowWidth > 600 ? cfg.WindowWidth : 690,
-                         Ui.MinClientWidth()),
-                // Never shorter than the Basic tab needs: a window saved before the
-                // decision pane existed would open with the pane clipped off.
-                Math.Max(cfg.WindowHeight, BasicHeight));
+            // The redesign's window is one fixed size (docs/REDESIGN.md section 5);
+            // a saved width and height are no longer honoured.
+            wantedClient = new Size(Kit.ClientW, Kit.ClientH);
             ClientSize = wantedClient;
             // MinimumSize is an OUTER size, and it was a literal 620 - fourteen
             // pixels of frame below it, so the window could be dragged down to a
             // 606 px client and the chrome buttons went under the tab strip.
             // The real floor is the chrome row, measured; the frame is added to
             // it in OnHandleCreated, where the frame is finally known.
-            MinimumSize = new Size(Ui.MinClientWidth(), BasicHeight);
+            MinimumSize = new Size(Kit.ClientW, Kit.ClientH);
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = cfg.AlwaysOnTop;
             KeyPreview = true;
@@ -951,8 +948,7 @@ namespace PoeChatMacro
             // measured off this very window - no literal 14 anywhere.
             Size frame = new Size(Size.Width - ClientSize.Width,
                                   Size.Height - ClientSize.Height);
-            MinimumSize = new Size(Ui.MinClientWidth() + frame.Width,
-                                   BasicHeight + frame.Height);
+            MinimumSize = new Size(Kit.ClientW + frame.Width, Kit.ClientH + frame.Height);
             LayoutPages();
         }
 
@@ -1114,6 +1110,9 @@ namespace PoeChatMacro
             BuildAdvanced(cfg);
             BuildMacros(cfg);
             BuildInvites(cfg);
+
+            // The redesign: park the four legacy pages above and build the new window over them.
+            BuildShell(cfg);
 
             ResumeLayout();
             RefreshChips();
@@ -4052,6 +4051,9 @@ namespace PoeChatMacro
 
         private void LayoutPages()
         {
+            // Once the redesign's shell exists the legacy geometry below must never run again: the new
+            // page builders re-assign the same fields, and the legacy layout would drag them back.
+            if (shellBuilt) { LayoutShell(); return; }
             if (pageBasic == null) return;
 
             int pw = ClientSize.Width;

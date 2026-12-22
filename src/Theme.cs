@@ -45,6 +45,24 @@ namespace PoeChatMacro
         public Color Accent;
         public Color Success;
 
+        // ---- redesign tokens: docs/REDESIGN.md section 4.1. New code uses ONLY these.
+        // There is one palette; these do not change between Light() and Dark().
+        public Color Ground = Hex("#0C0B0A");     // the only background
+        public Color Well = Hex("#131110");       // recessed: things you type into, list panes
+        public Color Raised = Hex("#1A1713");     // the armed lever, the active segment or chip, a ticked box
+        public Color Line = Hex("#26221C");       // 1 px strokes and dividers
+        public Color LineHi = Hex("#3D362C");     // the stroke of something you can press
+        public Color Ink = Hex("#C8C8C8");        // text: PoE's own Normal-item colour
+        public Color Hi = Hex("#E4E1DA");         // the one row in a list that wants a second look
+        public Color Dim = Hex("#857F74");        // labels, units, the past
+        public Color Faint = Hex("#5C574F");      // disabled, placeholders, time stamps
+        public Color Ledger = Hex("#AA9E82");     // digits only: PoE currency tan
+        public Color LedgerLo = Hex("#87785A");   // channels already visited in the sweep
+        public Color Live = Hex("#F0C896");       // happening right now - never while stopped
+        public Color Await = Hex("#FFFF77");      // a person is waiting for you (PoE Rare yellow)
+        public Color Fault = Hex("#D2693C");      // broken, while it is broken
+        public Color OnLive = Hex("#1B1611");     // text on the lit lever
+
         public static Palette Light()
         {
             return new Palette
@@ -313,6 +331,38 @@ namespace PoeChatMacro
         {
             get { return fontMono ?? (fontMono = new Font(Family(mono), 9.5f, FontStyle.Regular, GraphicsUnit.Point)); }
         }
+
+        // ---- redesign type roles: docs/REDESIGN.md section 4.3. New code uses ONLY these.
+        // FOUNDATION: built from whatever families the resolver found; the theme agent points them at
+        // IBM Plex Sans (body) and Martian Mono (digits) and handles the Medm / SmBld / style-linked Bold names.
+        private static Font fBody, fBodyMedium, fBodySemi, fSmall, fHead, fTab, fEditor, fState;
+        private static Font fStamp, fDigits, fDigitsSmall, fDigitsBold, fParty;
+        /// <summary>9 pt Regular: text in Ink.</summary>
+        public static Font FontBody { get { return fBody ?? (fBody = new Font(Family(body), 9f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        /// <summary>9 pt Medium: labels, and ALL text drawn in Dim or Faint.</summary>
+        public static Font FontBodyMedium { get { return fBodyMedium ?? (fBodyMedium = new Font(Family(bodyMedium), 9f, bodyMediumStyle, GraphicsUnit.Point)); } }
+        /// <summary>9 pt SemiBold: emphasis inside body text, the active segment.</summary>
+        public static Font FontBodySemi { get { return fBodySemi ?? (fBodySemi = new Font(Family(bodySemi), 9f, bodySemiStyle, GraphicsUnit.Point)); } }
+        /// <summary>8 pt Medium: the status bar, key hints, the rail's second row.</summary>
+        public static Font FontSmall { get { return fSmall ?? (fSmall = new Font(Family(bodyMedium), 8f, bodyMediumStyle, GraphicsUnit.Point)); } }
+        /// <summary>9.5 pt SemiBold: section heads, the active tab, the app name.</summary>
+        public static Font FontHead { get { return fHead ?? (fHead = new Font(Family(bodySemi), 9.5f, bodySemiStyle, GraphicsUnit.Point)); } }
+        /// <summary>9.5 pt Medium: inactive tabs.</summary>
+        public static Font FontTab { get { return fTab ?? (fTab = new Font(Family(bodyMedium), 9.5f, bodyMediumStyle, GraphicsUnit.Point)); } }
+        /// <summary>9.5 pt Regular: the advert editor.</summary>
+        public static Font FontEditor { get { return fEditor ?? (fEditor = new Font(Family(body), 9.5f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        /// <summary>10.5 pt SemiBold: the state word in the rail.</summary>
+        public static Font FontState { get { return fState ?? (fState = new Font(Family(bodySemi), 10.5f, bodySemiStyle, GraphicsUnit.Point)); } }
+        /// <summary>8 pt mono Regular: time stamps and literal chat templates.</summary>
+        public static Font FontStamp { get { return fStamp ?? (fStamp = new Font(Family(mono), 8f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        /// <summary>9 pt mono Medium: digits.</summary>
+        public static Font FontDigits { get { return fDigits ?? (fDigits = new Font(Family(mono), 9f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        /// <summary>8 pt mono Medium: small digits (the rail's second row, the status bar).</summary>
+        public static Font FontDigitsSmall { get { return fDigitsSmall ?? (fDigitsSmall = new Font(Family(mono), 8f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        /// <summary>9 pt mono Bold: the questions count.</summary>
+        public static Font FontDigitsBold { get { return fDigitsBold ?? (fDigitsBold = new Font(Family(mono), 9f, FontStyle.Bold, GraphicsUnit.Point)); } }
+        /// <summary>12 pt mono wide Bold: the party fraction in the rail.</summary>
+        public static Font FontParty { get { return fParty ?? (fParty = new Font(Family(mono), 12f, FontStyle.Bold, GraphicsUnit.Point)); } }
 
         public static GraphicsPath RoundRect(Rectangle r, int radius)
         {
