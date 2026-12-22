@@ -59,11 +59,13 @@ Two other Claude sessions work on this code base at the same time.
   `CaptureSettings` and its mirror load, `OnShown`, the control field declarations, `tests/run-tests.cmd`,
   `tests/TestMain.cs`, `tests/WiringTests.cs` (`CaptureRoundTrip`), the csc command in `README.md`.
   A field this redesign stops using stays declared until the final merge.
-- **Encoding.** `.cmd` and `.md` files are saved without a BOM.
+- **Encoding.** `.cmd` and `.md` files are saved without a BOM - except `README.md`, which has carried a
+  UTF-8 BOM since e88f84e and keeps it (GitHub and Notepad read its Russian quotes right that way).
 - **Not ours to edit** (call, never change): `src/GameText.cs`, `model.bin`, `src/GameEyes.cs`,
   `src/Promote.cs`, `src/InviteNotice.cs`, `src/InviteBack.cs`, `src/Stencil.cs`, `src/PartyPanel.cs`,
-  `src/ScreenGrab.cs`, `docs/READER.md`, and in `src/Program.cs` the blocks `HandOver*`, `LoadEyes`,
-  `AfterSwitchToGame`, `PollInvites*`, `PollPanel`, `Calibrate*`.
+  `src/ScreenGrab.cs`, `docs/READER.md`, and - since the split - in `src/MainForm.ScreenParty.cs` the
+  blocks `HandOver*`, `LoadEyes`, `AfterSwitchToGame`, `Calibrate*`, and in `src/MainForm.LogEngine.cs`
+  `PollInvites*` and `PollPanel`.
 - **Three buttons must go through `AfterSwitchToGame`**, never call the work directly — a click activates
   OUR window and the work has to wait for the game to come to the front:
   `Calibrate` -> `AfterSwitchToGame("калибровка", CalibratePanel)`;

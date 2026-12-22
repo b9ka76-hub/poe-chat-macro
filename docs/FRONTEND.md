@@ -36,6 +36,8 @@ disabled. A Settings section taller than its panel scrolls inside that panel wit
 | `src/Bands.cs`, `src/FeedList.cs` | the rail and status bar painting; the decision feed |
 | `src/Kit.cs`, `src/Controls.cs` | the helpers a page uses; the `Shad*` controls |
 | `src/Theme.cs` | the one palette and the fonts — the only place a colour or a `Font` is made |
+| `src/Program.cs` | `MainForm` itself: the window building, the constructor, `FitScreenNote` and `SayScreen` |
+| `src/MainForm.*.cs` | the rest of `partial class MainForm`, split by theme: `.Typing`, `.LogEngine`, `.Telegram`, `.ScreenParty`, `.Settings` |
 
 `lblState`, `lblParty`, `lblFill`, `lblDetail`, `lblHealth` and `inpDecisions` are written by the engine
 and read by the rail, the status bar, the feed and the tests. They are not on screen: do not add them to a
