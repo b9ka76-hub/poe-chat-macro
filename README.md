@@ -1,4 +1,4 @@
-# PoE Chat Macro
+﻿# PoE Chat Macro
 
 Works with **Path of Exile 1 and Path of Exile 2** - the chat commands and the key
 sequence are identical, and the default window filter `Path of Exile` matches both
@@ -102,7 +102,30 @@ git push -f https://github.com/b9ka76-hub/poe-chat-macro.git v1.2.0
 gh release create v1.2.0 <zip> --repo b9ka76-hub/poe-chat-macro -t v1.2.0 -F notes.md
 ```
 
-The zip holds the exe, `fonts/` and `READ-ME-FIRST.txt` and nothing else.
+The zip holds exactly these twelve files and nothing else:
+
+```
+PoEChatMacro.exe
+READ-ME-FIRST.txt
+model.bin
+fonts\IBMPlexSans-Regular.ttf
+fonts\IBMPlexSans-Medium.ttf
+fonts\IBMPlexSans-SemiBold.ttf
+fonts\IBMPlexSans-OFL.txt
+fonts\MartianMono-CnRg.ttf
+fonts\MartianMono-CnMd.ttf
+fonts\MartianMono-CnBd.ttf
+fonts\MartianMono-NrBd.ttf
+fonts\MartianMono-OFL.txt
+```
+
+`model.bin` is what the eyes read with (`docs/READER.md`); without it the app
+says so on the screen line and runs blind. The seven `.ttf` files are every
+font `Theme.Register` loads - it registers every `*.ttf` it finds in `fonts\`,
+so a missing one is a silent fall back to Segoe UI and Consolas. The two
+`-OFL.txt` files are the licences those fonts ship under and have to travel
+with them.
+
 Build it from a staging folder, never by zipping the working tree: the working
 tree holds `poe-chat-macro.json` with the gateway key, and shipping that in a
 release would publish the key and overwrite every user's settings.

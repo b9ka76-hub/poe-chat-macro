@@ -104,7 +104,7 @@ release's checks (`poe-craft\ocr\verify\`):
   line and carries on with its eyes shut.
 - `src\Promote.cs` - decides whether PROMOTE TO LEADER is under a given point
   and whether the game then said the leader changed. It reads; it never clicks.
-- `src\Program.cs` - `HandOver` / `HandOverWorker` carry out a point that
+- `src\MainForm.ScreenParty.cs` - `HandOver` / `HandOverWorker` carry out a point that
   `Promote.Aim` returned, then `CheckHandover` reads the notices.
 
 ## Geometry, measured on the owner's own frames (1920x1080)
