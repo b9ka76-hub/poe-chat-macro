@@ -15,6 +15,9 @@ using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
+    /// <summary>A glyph a ShadButton draws before its caption (or alone when the caption is empty).</summary>
+    internal enum ButtonGlyph { None, Play, Stop, ChevronUp, ChevronDown }
+
     internal enum KitButton
     {
         Quiet,   // the default: no fill, 1 px LineHi stroke, Ink Medium caption

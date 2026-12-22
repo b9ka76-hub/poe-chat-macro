@@ -43,6 +43,14 @@ namespace PoeChatMacro
     internal sealed class ShadButton : Control
     {
         public ShadVariant Variant = ShadVariant.Primary;
+        // ---- redesign (docs/REDESIGN.md section 9). Variant meaning from here on:
+        //   Outline = quiet, Ghost = text, Secondary = the lever, Primary = the LIT lever (Live), Destructive = quiet.
+        /// <summary>Drawn before the caption: Play / Stop on the rail, a chevron on the collapse button.</summary>
+        public ButtonGlyph Glyph = ButtonGlyph.None;
+        /// <summary>A hotkey hint drawn after the caption in a smaller face ("F8"); "" = none.</summary>
+        public string Hint = "";
+        /// <summary>Caption colour override; Color.Empty = the variant's own colour.</summary>
+        public Color TextColor = Color.Empty;
         public int Radius = Theme.RadiusLg;
 
         private bool hover;
