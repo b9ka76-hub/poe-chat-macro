@@ -22,6 +22,7 @@ namespace PoeChatMacro
             SummaryPrivacy();
             DueDays();
             Pictures();
+            ThreeDays();
         }
 
         private static string Temp()
@@ -270,6 +271,215 @@ namespace PoeChatMacro
             }
             TestKit.Eq(entries, 2, "the archive holds that day's two pictures and not the next day's");
             try { Directory.Delete(dir, true); } catch (Exception) { }
+        }
+
+        // "Upload log" sends the last UploadDays days, not only today. The
+        // fixture: D-3 lies outside the window, D-1 kept no journal, D+1 is a
+        // clock that ran ahead; none of them may leak into the upload.
+        private static void ThreeDays()
+        {
+            TestKit.Suite("Journal: the last three days in one upload");
+
+            TestKit.Eq(Journal.UploadDays, 3, "the upload covers three days, today included");
+
+            string root = Temp();
+            string dir = Path.Combine(root, "logs");
+            Journal.Append(dir, Day.AddDays(-3), Journal.Invite, "sent to=Ada outside-the-window");
+            Journal.Append(dir, Day.AddDays(-2), Journal.Invite, "sent to=Bo");
+            Journal.Append(dir, Day.AddDays(-2), Journal.Chat, "from=Bo text=привет | как дела");
+            Journal.Append(dir, Day.AddDays(-2), Journal.Invite, "sent to=Cy");
+            Journal.Append(dir, Day, Journal.Invite, "sent to=Di");
+            Journal.Append(dir, Day.AddDays(1), Journal.Invite, "sent to=Ed clock-ran-ahead");
+
+            DateTime[] days = Journal.RecentDays(dir, Day, Journal.UploadDays);
+            TestKit.Eq(Dates(days), "2026-12-20,2026-12-22", "the days that kept a journal, oldest first; D-1 and D-3 left out");
+            TestKit.Ok(days.Length == 2 && days[0] == Day.Date.AddDays(-2) && days[1] == Day.Date, "as dates, at midnight");
+            TestKit.Eq(Journal.DaySpan(days), "2026-12-20 - 2026-12-22", "the span names the first and the last day");
+            TestKit.Eq(Journal.DaySpan(new DateTime[] { Day }), "2026-12-22", "one day is one date");
+
+            JoinedDays(root, dir, days);
+            JoinGuards(root, dir, days);
+            HeldDay(root, dir, days);
+            try { Directory.Delete(root, true); } catch (Exception) { }
+
+            NoDays();
+            DaysOfPictures();
+        }
+
+        // The joined file: each day under its header, its lines byte for byte.
+        private static void JoinedDays(string root, string dir, DateTime[] days)
+        {
+            DateTime d = Day.Date;
+            string err;
+            string joined = Journal.JoinDays(dir, days, Path.Combine(root, "up"), out err);
+            TestKit.Eq(err, "", "two days join without an error");
+            TestKit.Eq(joined, Path.Combine(Path.Combine(root, "up"), "journal-2026-12-20_2026-12-22.txt"),
+                "one file, in the folder it was given, named after the first and the last day");
+            byte[] want = Cat(Ascii("==== 2026-12-20 ====\r\n"), File.ReadAllBytes(Journal.FileFor(dir, d.AddDays(-2))),
+                              Ascii("==== 2026-12-22 ====\r\n"), File.ReadAllBytes(Journal.FileFor(dir, d)));
+            byte[] got = BytesOf(joined);
+            TestKit.Ok(Same(got, want), "each day under its header, oldest first, its lines byte for byte (CRLF, no BOM)");
+            string text = System.Text.Encoding.UTF8.GetString(got);
+            TestKit.Ok(text.IndexOf("outside-the-window", StringComparison.Ordinal) < 0, "nothing of the day before the window");
+            TestKit.Ok(text.IndexOf("clock-ran-ahead", StringComparison.Ordinal) < 0, "nothing of a day after today");
+
+            TestKit.Ok(Journal.Summarize(LinesOf(joined)).Contains("Приглашений отправлено: 3"),
+                "the summary of the joined file counts both days (2 + 1)");
+            TestKit.Eq(Journal.Summarize(new string[] { "==== 2026-12-22 ====" }), Journal.Summarize(new string[0]),
+                "a day's header is not an event: alone it reads as an empty day");
+
+            string again = Journal.JoinDays(dir, new DateTime[] { d, d.AddDays(-2), Day }, Path.Combine(root, "again"), out err);
+            TestKit.Ok(Same(BytesOf(again), want), "days out of order or twice over join the same way");
+            string gap = Journal.JoinDays(dir, new DateTime[] { d.AddDays(-2), d.AddDays(-1), d }, Path.Combine(root, "gap"), out err);
+            TestKit.Ok(err == "" && Same(BytesOf(gap), want), "a day asked for without a journal gets no header");
+            string one = Journal.JoinDays(dir, new DateTime[] { Day }, Path.Combine(root, "one"), out err);
+            TestKit.Eq(Path.GetFileName(one), "journal-2026-12-22.txt", "one day is named after that day");
+            TestKit.Ok(Same(BytesOf(one), Cat(Ascii("==== 2026-12-22 ====\r\n"), File.ReadAllBytes(Journal.FileFor(dir, d)))),
+                "one day: its header, then its lines");
+        }
+
+        // What JoinDays refuses, and what it says when there is nothing to join.
+        private static void JoinGuards(string root, string dir, DateTime[] days)
+        {
+            DateTime d = Day.Date;
+            string err;
+            string nothing = Journal.JoinDays(dir, new DateTime[] { d.AddDays(-1) }, Path.Combine(root, "nothing"), out err);
+            TestKit.Ok(nothing == "" && err == "", "only a day without a journal: no file and no error");
+
+            byte[] before = File.ReadAllBytes(Journal.FileFor(dir, d));
+            string over = Journal.JoinDays(dir, new DateTime[] { d }, dir, out err);
+            TestKit.Ok(over == "" && err.Length > 0, "one day joined into the journal folder would write over its own source: refused");
+            TestKit.Ok(Same(File.ReadAllBytes(Journal.FileFor(dir, d)), before), "and that day's journal is untouched");
+
+            string noOut = Journal.JoinDays(dir, days, "", out err);
+            TestKit.Ok(noOut == "" && err.Length > 0, "no folder to write into: an error, not the working directory");
+        }
+
+        // Today's file held by a writer that lets others read, the way
+        // File.AppendAllText holds it. A reader that does not share writing
+        // (File.ReadAllBytes) fails on such a file.
+        private static void HeldDay(string root, string dir, DateTime[] days)
+        {
+            string err = "";
+            string joined = "";
+            using (var w = new FileStream(Journal.FileFor(dir, Day), FileMode.Append, FileAccess.Write, FileShare.Read))
+            {
+                byte[] line = System.Text.Encoding.UTF8.GetBytes(
+                    Journal.Line(Day.AddMinutes(2), Journal.Invite, "sent to=Fa while-held") + "\r\n");
+                w.Write(line, 0, line.Length);
+                w.Flush();
+                joined = Journal.JoinDays(dir, days, Path.Combine(root, "held"), out err);
+            }
+            TestKit.Eq(err, "", "a day's file held open for writing: no error");
+            TestKit.Ok(System.Text.Encoding.UTF8.GetString(BytesOf(joined)).Contains("while-held"),
+                "it is still read, to the last line written");
+        }
+
+        // No journal at all: nothing to send, and no error.
+        private static void NoDays()
+        {
+            string root = Temp();
+            string empty = Path.Combine(root, "logs");
+            Directory.CreateDirectory(empty);
+            string err;
+            DateTime[] none = Journal.RecentDays(empty, Day, Journal.UploadDays);
+            TestKit.Eq(none.Length, 0, "an empty folder: no days");
+            TestKit.Eq(Journal.RecentDays(Path.Combine(root, "missing"), Day, Journal.UploadDays).Length, 0, "a missing folder: no days");
+            TestKit.Eq(Journal.RecentDays(null, Day, Journal.UploadDays).Length, 0, "no folder at all: no days");
+            string joined = Journal.JoinDays(empty, none, Path.Combine(root, "up"), out err);
+            TestKit.Ok(joined == "" && err == "", "no days: no file and no error");
+            string nul = Journal.JoinDays(empty, null, Path.Combine(root, "up"), out err);
+            TestKit.Ok(nul == "" && err == "", "null days: the same");
+            string zip = Journal.ZipShots(empty, none, out err);
+            TestKit.Ok(zip == "" && err == "", "no days: no archive and no error");
+            TestKit.Eq(Journal.DaySpan(none), "", "no days: no span");
+            try { Directory.Delete(root, true); } catch (Exception) { }
+        }
+
+        // The pictures of the days asked for, in one archive.
+        private static void DaysOfPictures()
+        {
+            string dir = Temp();
+            string shots = Journal.ShotDir(dir);
+            Directory.CreateDirectory(shots);
+            DateTime[] taken = { Day.AddDays(-3), Day.AddDays(-2), Day.AddDays(-1), Day, Day.AddMinutes(5), Day.AddDays(1) };
+            for (int i = 0; i < taken.Length; i++)
+                File.WriteAllBytes(Path.Combine(shots, Journal.ShotName(taken[i])), new byte[] { (byte)i });
+
+            DateTime d = Day.Date;
+            string err;
+            string zip = Journal.ZipShots(dir, new DateTime[] { d.AddDays(-2), d.AddDays(-1), d }, out err);
+            TestKit.Eq(err, "", "three days of pictures: no error");
+            TestKit.Eq(Path.GetFileName(zip), "shots-2026-12-20_2026-12-22.zip", "the archive is named after the first and the last day");
+            TestKit.Eq(EntriesOf(zip), Names(taken[1], taken[2], taken[3], taken[4]),
+                "it holds the pictures of D-2 to D, none of D-3 or D+1");
+
+            string one = Journal.ZipShots(dir, new DateTime[] { Day }, out err);
+            TestKit.Eq(Path.GetFileName(one), "shots-2026-12-22.zip", "one day: named as the one-day ZipShots names it");
+            TestKit.Eq(EntriesOf(one), Names(taken[3], taken[4]), "one day: that day's two pictures");
+            string bare = Journal.ZipShots(dir, new DateTime[] { d.AddDays(-5) }, out err);
+            TestKit.Ok(bare == "" && err == "", "days that kept no pictures: no archive and no error");
+            try { Directory.Delete(dir, true); } catch (Exception) { }
+        }
+
+        private static string Dates(DateTime[] days)
+        {
+            if (days == null) return "null";
+            var parts = new List<string>();
+            foreach (DateTime x in days) parts.Add(x.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            return string.Join(",", parts.ToArray());
+        }
+
+        private static byte[] Ascii(string s)
+        {
+            return System.Text.Encoding.ASCII.GetBytes(s);
+        }
+
+        private static byte[] Cat(params byte[][] parts)
+        {
+            using (var ms = new MemoryStream())
+            {
+                foreach (byte[] p in parts) ms.Write(p, 0, p.Length);
+                return ms.ToArray();
+            }
+        }
+
+        private static bool Same(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        // The file's bytes; none when there is no file ("" included).
+        private static byte[] BytesOf(string path)
+        {
+            return !string.IsNullOrEmpty(path) && File.Exists(path) ? File.ReadAllBytes(path) : new byte[0];
+        }
+
+        private static string[] LinesOf(string path)
+        {
+            return !string.IsNullOrEmpty(path) && File.Exists(path) ? File.ReadAllLines(path) : new string[0];
+        }
+
+        // The archive's entry names, sorted and joined; "" when there is none.
+        private static string EntriesOf(string zip)
+        {
+            if (string.IsNullOrEmpty(zip) || !File.Exists(zip)) return "";
+            var names = new List<string>();
+            using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+                foreach (var e in z.Entries) names.Add(e.FullName);
+            names.Sort(StringComparer.Ordinal);
+            return string.Join("|", names.ToArray());
+        }
+
+        private static string Names(params DateTime[] taken)
+        {
+            var names = new List<string>();
+            foreach (DateTime t in taken) names.Add(Journal.ShotName(t));
+            names.Sort(StringComparer.Ordinal);
+            return string.Join("|", names.ToArray());
         }
     }
 }
