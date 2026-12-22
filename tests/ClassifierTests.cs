@@ -17,6 +17,7 @@ namespace PoeChatMacro
 
         public static void RunAll()
         {
+            PaddingSurvivesASave();
             TestKit.Suite("Classifier");
 
             // --- BUY: how buyers actually write (17 measured phrases) -------
@@ -195,5 +196,27 @@ namespace PoeChatMacro
             TestKit.Eq(Classifier.ByWords("я").Label, ChatLabel.Buy, "'я' alone is a request");
             TestKit.Eq(Classifier.ByWords("да").Label, ChatLabel.Buy, "'да' alone is a request");
         }
+        // A save used to strip the space off " ур" and the level topic then
+        // matched inside "дурак": the program answered "да, с любого уровня"
+        // to an insult. Found in the owner's own live profile, 2026-12-22.
+        public static void PaddingSurvivesASave()
+        {
+            TestKit.Suite("Vocabulary: a space at the edge is part of the word");
+
+            string[] kept = Vocabulary.Clean(new string[] { " \u0443\u0440", "\u0443\u0440.", "  ", "\u043b\u0432\u043b " });
+            TestKit.Eq(kept.Length, 3, "blank entries go, the rest stay");
+            TestKit.Eq(kept[0], " \u0443\u0440", "the leading space survives the clean");
+            TestKit.Eq(kept[2], "\u043b\u0432\u043b ", "and so does a trailing one on a short fragment");
+
+            // The whole point, through the real classifier: a vocabulary
+            // that has been through a save must not answer an insult with
+            // the level line.
+            Vocabulary saved = Vocabulary.Default().Copy().Repaired();
+            TestKit.Ok(Classifier.ByWords(saved, null, "\u0442\u044b \u0434\u0443\u0440\u0430\u043a?").Topic != "level",
+                "\"\u0442\u044b \u0434\u0443\u0440\u0430\u043a?\" is not a question about the level");
+            TestKit.Eq(Classifier.ByWords(saved, null, "\u043a\u0430\u043a\u043e\u0439 \u0443\u0440 \u043d\u0443\u0436\u0435\u043d?").Topic, "level",
+                "while a real level question still lands");
+        }
+
     }
 }

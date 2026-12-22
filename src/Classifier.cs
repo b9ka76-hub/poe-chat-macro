@@ -292,6 +292,10 @@ namespace PoeChatMacro
 
         // Entries are trimmed and emptied-out ones dropped: a blank line in a
         // text box would otherwise match every message ever written.
+        // A fragment this short matches inside too many ordinary words to be
+        // used bare, so a space written at its edge is kept as part of it.
+        public const int ShortPart = 3;
+
         public static string[] Clean(string[] xs)
         {
             if (xs == null) return new string[0];
@@ -299,8 +303,26 @@ namespace PoeChatMacro
             for (int i = 0; i < xs.Length; i++)
             {
                 if (xs[i] == null) continue;
-                string s = xs[i].Trim().ToLowerInvariant();
+                // A space at either end is MEANINGFUL, not stray: " ур" is
+                // written that way so it matches "какой ур" and not "дурак".
+                // Trimming it away turned the level topic into a trap - the
+                // program answered "да, с любого уровня" to "ты дурак?" - and
+                // it did so only AFTER a save, because the defaults in code
+                // keep the space and this is what the save path did to them.
+                string raw = xs[i].ToLowerInvariant();
+                bool padLeft = raw.Length > 0 && char.IsWhiteSpace(raw[0]);
+                bool padRight = raw.Length > 0 && char.IsWhiteSpace(raw[raw.Length - 1]);
+                string s = raw.Trim();
                 if (s.Length == 0) continue;
+                // Only on a SHORT fragment, where the space is the whole point
+                // and not a slip of the keyboard. A long word loses its padding
+                // as it always has, so somebody typing "  пати  " still gets
+                // "пати"; but " ур" keeps its space and stays out of "дурак".
+                if (s.Length <= ShortPart)
+                {
+                    if (padLeft) s = " " + s;
+                    if (padRight) s = s + " ";
+                }
                 if (keep.Contains(s)) continue;
                 keep.Add(s);
             }
