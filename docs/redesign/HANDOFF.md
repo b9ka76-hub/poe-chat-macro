@@ -29,7 +29,7 @@ All worktrees are clean. None may be deleted without the owner's word; the `rd/*
 - Bugs fixed on the way: Lock during a run re-enabled Start; "no admin" painted like "admin"; the Invites heading
   covered by its own badge; the counters label too narrow; the active macro version painted as the lit lever.
 - Proof: both suites green through `tools\quiet` after merging `feat/remote-pc-s1` @ e88f84e
-  (macro 7/0/0, invite 4728/0/2, skips = the absent `samples\seller-hansken.txt` fixture, as in the baseline);
+  (macro 7/0/0, invite 4728/0/2, skips = the absent `samples\seller-session.txt` fixture, as in the baseline);
   renders of the real form in `C:\Users\user\Desktop\projects\poe-redesign\after\`.
 
 ### Why the invite suite has fewer checks than before

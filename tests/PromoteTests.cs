@@ -193,13 +193,13 @@ namespace PoeChatMacro
 
         private static void TheAccountIsTheKey()
         {
-            TestKit.Eq(Promote.Bare("(Hansken1#7674)"), "Hansken1#7674", "скобки аккаунта снимаются");
-            TestKit.Eq(Promote.Bare("Hansken1#7674"), "Hansken1#7674", "и без скобок ничего не ломается");
+            TestKit.Eq(Promote.Bare("(Varnhol1#7674)"), "Varnhol1#7674", "скобки аккаунта снимаются");
+            TestKit.Eq(Promote.Bare("Varnhol1#7674"), "Varnhol1#7674", "и без скобок ничего не ломается");
             TestKit.Eq(Promote.Bare(null), null, "и пустое остаётся пустым");
-            TestKit.Ok(Promote.SameAccount("Hansken1#7674", "Hansken1#7674"), "полный аккаунт совпадает");
-            TestKit.Ok(Promote.SameAccount("Hansken1#7674", "hansken1"), "и часть до решётки тоже");
-            TestKit.Ok(!Promote.SameAccount("Hansken1#7674", "Hansken"), "а похожая - нет");
-            TestKit.Ok(!Promote.SameAccount("Hansken1#7674", "7674"), "и часть после решётки - нет");
+            TestKit.Ok(Promote.SameAccount("Varnhol1#7674", "Varnhol1#7674"), "полный аккаунт совпадает");
+            TestKit.Ok(Promote.SameAccount("Varnhol1#7674", "varnhol1"), "и часть до решётки тоже");
+            TestKit.Ok(!Promote.SameAccount("Varnhol1#7674", "Varnhol"), "а похожая - нет");
+            TestKit.Ok(!Promote.SameAccount("Varnhol1#7674", "7674"), "и часть после решётки - нет");
             TestKit.Ok(!Promote.SameAccount(null, "x"), "нечего сравнивать - не совпало");
         }
 

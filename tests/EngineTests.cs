@@ -82,11 +82,11 @@ namespace PoeChatMacro
         private static void OneBuyOneInvite()
         {
             InviteEngine e = New(Cfg());
-            List<InviteAction> acts = Say(e, "@From Shama__: го");
+            List<InviteAction> acts = Say(e, "@From Taleron: го");
             TestKit.Eq(acts.Count, 1, "a buy whisper produces exactly one action");
             TestKit.Eq(acts[0].Kind, ActionKind.Invite, "and that action is an invite");
-            TestKit.Eq(acts[0].Name, "Shama__", "the name comes from the log, never retyped");
-            TestKit.Eq(acts[0].Text, "/invite Shama__", "the chat line is built directly");
+            TestKit.Eq(acts[0].Name, "Taleron", "the name comes from the log, never retyped");
+            TestKit.Eq(acts[0].Text, "/invite Taleron", "the chat line is built directly");
             TestKit.Eq(e.InvitesSent, 1, "one invite counted");
         }
 
@@ -166,12 +166,12 @@ namespace PoeChatMacro
         private static void ArrivalsGateNothing()
         {
             InviteEngine e = New(Cfg());
-            Say(e, "@From Shama__: го");
-            Say(e, ": Shama__ has joined the area.");
+            Say(e, "@From Taleron: го");
+            Say(e, ": Taleron has joined the area.");
             TestKit.Eq(e.Arrived, 1, "an invited player arriving is counted");
             TestKit.Eq(e.InvitesSent, 1, "the invite counter is untouched by an arrival");
 
-            Say(e, ": Shama__ has joined the area.");
+            Say(e, ": Taleron has joined the area.");
             TestKit.Eq(e.Arrived, 1, "the duplicate join line in the sample counts once");
 
             Say(e, ": Прохожий has joined the area.");
@@ -195,7 +195,7 @@ namespace PoeChatMacro
         {
             InviteConfig cfg = Cfg();
             InviteEngine e = New(cfg);
-            List<InviteAction> acts = Say(e, "@From Zonnicc: 44 уровнем можно идти?");
+            List<InviteAction> acts = Say(e, "@From Quibbly: 44 уровнем можно идти?");
             TestKit.Eq(acts.Count, 1, "a question produces one action");
             TestKit.Eq(acts[0].Kind, ActionKind.Say, "which is an answer, not an invite");
             TestKit.Eq(acts[0].Text, cfg.Answer("level", true), "the owner's own level answer");
@@ -213,8 +213,8 @@ namespace PoeChatMacro
         {
             InviteConfig cfg = Cfg();
             InviteEngine e = New(cfg);
-            Say(e, "@From Zonnicc: 44 уровнем можно идти?");
-            List<InviteAction> again = Say(e, "@From Zonnicc: на 21 лвл можно?");
+            Say(e, "@From Quibbly: 44 уровнем можно идти?");
+            List<InviteAction> again = Say(e, "@From Quibbly: на 21 лвл можно?");
             TestKit.Eq(again.Count, 0, "the same topic is answered to the same person only once");
 
             List<InviteAction> en = Say(e, "@From Trevor: can i come at level 44?");
@@ -250,7 +250,7 @@ namespace PoeChatMacro
             InviteConfig cfg = Cfg();
             cfg.Ignore.Add("Troll");
             InviteEngine e = New(cfg);
-            TestKit.Eq(Say(e, "@From lowuszka: спс").Count, 0, "thanks produces nothing");
+            TestKit.Eq(Say(e, "@From vendrika: спс").Count, 0, "thanks produces nothing");
             TestKit.Eq(Say(e, "@From K: за 2 дивана возьмешь?").Count, 0, "haggling produces nothing");
             TestKit.Eq(Say(e, "@From Rude: иди спать сучара").Count, 0, "junk produces nothing");
             TestKit.Eq(Say(e, "@From Troll: +").Count, 0, "the ignore list wins over a buy signal");
@@ -283,7 +283,7 @@ namespace PoeChatMacro
                 DirectoryInfo d = new DirectoryInfo(roots[i]);
                 for (int up = 0; up < 6 && d != null; up++)
                 {
-                    string cand = Path.Combine(d.FullName, "samples\\seller-hansken.txt");
+                    string cand = Path.Combine(d.FullName, "samples\\seller-session.txt");
                     if (File.Exists(cand)) return cand;
                     d = d.Parent;
                 }
@@ -296,7 +296,7 @@ namespace PoeChatMacro
             string path = FindFixture();
             if (path == null)
             {
-                TestKit.Skip("replay samples/seller-hansken.txt", "fixture absent (samples/ is git-ignored)");
+                TestKit.Skip("replay samples/seller-session.txt", "fixture absent (samples/ is git-ignored)");
                 return;
             }
 

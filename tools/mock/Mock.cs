@@ -526,7 +526,7 @@ static class Mock
         int feedH = 9 * 18 + 12;
         Round(PadX, y, right - PadX, feedH, Rad, Well);
         int ry = y + 6;
-        FeedRow(ry, "21:02:10", "Shama__", false, "«го»", "приглашён", "1/5", Ink); ry += 18;
+        FeedRow(ry, "21:02:10", "Taleron", false, "«го»", "приглашён", "1/5", Ink); ry += 18;
         FeedRow(ry, "21:02:41", "Asker", false, "«can i pay after?»", "нужен ответ", null, Hi); ry += 18;
         FeedRow(ry, "21:03:05", "Kaelan_RU", false, "«сколько по времени?»", "ответил, ru", null, Ink); ry += 18;
         FeedRow(ry, "21:03:30", "Buyer5", false, "«+»", "приглашён", "2/5", Ink); ry += 18;

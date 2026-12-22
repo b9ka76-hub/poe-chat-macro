@@ -441,7 +441,7 @@ namespace PoeChatMacro
     }
 
     // Offline, deterministic classification over the phrases measured in
-    // samples/seller-hansken.txt. Ordered rules, first match wins:
+    // samples/seller-session.txt. Ordered rules, first match wins:
     // thanks, junk, haggle, question, buy. Anything unmatched is Junk, so
     // silence is the default - missing a buyer costs less than talking to a
     // stranger.

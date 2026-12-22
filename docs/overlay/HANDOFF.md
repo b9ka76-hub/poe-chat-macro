@@ -34,7 +34,7 @@ the assembler merges.
 | `92ea483` | Core: `OverlayForm` (non-activating, hit zones, placement ban) and `OverlayShield` (hide around the program's own grabs and clicks) | OverlayWindowTests |
 
 **Ф1 is complete at `4fa963e`**: full run green, 6,238 PASS / 0 FAIL / 2 SKIP (the two SKIPs are the
-replay of `samples/seller-hansken.txt`, absent in a worktree), on top of `feat/remote-pc-s1` at `c4bf699`.
+replay of `samples/seller-session.txt`, absent in a worktree), on top of `feat/remote-pc-s1` at `c4bf699`.
 The four cores are pure code with tests, NOT wired into `MainForm`. Last full run at `92ea483`: 6,775
 PASS / 0 FAIL / 2 SKIP; the run before it failed twice in a Telegram test on a busy local port
 (127.0.0.1:8784 / 8786 — another window's tests in parallel); the rerun was green.
