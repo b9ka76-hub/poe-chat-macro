@@ -15,6 +15,80 @@ namespace PoeChatMacro
         public double TookSec;    // negative when there is nothing to measure
     }
 
+    // The same decision with its fields kept apart, next to the line they were
+    // formatted into. Add builds one per line, so Entries[i] is Lines[i], under
+    // the same cap. The feed paints its columns from these; the line itself,
+    // the file and every test that reads them are untouched. Immutable: the UI
+    // reads a snapshot outside the lock.
+    internal sealed class DecisionEntry
+    {
+        public const string GameLabel = "GAME";      // LogGameSaid: the game, the screen, Telegram
+
+        public readonly DateTime When;
+        public readonly double GapSec;     // since the previous decision; negative for the first one
+        public readonly double TookSec;    // negative when there is nothing to measure
+        public readonly bool Gateway;      // true: the model answered (gw); false: the word list (wl)
+        public readonly bool Failed;       // the model was asked and could not answer
+        public readonly string Label;      // BUY, QUESTION:LEVEL ... or GAME
+        public readonly string Name;       // the player; empty on a GAME row
+        public readonly string Whisper;    // what he wrote; on a GAME row the source: "screen", "telegram" ...
+        public readonly string Action;     // exactly as Add got it, a context marker included
+        public readonly int Context;       // K of a trailing " [+K ctx]", 0 when there is none
+        public readonly string Line;       // the formatted line, byte for byte what Lines holds
+
+        public DecisionEntry(DateTime when, double gapSec, double tookSec, bool gateway, bool failed,
+                             string label, string name, string whisper, string action, string line)
+        {
+            When = when;
+            GapSec = gapSec;
+            TookSec = tookSec;
+            Gateway = gateway;
+            Failed = failed;
+            Label = label ?? "";
+            Name = name ?? "";
+            Whisper = whisper ?? "";
+            Action = action ?? "";
+            Context = ContextOf(Action);
+            Line = line ?? "";
+        }
+
+        public bool Game { get { return Label == GameLabel; } }
+
+        // LogDecision appends " [+K ctx]" when a decision read K earlier
+        // whispers with this one. Anything else that merely looks like it is
+        // left alone.
+        private const string CtxOpen = " [+";
+        private const string CtxClose = " ctx]";
+
+        public static int ContextOf(string action)
+        {
+            int k;
+            return ContextAt(action, out k) >= 0 ? k : 0;
+        }
+
+        public static string WithoutContext(string action)
+        {
+            int k;
+            int at = ContextAt(action, out k);
+            return at >= 0 ? action.Substring(0, at) : (action ?? "");
+        }
+
+        // Where the marker starts, or -1 when the action does not end in one.
+        private static int ContextAt(string action, out int k)
+        {
+            k = 0;
+            if (string.IsNullOrEmpty(action) || !action.EndsWith(CtxClose, StringComparison.Ordinal)) return -1;
+            int at = action.LastIndexOf(CtxOpen, StringComparison.Ordinal);
+            if (at < 0) return -1;
+            int from = at + CtxOpen.Length;
+            int to = action.Length - CtxClose.Length;
+            if (to <= from) return -1;
+            if (!int.TryParse(action.Substring(from, to - from), NumberStyles.None,
+                              CultureInfo.InvariantCulture, out k)) { k = 0; return -1; }
+            return at;
+        }
+    }
+
     // A rolling log of what the classifier decided, newest line last. The owner
     // watches this while he spams: a silent fallback to the word list is the
     // thing it exists to make loud.
@@ -27,6 +101,7 @@ namespace PoeChatMacro
         private readonly object _gate = new object();
         private readonly List<string> _lines = new List<string>();
         private readonly List<Decision> _stats = new List<Decision>();
+        private readonly List<DecisionEntry> _entries = new List<DecisionEntry>();
         private DateTime _last;
         private bool _hasLast;
 
@@ -51,9 +126,13 @@ namespace PoeChatMacro
                 d.TookSec = tookSec;
                 _stats.Add(d);
 
+                _entries.Add(new DecisionEntry(when, gap, tookSec, gateway, failed,
+                                               label, name, whisper, action, line));
+
                 // Cap in memory: the oldest line goes, the newest stays visible.
                 while (_lines.Count > MaxEntries) _lines.RemoveAt(0);
                 while (_stats.Count > MaxEntries) _stats.RemoveAt(0);
+                while (_entries.Count > MaxEntries) _entries.RemoveAt(0);
 
                 return line;
             }
@@ -62,6 +141,13 @@ namespace PoeChatMacro
         public string[] Lines
         {
             get { lock (_gate) { return _lines.ToArray(); } }
+        }
+
+        // The same decisions as Lines, field by field, oldest first: index i
+        // here is index i there. A copy, so the UI can read it outside the lock.
+        public DecisionEntry[] Entries
+        {
+            get { lock (_gate) { return _entries.ToArray(); } }
         }
 
         public string Text
@@ -104,6 +190,7 @@ namespace PoeChatMacro
             {
                 _lines.Clear();
                 _stats.Clear();
+                _entries.Clear();
                 _hasLast = false;
             }
         }
@@ -197,6 +284,12 @@ namespace PoeChatMacro
                 sb.Append(c);
             }
             return sb.ToString();
+        }
+
+        // The same one-line cleaning, for the feed's columns.
+        public static string OneLine(string s)
+        {
+            return Clean(s);
         }
 
         private static string Pad(string s, int width)
