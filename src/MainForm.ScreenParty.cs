@@ -210,6 +210,12 @@ namespace PoeChatMacro
                     J(Journal.Invite, "refused back: " + name + " is on the ignore list");
                     return true;
                 }
+
+                // The engine did not choose him, so it would take his arrival
+                // for a stranger's and his later "+" for a fresh request. Told
+                // here, under the same lock and before the line is queued, his
+                // walking in counts as the arrival it is.
+                if (engine != null) engine.InvitedBack(name);
             }
 
             PostChatLine("/invite " + name);
