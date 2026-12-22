@@ -1,0 +1,224 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace PoeChatMacro
+{
+    internal sealed partial class MainForm : Form
+    {
+        private void SaveProfile()
+        {
+            string name = ProfileStore.Sanitise(inpProfileName.Text);
+            if (name.Length == 0) name = ProfileStore.Sanitise(selProfile.SelectedItem);
+            if (name.Length == 0)
+            {
+                UpdateStatus("Type a profile name first.");
+                return;
+            }
+            try
+            {
+                currentProfile = name;
+                ProfileStore.Save(name, CaptureSettings());
+                RefreshProfiles();
+                UpdateStatus("Profile \"" + name + "\" saved.");
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "could not save profile: " + ex.Message);
+                UpdateStatus("Could not save profile: " + ex.Message);
+            }
+        }
+
+        private void DeleteProfile()
+        {
+            string name = ProfileStore.Sanitise(selProfile.SelectedItem);
+            if (name.Length == 0) name = ProfileStore.Sanitise(inpProfileName.Text);
+            if (name.Length == 0 || !ProfileStore.Exists(name))
+            {
+                UpdateStatus("Pick an existing profile to delete.");
+                return;
+            }
+            if (MessageBox.Show("Delete profile \"" + name + "\"?", "PoE Chat Macro",
+                                MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            try
+            {
+                ProfileStore.Delete(name);
+                if (string.Equals(currentProfile, name, StringComparison.OrdinalIgnoreCase)) currentProfile = "";
+                RefreshProfiles();
+                UpdateStatus("Profile \"" + name + "\" deleted.");
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "could not delete profile: " + ex.Message);
+                UpdateStatus("Could not delete profile: " + ex.Message);
+            }
+        }
+
+        private void SaveQuietly()
+        {
+            try { CaptureSettings().Save(); }
+            catch (Exception ex) { J(Journal.Error, "settings not saved: " + ex.Message); }
+        }
+
+        // Settings -> live state, including the one value the classifier reads
+        // from a static. Called by BuildUi, so the ctor, a theme switch and a
+        // profile load all go through it.
+        private void AdoptInviteSettings(Settings cfg)
+        {
+            if (cfg == null) return;
+            cfg.NormaliseInvite();
+            inviteOn = cfg.InviteOn;
+            if (!inviteOn && !feedWanted && watcherRunning) StopWatcher(null);   // nobody is left who wants the log
+            inviteSlots = cfg.InviteSlots;
+            onlyGameFull = cfg.InviteOnlyGameFull;
+            // The two message ids belong to one bot and one chat. A profile
+            // saved on another evening carries ids that may point at nothing,
+            // or at somebody else's chat - so they are only adopted when the
+            // bot or the chat actually changes, or when there is nothing live
+            // to keep.
+            bool sameChat = string.Equals(tgToken ?? "", cfg.TgToken ?? "", StringComparison.Ordinal)
+                         && string.Equals(tgChat ?? "", cfg.TgChat ?? "", StringComparison.Ordinal);
+            tgOn = cfg.TgOn;
+            tgDaily = cfg.TgDaily;
+            tgQuestions = cfg.TgQuestions;
+            tgSummaryDay = cfg.TgSummaryDay == null ? "" : cfg.TgSummaryDay;
+            tgToken = cfg.TgToken;
+            tgChat = cfg.TgChat;
+            if (!sameChat || (tgStatusId == 0 && tgFullId == 0))
+            {
+                tgStatusId = cfg.TgStatusId;
+                tgFullId = cfg.TgFullId;
+            }
+            screenOn = cfg.ScreenOn;
+            resumeOnLeave = cfg.ResumeOnLeave;
+            inviteBackOn = cfg.InviteBackOn;
+            promoteOn = cfg.PromoteOn;
+            runnerNick = cfg.RunnerNick == null ? "" : cfg.RunnerNick;
+            promoteDy = cfg.PromoteOffsetKnown ? cfg.PromoteDy : Promote.Unknown;
+            socialKey = cfg.SocialKey == null ? "" : cfg.SocialKey;
+            stencilNotice = cfg.StencilNotice == null ? "" : cfg.StencilNotice;
+            PanelShape shape = new PanelShape();
+            shape.Y0 = cfg.ScreenY0;
+            shape.Pitch = cfg.ScreenPitch;
+            shape.X0 = cfg.ScreenX0;
+            shape.X1 = cfg.ScreenX1;
+            shape.Edge = cfg.ScreenEdge;
+            SetPanel(shape);
+            gameLogPath = cfg.GameLogPath;
+            characterName = cfg.CharacterName;
+            ignoreList = cfg.IgnoreList;
+            apiKey = cfg.ApiKey;
+            apiModel = cfg.ApiModel;
+            apiOn = cfg.ApiOn;
+            vocab = (cfg.Words == null ? new Vocabulary() : cfg.Words).Repaired();
+            wordsDeclined = Vocabulary.Clean(cfg.WordsDeclined);
+            askPriceDiv = cfg.AskPriceDiv;
+            followDecisions = !cfg.DecisionsNoFollow;
+
+            // Loading a profile used to set the live vocabulary but leave the
+            // running engine holding the previous one, so a whisper was
+            // LABELLED by the new topics and ANSWERED from the old: a topic
+            // the new profile has and the old one does not came back with no
+            // answer at all. SyncEngineConfig puts both behind the same lock.
+            SyncEngineConfig();
+        }
+
+        private Settings CaptureSettings()
+        {
+            return new Settings
+            {
+                Message = presets[0].Text,
+                Presets = presets,
+                ActivePreset = activePreset,
+                RotatePool = chkRotate.Checked,
+                ChannelCommand = inpCommand.Text,
+                MessageTag = inpTag.Text,
+                AlwaysOnTop = chkTop.Checked,
+                StartKey = (int)hkStart.Key,
+                StopKey = (int)hkStop.Key,
+                Steps = inpSteps.Text,
+                MaxTrade = numMaxTrade.Value,
+                TradeStart = numTradeStart.Value,
+                CycleDelayMs = numCycle.Value,
+                JitterMs = numJitter.Value,
+                CharDelayMs = numCharDelay.Value,
+                OpenChatDelay = numOpenDelay.Value,
+                PreSendDelay = numPreSend.Value,
+                UseClipboard = chkClipboard.Checked,
+                ClearChatBox = chkClear.Checked,
+                CloseChatAfter = chkClose.Checked,
+                Counter = numCounter.Value,
+                CounterStep = numCounterStep.Value,
+                OnlyWhenFocused = chkFocus.Checked,
+                WindowTitle = inpWindow.Text,
+                WindowWidth = ClientSize.Width,
+                WindowHeight = ClientSize.Height,
+                LastProfile = currentProfile,
+                Macros = macros,
+                ManualMode = chkManual.Checked,
+                DarkTheme = true,
+
+                // Anything added above and forgotten here is lost on a theme
+                // switch - WiringTests asserts every one of these round-trips.
+                InviteOn = inviteOn,
+                InviteSlots = inviteSlots,
+                InviteOnlyGameFull = onlyGameFull,
+                TgOn = tgOn,
+                TgDaily = tgDaily,
+                TgQuestions = tgQuestions,
+                TgSummaryDay = tgSummaryDay ?? "",
+                TgToken = inpTgToken != null ? inpTgToken.Text : tgToken,
+                TgChat = tgChat,
+                TgStatusId = tgStatusId,
+                TgFullId = tgFullId,
+                ScreenOn = screenOn,
+                ResumeOnLeave = resumeOnLeave,
+                InviteBackOn = inviteBackOn,
+                PromoteOn = promoteOn,
+                RunnerNick = runnerNick,
+                PromoteOffsetKnown = promoteDy != Promote.Unknown,
+                PromoteDy = promoteDy == Promote.Unknown ? 0 : promoteDy,
+                SocialKey = socialKey,
+                StencilNotice = stencilNotice,
+                ScreenY0 = panel.Y0,
+                ScreenPitch = panel.Pitch,
+                ScreenX0 = panel.X0,
+                ScreenX1 = panel.X1,
+                ScreenEdge = panel.Edge,
+                GameLogPath = gameLogPath,
+                CharacterName = characterName,
+                IgnoreList = ignoreList,
+                ApiKey = apiKey,
+                ApiModel = apiModel,
+                ApiOn = apiOn,
+                Words = vocab,
+                WordsDeclined = wordsDeclined,
+                DecisionsNoFollow = !FollowingDecisions(),
+                AskPriceDiv = askPriceDiv
+            };
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                CaptureSettings().Save();
+                UpdateStatus("Настройки сохранены");
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "settings not saved: " + ex.Message);
+                UpdateStatus("Не удалось сохранить настройки: " + ex.Message);
+            }
+        }
+    }
+}

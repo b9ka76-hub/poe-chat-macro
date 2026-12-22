@@ -403,13 +403,11 @@ namespace PoeChatMacro
                 TestKit.Eq(runOn.GetValue(f), false, "Stop и F9 гасят признак запуска");
 
                 // F8 pressed while running stops the run too: the toggle branch
-                // in WndProc has to clear the flag before it stops.
-                string model = GameEyesTests.ModelPath();
-                string root = model.Length == 0 ? "" : Path.GetDirectoryName(Path.GetFullPath(model));
-                string path = root.Length == 0 ? "" : Path.Combine(Path.Combine(root, "src"), "Program.cs");
-                if (path.Length > 0 && File.Exists(path))
+                // in WndProc has to clear the flag before it stops. Read in
+                // every file of MainForm (TestKit.FormSource), not Program.cs alone.
+                string src = TestKit.FormSource();
+                if (src != null)
                 {
-                    string src = File.ReadAllText(path);
                     TestKit.Ok(src.IndexOf("else if (running) { runOn = false; StopMacro(); }", StringComparison.Ordinal) >= 0,
                                "повторное F8 тоже гасит признак запуска");
                     TestKit.Ok(src.IndexOf("engine.SeeParty(count, now, runOn)", StringComparison.Ordinal) >= 0,
@@ -467,15 +465,14 @@ namespace PoeChatMacro
 
         // The whole class of it, on the source: no input may hang its handler
         // on the panel. Every "inpX.TextChanged +=" without ".Inner" is a
-        // field that silently ignores the keyboard. MainForm is partial since
-        // the redesign (Program.cs, Shell.cs, Page.*.cs): every src file that
-        // declares it is read, not only Program.cs.
+        // field that silently ignores the keyboard. MainForm is partial
+        // (Program.cs, the MainForm.*.cs parts, Shell.cs, Page.*.cs): every
+        // src file that declares it is read (TestKit.FormFiles), not only
+        // Program.cs.
         private static void NoFieldListensToThePanel()
         {
-            string model = GameEyesTests.ModelPath();
-            string root = model.Length == 0 ? "" : Path.GetDirectoryName(Path.GetFullPath(model));
-            string dir = root.Length == 0 ? "" : Path.Combine(root, "src");
-            if (dir.Length == 0 || !File.Exists(Path.Combine(dir, "Program.cs")))
+            string[] paths = TestKit.FormFiles();
+            if (paths.Length == 0)
             {
                 TestKit.Skip("ни одно поле не слушает панель", "не нашёл src\\Program.cs");
                 return;
@@ -483,11 +480,9 @@ namespace PoeChatMacro
 
             List<string> bad = new List<string>();
             int files = 0;
-            foreach (string path in Directory.GetFiles(dir, "*.cs"))
+            foreach (string path in paths)
             {
                 string[] lines = File.ReadAllLines(path);
-                if (Array.FindIndex(lines, l => l.IndexOf("partial class MainForm", StringComparison.Ordinal) >= 0) < 0)
-                    continue;
                 files++;
                 for (int i = 0; i < lines.Length; i++)
                 {

@@ -21,6 +21,11 @@ rem The overlay's own sources go on a line of their own: the long list above
 rem is edited from two branches at once.
 set NEW=%NEW% "%~dp0..\src\ChatFeed.cs"
 
+rem MainForm's parts that tools\split moved out of Program.cs, right after it
+rem and in the order README's build line has them: csc runs a partial class's
+rem field initializers file by file, in the order the files are given.
+set SRC=%SRC% "%~dp0..\src\MainForm.LogEngine.cs" "%~dp0..\src\MainForm.ScreenParty.cs" "%~dp0..\src\MainForm.Settings.cs" "%~dp0..\src\MainForm.Telegram.cs" "%~dp0..\src\MainForm.Typing.cs"
+
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe

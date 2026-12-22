@@ -55,6 +55,60 @@ namespace PoeChatMacro
         }
 
         // ==================================================================
+        // MainForm's source, for the suites that pin its wiring in the text.
+        //
+        // MainForm is a partial class: src\Program.cs, the redesign's Shell.cs
+        // and Page.*.cs, and the MainForm.*.cs files tools\split moved out of
+        // Program.cs by theme. FormFiles are those files - Program.cs first,
+        // then every other src\*.cs that declares 'partial class MainForm', by
+        // file name - and FormSource is their texts one after another. Code
+        // moves between them without a pin noticing, which is the point: a pin
+        // is about what the form does, not about which file holds it. The src
+        // folder is the one beside the tests folder this file was compiled
+        // from, so a worktree reads its own tree. Without src\Program.cs:
+        // no files, and a null source.
+        // ==================================================================
+
+        private static readonly System.Text.RegularExpressions.Regex FormPart =
+            new System.Text.RegularExpressions.Regex(
+                @"^[ \t]*(?:(?:internal|public|private|protected|sealed|abstract|static|unsafe)[ \t]+)*partial[ \t]+class[ \t]+MainForm\b",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        private static string SrcDir([System.Runtime.CompilerServices.CallerFilePath] string here = "")
+        {
+            return System.IO.Path.Combine(System.IO.Path.GetDirectoryName(here),
+                ".." + System.IO.Path.DirectorySeparatorChar + "src");
+        }
+
+        public static string[] FormFiles()
+        {
+            string dir = SrcDir();
+            string program = System.IO.Path.Combine(dir, "Program.cs");
+            if (!System.IO.File.Exists(program)) return new string[0];
+
+            List<string> parts = new List<string>();
+            foreach (string f in System.IO.Directory.GetFiles(dir, "*.cs"))
+                if (!string.Equals(System.IO.Path.GetFileName(f), "Program.cs", StringComparison.OrdinalIgnoreCase)
+                    && FormPart.IsMatch(System.IO.File.ReadAllText(f)))
+                    parts.Add(f);
+            parts.Sort(delegate(string a, string b)
+            {
+                return string.CompareOrdinal(System.IO.Path.GetFileName(a), System.IO.Path.GetFileName(b));
+            });
+            parts.Insert(0, program);
+            return parts.ToArray();
+        }
+
+        public static string FormSource()
+        {
+            string[] files = FormFiles();
+            if (files.Length == 0) return null;
+            System.Text.StringBuilder all = new System.Text.StringBuilder();
+            foreach (string f in files) all.Append(System.IO.File.ReadAllText(f)).Append('\n');
+            return all.ToString();
+        }
+
+        // ==================================================================
         // The redesigned window (docs/REDESIGN.md sections 5, 8 and 15).
         //
         // The wiring suite reaches a control by its private field name. These

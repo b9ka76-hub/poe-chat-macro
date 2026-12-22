@@ -75,3 +75,26 @@ tools\mock\bin\mock.exe C:\Users\user\Desktop\projects\poe-redesign\fonts tools\
 `plex martian` is the approved pair: with it the seven PNGs come out byte-identical to `docs\redesign\mock\`.
 The program's own default body face (`plexm`) is not what was approved. Arguments: font folder, output
 folder, the "before" PNG for `0-compare.png` (or `-`), body face, mono face.
+
+## split - MainForm in partial files, by theme
+
+Not a redesign tool: the scripts that moved `MainForm`'s members out of `src\Program.cs` into
+`src\MainForm.<Theme>.cs` (Typing, LogEngine, Telegram, ScreenParty, Settings), text byte for byte, and that
+carry a branch cut before the split across it. Python 3, standard library only; nothing is compiled or run.
+
+```
+python -B -X utf8 tools\split\members.py src\Program.cs <out folder>
+python -B -X utf8 tools\split\make_map.py src\Program.cs <out folder>\members.tsv tools\split\mainform-map.tsv
+python -B -X utf8 tools\split\split_mainform.py . --dry-run
+python -B -X utf8 tools\split\check_split.py <Program.cs before the split> .
+```
+
+`members.py` reads `Program.cs` into members and proves the reading (they rebuild the file byte for byte, no
+code lies outside a member, each member parses alone); `themes.py` gives each a theme. `make_map.py` writes
+`mainform-map.tsv` by the rules in its header: `handoff\SPLIT-KEEP.md`, control fields, the leading layout
+constants, the constructor, Core and Window stay, and a field moves only when every reference to it - from
+`Shell.cs` and `Page.*.cs` too - is in the file it moves to. `split_mainform.py` moves what the map names; a
+member it does not name stays, so on an old branch: run it there, then merge. `check_split.py` proves a split
+moved code only. `ilcompare.ps1` and `ilshape.cs` compare two release builds by metadata and IL, never running
+either. The suites that pin `MainForm`'s wiring in its source read every file of the form
+(`TestKit.FormFiles`, `TestKit.FormSource`).
