@@ -97,6 +97,16 @@ Things that would make this a failure even if it technically worked:
 - **Nothing happens while the macro is stopped.** No round, no questions on the
   phone — the same gate the party counter and the auto-invite use.
 
+- **Both messages go, and one line says what happened.** When he types the
+  answer, the bot deletes its own question message *and his typed reply* — the
+  Bot API allows a bot to delete incoming messages in a private chat — so the
+  chat returns to empty, which is his standing rule. Deleting everything in
+  silence would leave him unable to tell whether the whisper reached the game,
+  so one short line follows: «Ответил и позвал <ник>», and that line deletes
+  itself after a minute. A failure — no game window, party already full — does
+  **not** self-delete and stays until he deals with it. My call, asked for by
+  him on 2026-12-22 in the same breath as the deletion.
+
 - **One owner of getUpdates, and only one.** Telegram allows a bot a single
   getUpdates in flight and kills the loser with "Conflict: terminated by other
   getUpdates request". On 2026-12-22 the owner's own journal caught exactly
