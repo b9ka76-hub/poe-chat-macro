@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Reflection;
+using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
@@ -141,6 +143,7 @@ namespace PoeChatMacro
                 "an envelope without content reads as empty, which falls back");
 
             GatewayGateTrips();
+            GatewayGateIsWiredIntoClassifyWhisper();
         }
 
         // The gateway on the second machine can go quiet, and then every
@@ -254,6 +257,82 @@ namespace PoeChatMacro
             TestKit.Eq(shut.Failed(t0.AddSeconds(303), false, ""),
                 "gateway: 2 failures in a row - word list only, next try at 14:10:03",
                 "gate: with no reason there are no empty brackets");
+        }
+
+        // The gate is of no use to the owner unless the classifier asks it.
+        // On his friend's PC 133 of 133 decisions waited the full 12 s for a
+        // gateway that never answered; after this, the third whisper is
+        // decided by the word list without a call at all. Nothing here opens a
+        // socket: the stub transport throws instead of answering, exactly as a
+        // timeout does.
+        private static void GatewayGateIsWiredIntoClassifyWhisper()
+        {
+            TestKit.Suite("The classifier asks the gateway gate");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                int calls = 0;
+                ModelClassifier dead = new ModelClassifier(delegate(string[] h, string s)
+                {
+                    calls++;
+                    throw new TimeoutException("the gateway is quiet");
+                });
+
+                FieldInfo mf = typeof(MainForm).GetField("model",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo gf = typeof(MainForm).GetField("gatewayGate",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                MethodInfo cw = typeof(MainForm).GetMethod("ClassifyWhisper",
+                    BindingFlags.Instance | BindingFlags.NonPublic, null,
+                    new Type[] { typeof(string[]), typeof(string) }, null);
+                TestKit.Ok(mf != null && gf != null && cw != null,
+                    "the classifier, its gate and the seam are all there");
+                mf.SetValue(f, dead);
+
+                GatewayGate gate = (GatewayGate)gf.GetValue(f);
+                TestKit.Ok(!gate.Open, "the gate starts closed - the gateway is asked");
+
+                for (int i = 0; i < 3; i++) cw.Invoke(f, new object[] { null, "+" });
+                TestKit.Eq(calls, GatewayGate.FailuresInARow,
+                    "after two failures in a row the third whisper waits for nothing");
+                TestKit.Ok(gate.Open, "and the gate says the gateway is shut out");
+
+                Verdict v = (Verdict)cw.Invoke(f, new object[] { null, "++" });
+                TestKit.Eq(calls, GatewayGate.FailuresInARow,
+                    "a shut-out gateway is not called again before the pause is over");
+                TestKit.Eq(v.Label, Classifier.ByWords(null, "++").Label,
+                    "and the word list decides, as it did on the failures");
+
+                // A working gateway behaves exactly as before: one call per
+                // whisper, nothing shut out.
+                gate.Reset();
+                int good = 0;
+                mf.SetValue(f, new ModelClassifier(delegate(string[] h, string s)
+                {
+                    good++;
+                    return "BUY";
+                }));
+                for (int i = 0; i < 3; i++)
+                    TestKit.Eq(((Verdict)cw.Invoke(f, new object[] { null, "+" })).Label,
+                        ChatLabel.Buy, "a working gateway still answers every whisper");
+                TestKit.Eq(good, 3, "and is asked every time");
+                TestKit.Ok(!gate.Open, "a working gateway is never shut out");
+
+                // A new key, a new model or the switch deserves a fresh chance.
+                mf.SetValue(f, dead);
+                for (int i = 0; i < GatewayGate.FailuresInARow; i++)
+                    cw.Invoke(f, new object[] { null, "+" });
+                TestKit.Ok(gate.Open, "two failures shut it out again");
+                typeof(MainForm).GetMethod("RebuildModel",
+                    BindingFlags.Instance | BindingFlags.NonPublic).Invoke(f, null);
+                TestKit.Ok(!((GatewayGate)gf.GetValue(f)).Open,
+                    "rebuilding the classifier opens the gate again");
+            }
+            finally
+            {
+                f.Dispose();
+            }
         }
 
         // Ten classify threads ask at the same instant. Counts who may ask and
