@@ -169,7 +169,7 @@ namespace PoeChatMacro
         // Everything the program reads off the screen and cannot read through a
         // window, in the order section 9 lists it. Empty rectangles mean "not
         // calibrated"; Placement.Allowed skips those.
-        public static List<Rectangle> Banned(int screenW, int screenH, PanelShape shape, int rows)
+        public static List<Rectangle> Bands(int screenW, int screenH, PanelShape shape, int rows)
         {
             List<Rectangle> bands = new List<Rectangle>();
             Rectangle party = Placement.PartyRows(shape, rows);

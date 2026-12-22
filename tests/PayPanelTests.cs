@@ -322,7 +322,7 @@ namespace PoeChatMacro
         {
             PanelShape shape = new PanelShape();
             shape.Y0 = 0; shape.Pitch = 150; shape.X0 = 0; shape.X1 = 160; shape.Edge = 1;
-            IList<Rectangle> live = PayPanel.Banned(1920, 1080, shape, 5);
+            IList<Rectangle> live = PayPanel.Bands(1920, 1080, shape, 5);
             TestKit.Eq(live.Count, 4, "four bands: party rows, member menu, notice stack, chat box");
             TestKit.Eq(R(live[0]), R(Placement.PartyRows(shape, 5)), "the party rows are Placement's");
             TestKit.Eq(R(live[2]), R(Placement.NoticeStack(1920, 1080)), "the notice stack is Promote's");
@@ -332,7 +332,7 @@ namespace PoeChatMacro
             foreach (Rectangle b in live)
                 TestKit.Check(!d.IntersectsWith(b), "the default clears the live band " + R(b),
                     d.IntersectsWith(b) ? "overlaps" : "");
-            TestKit.Eq(PayPanel.Banned(0, 0, shape, 5).Count, 4,
+            TestKit.Eq(PayPanel.Bands(0, 0, shape, 5).Count, 4,
                 "an unknown screen still answers, with empty bands");
         }
     }
