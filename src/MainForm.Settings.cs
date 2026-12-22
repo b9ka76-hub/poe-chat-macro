@@ -120,6 +120,12 @@ namespace PoeChatMacro
                 tgStatusId = cfg.TgStatusId;
                 tgFullId = cfg.TgFullId;
             }
+            // The overlay: the switch and the place he put the window. Only the mirrors are set here
+            // - a profile load must not conjure a window onto his screen while he is reading a
+            // settings page. ApplyOverlay (OnShown, and the check box itself) opens it.
+            overlayOn = cfg.OverlayOn;
+            overlayBounds = OverlayChatWindow.Repair(
+                new Rectangle(cfg.OverlayX, cfg.OverlayY, cfg.OverlayW, cfg.OverlayH));
             screenOn = cfg.ScreenOn;
             resumeOnLeave = cfg.ResumeOnLeave;
             inviteBackOn = cfg.InviteBackOn;
@@ -202,6 +208,11 @@ namespace PoeChatMacro
                 TgChat = tgChat,
                 TgStatusId = tgStatusId,
                 TgFullId = tgFullId,
+                OverlayOn = overlayOn,
+                OverlayX = OverlayBounds.X,
+                OverlayY = OverlayBounds.Y,
+                OverlayW = OverlayBounds.Width,
+                OverlayH = OverlayBounds.Height,
                 ScreenOn = screenOn,
                 ResumeOnLeave = resumeOnLeave,
                 InviteBackOn = inviteBackOn,
