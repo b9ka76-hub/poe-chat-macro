@@ -30,6 +30,7 @@ namespace PoeChatMacro
             GameEyesTests.RunAll();
             PromoteTests.RunAll();
             InviteNoticeTests.RunAll();
+            FeedTests.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0
