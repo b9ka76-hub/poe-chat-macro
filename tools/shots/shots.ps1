@@ -1,20 +1,26 @@
 # shots.ps1 - build the render harness against ONE poe-chat-macro source tree and capture its tabs.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File shots.ps1 -Src <poe-chat-macro folder> -Out <folder for the PNGs>
-#              [-Label <name>] [-Client 681x1012] [-Subtitle keep] [-TimeoutSec 120] [-SelfTest] [-BuildOnly] [-NoBuild]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\shots\shots.ps1
+#              [-Src <poe-chat-macro folder>] [-Out <folder for the PNGs>] [-Label <name>] [-Client 681x1012]
+#              [-Subtitle keep] [-TimeoutSec 120] [-SelfTest] [-BuildOnly] [-NoBuild]
 #
-#   -Src    the folder that holds src\Program.cs (the repo's poe-chat-macro, or the same folder inside a git worktree).
-#           It is only ever READ: the sources are compiled in place by absolute path.
-#   -Out    where tab-*.png, harness-log.txt and the evidence about the sources go. Must be outside -Src.
-#   -Label  names the build folder  <this folder>\bin\<Label>\  so two source trees never share an exe.
+#   -Src    the folder that holds src\Program.cs. Default: the tree this copy of the tool lives in
+#           (tools\shots\..\..). Another tree - a second worktree, say - is named here.
+#           Its sources are only ever READ: they are compiled in place by absolute path.
+#   -Out    where tab-*.png, harness-log.txt and the evidence about the sources go.
+#           Default: tools\shots\out\<Label>\, and tools\shots\out\<Label>\client-<WxH>\ with -Client.
+#   -Label  names the build folder  tools\shots\bin\<Label>\  so two source trees never share an exe.
 #   -Client renders at another client size (the window is resizable; the form re-lays itself out as on a drag).
 #   -NoBuild reuses the exe already built for -Label (a second geometry of the very same build).
+#
+# Inside a source tree this tool writes into its own bin\ and out\ only, and only while tools\.gitignore
+# keeps them out of git; any other place inside a source tree is refused.
 #
 # The exe is built WITHOUT the application's requireAdministrator manifest (same manifest, asInvoker),
 # into a folder of its own, where the form finds no poe-chat-macro.json and starts from built-in defaults.
 param(
-    [Parameter(Mandatory = $true)][string]$Src,
-    [Parameter(Mandatory = $true)][string]$Out,
+    [string]$Src = '',
+    [string]$Out = '',
     [string]$Label = 'default',
     [string]$Client = '',
     [string]$Subtitle = '',
@@ -29,16 +35,35 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 $tool = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc  = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not $Src) { $Src = Join-Path $tool '..\..' }            # tools\shots -> tools -> the tree
 $Src  = (Resolve-Path -LiteralPath $Src).Path.TrimEnd('\')
 if (-not (Test-Path -LiteralPath (Join-Path $Src 'src\Program.cs'))) { throw "not a poe-chat-macro tree (no src\Program.cs): $Src" }
 if ($Label -notmatch '^[A-Za-z0-9._-]+$') { throw "label must be letters, digits, dot, dash or underscore: $Label" }
+if ($Client -and $Client -notmatch '^\d+x\d+$') { throw "client size must look like 681x1012: $Client" }
+$ownBin = Join-Path $tool 'bin'
+$ownOut = Join-Path $tool 'out'
+if (-not $Out) {
+    $Out = Join-Path $ownOut $Label
+    if ($Client) { $Out = Join-Path $Out ('client-' + $Client) }
+}
+$bin = Join-Path $ownBin $Label
+
+# Where may this tool write? Anywhere outside a source tree; inside one, only under its own bin\ and out\,
+# and only while git really ignores them. Checked before anything is created.
+function Test-Under([string]$path, [string]$root) { return ($path -ieq $root) -or $path.ToLower().StartsWith($root.ToLower() + '\') }
+$ownTree = (Resolve-Path -LiteralPath (Join-Path $tool '..\..')).Path.TrimEnd('\')    # the tree this tool lives in
+$outFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out).TrimEnd('\')
+foreach ($p in @($bin, $outFull)) {
+    $own = (Test-Under $p $ownBin) -or (Test-Under $p $ownOut)
+    if (((Test-Under $p $Src) -or (Test-Under $p $ownTree)) -and -not $own) { throw "refusing to write inside the source tree: $p" }
+    if ($own) {
+        & git -C $tool check-ignore -q -- (Join-Path $p 'probe.png')
+        if ($LASTEXITCODE -eq 1) { throw "refusing to write into $p : git does not ignore it (is tools\.gitignore missing?)" }
+    }
+}
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out  = (Resolve-Path -LiteralPath $Out).Path.TrimEnd('\')
-$bin  = Join-Path $tool ('bin\' + $Label)
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
-foreach ($p in @($bin, $Out)) {
-    if ($p -ieq $Src -or $p.ToLower().StartsWith($Src.ToLower() + '\')) { throw "refusing to write inside the source tree: $p" }
-}
 
 # ---- clean only what this tool itself writes
 Get-ChildItem -LiteralPath $Out -Filter 'tab-*.png' -ErrorAction SilentlyContinue | Remove-Item -Force
