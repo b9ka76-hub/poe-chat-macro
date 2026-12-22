@@ -2110,6 +2110,12 @@ namespace PoeChatMacro
                 // Resuming a round must not start a new one: the clock, the
                 // counters and the Telegram message belong to the round that
                 // is still running.
+                // A run is on, and a sender is faked alive so that no real
+                // one is launched: this test used to start a real sender with
+                // the built-in window title and no sink, which could type into
+                // the game if it happened to be in front.
+                SetF(f, "runOn", true);
+                SetF(f, "workerRunning", true);
                 SetF(f, "stopPending", true);
                 Call(f, "ResumeMacro", "3 of 5 on screen");
                 TestKit.Ok(!(bool)F(f, "stopPending"), "resuming clears the pending stop");

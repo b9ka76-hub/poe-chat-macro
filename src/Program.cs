@@ -674,6 +674,13 @@ namespace PoeChatMacro
         // whatever was on screen back then - "party 3/5" with nobody in the
         // party at all, because three had walked in and left since.
         private volatile bool roundOpen;
+
+        // The owner's run is on: set by Start / F8, cleared by every stop HE
+        // makes (Stop, F9, F8 again, the panic key, a theme switch, a profile
+        // load). A stop the engine asks for because the party filled leaves
+        // it set. "Refill when somebody leaves" acts only while it is set -
+        // his rule, 2026-12-22: the refill works only during F8.
+        private volatile bool runOn;
         private string screenNote = "";
         private DateTime lastGrab = DateTime.MinValue;
         // Watcher thread only: when the last readable frame was read, and
@@ -3854,7 +3861,7 @@ namespace PoeChatMacro
 
                 for (int i = 0; i < st.Count && workerRunning; i++)
                 {
-                    if (PoeInput.PanicKeyDown()) { PostStop("Panic key pressed."); return; }
+                    if (PoeInput.PanicKeyDown()) { runOn = false; PostStop("Panic key pressed."); return; }
 
                     if (!GameFocused(c))
                     {
@@ -3913,6 +3920,7 @@ namespace PoeChatMacro
 
         private void ToggleTheme()
         {
+            runOn = false;
             StopMacro();
             Settings snapshot = CaptureSettings();
             darkTheme = !darkTheme;
@@ -4203,6 +4211,7 @@ namespace PoeChatMacro
             }
             if (s == null) { UpdateStatus("Profile \"" + name + "\" not found."); return; }
 
+            runOn = false;
             StopMacro("Загружаю профиль");
 
             currentProfile = name;
@@ -6173,7 +6182,7 @@ namespace PoeChatMacro
             lock (engineLock)
             {
                 if (engine == null) return;
-                acts = engine.SeeParty(count, now);
+                acts = engine.SeeParty(count, now, runOn);
                 arrived = engine.Arrived;
                 fresh = engine.ScreenFresh(now);
             }
@@ -7031,6 +7040,13 @@ namespace PoeChatMacro
         // the spam cycle is put back to work.
         private void ResumeMacro(string why)
         {
+            // The engine decided on the watcher thread; he may have pressed
+            // Stop in the same instant. His stop wins.
+            if (!runOn)
+            {
+                J(Journal.Cycle, "resume refused - the owner stopped the run: " + why);
+                return;
+            }
             stopPending = false;
             stopReason = "";
             J(Journal.Cycle, "resume: " + why);
@@ -7109,7 +7125,7 @@ namespace PoeChatMacro
                     RunCfg c = Snapshot();
                     if (c == null || c.Steps.Count == 0) { PostStop("No steps defined."); return; }
 
-                    if (PoeInput.PanicKeyDown()) { PostStop("Panic key pressed."); return; }
+                    if (PoeInput.PanicKeyDown()) { runOn = false; PostStop("Panic key pressed."); return; }
 
                     if (!GameFocused(c))
                     {
@@ -7203,6 +7219,7 @@ namespace PoeChatMacro
             // for the whole round.
             screenSeen = -1;
             roundOpen = true;
+            runOn = true;
             EnsureTgPoller();
             DrainEngine();
             if (clockTimer != null) clockTimer.Start();
@@ -7236,6 +7253,7 @@ namespace PoeChatMacro
             // the cycle stops by itself at the fifth invite, and that is the
             // moment the party is still filling and most needs watching.
             roundOpen = false;
+            runOn = false;
             StopTgPoller();
             StopMacro();
         }
@@ -7336,7 +7354,7 @@ namespace PoeChatMacro
                 if (id == HK_START)
                 {
                     if (chkManual.Checked) ManualCycle();
-                    else if (running) StopMacro();
+                    else if (running) { runOn = false; StopMacro(); }
                     else StartMacro();
                 }
                 else if (id == HK_STOP)

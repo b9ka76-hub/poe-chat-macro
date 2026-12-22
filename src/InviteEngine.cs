@@ -368,6 +368,18 @@ namespace PoeChatMacro
         // guess what "0" meant.
         public List<InviteAction> SeeParty(int count, DateTime now)
         {
+            return SeeParty(count, now, true);
+        }
+
+        // runOn: the owner's run is on. A refill re-opens the round only then.
+        // After he stops the run himself the party may empty in front of the
+        // panel - he left, he kicked somebody, the next round is not his yet -
+        // and that must not start the spam again behind his back (seen twice
+        // in his journal of 1.14.0: Stop, then 0.3 s later "resume - 0 of 5").
+        // A stop the engine asked for because the party filled leaves runOn
+        // set, which is exactly when the refill is wanted.
+        public List<InviteAction> SeeParty(int count, DateTime now, bool runOn)
+        {
             var acts = new List<InviteAction>();
             if (count < 0) return acts;
             Seen = count;
@@ -386,7 +398,7 @@ namespace PoeChatMacro
             }
 
             // Short again. Whether that re-opens the round is his setting.
-            if (PartyFull && _cfg.ResumeOnLeave)
+            if (PartyFull && _cfg.ResumeOnLeave && runOn)
             {
                 PartyFull = false;
                 // The budget follows the truth: with two of five gone, two
