@@ -3,8 +3,8 @@
 // Reference pixels: docs/redesign/mock/4-settings.png - these sections follow the grammar its Chat and timing
 // section shows: labels on the left in Dim Medium, fields on the right edge, one 28 px row every 30 px.
 //
-// Each builder RE-CREATES the controls it owns with Kit helpers, assigning the SAME fields the legacy
-// BuildAdvanced / BuildInvites assign, and wires them with the legacy handler code: the same calls and the same
+// Each builder creates the controls it owns with Kit helpers, assigning the fields the legacy BuildAdvanced /
+// BuildInvites assigned (gone since phase D), and wires them with the legacy handler code: the same calls and the same
 // field reads, so nothing behaves differently. Every "?" text is the legacy one, verbatim; a helper sentence
 // that used to sit under a control now opens its bubble. Coordinates are relative to the section panel
 // (x 0..Kit.SectionW, first row at Kit.PadY). Page.Settings.cs calls the three builders.

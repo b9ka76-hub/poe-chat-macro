@@ -2,7 +2,7 @@
 //
 // One palette (decision D3 removed the light theme). Ground ... OnLive are the redesign tokens and
 // the only colours new code may name. The shadcn-era fields (Background, Primary, Success, ...) are
-// still read by the parked legacy builders and by the kit, so Dark() maps each of them onto a token:
+// still read by the kit and by the engine's unshown status labels, so Dark() maps each of them onto a token:
 // whatever still paints through an old name already paints in the redesign's colours, and there is
 // no accent, no indigo, no green and no red left to leak.
 //
@@ -324,7 +324,7 @@ namespace PoeChatMacro
         // Lazy, not static readonly: the family names are only known after Register().
         // UI thread only; a race would at worst build one extra font, never a dead one.
 
-        // ---- legacy roles: still read by the parked builders and the kit. Re-pointed at the
+        // ---- legacy roles: still read by the kit and the unshown status fields. Re-pointed at the
         // redesign faces so whatever is still built through them already looks right.
         private static Font fontSm, fontSmMedium, fontXs, fontTitle, fontMono;
 

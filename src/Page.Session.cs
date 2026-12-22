@@ -1,12 +1,12 @@
 ﻿// The Session page: what he watches while selling. Contract: docs/REDESIGN.md section 8 (Session).
 // Reference pixels: docs/redesign/mock/1-session-running.png, tools/mock/Mock.cs PageSession().
 //
-// Every control here RE-CREATES a field (or a local) the legacy builders already made - BuildInvites,
-// BuildBasic, BuildAdvanced - with their wiring copied as it is: the same handlers, the same mirror
-// fields read for the initial values, the same calls. The parked originals stay alive until phase D.
-// inpDecisions is NOT rebuilt: it stays hidden on the parked Basic page and keeps receiving the full text
-// the tests read; the visible feed is fed from the same log in RefreshDecisionPane, and the round tally,
-// the queue and the unanswered list in RefreshInvitePanes.
+// Every control here takes over a field (or a local) the legacy builders made - BuildInvites, BuildBasic,
+// BuildAdvanced, gone since phase D - with their wiring copied as it was: the same handlers, the same mirror
+// fields read for the initial values, the same calls. inpDecisions is not on this page: the shell keeps it
+// unshown (Shell.cs BuildStatusFields) and it receives the full text the tests read; the visible feed is fed
+// from the same log in RefreshDecisionPane, and the round tally, the queue and the unanswered list in
+// RefreshInvitePanes. Starting the watcher of a saved "on" is BuildUi's, after every page exists.
 //
 // Geometry (page coordinates, the page is 398 tall):
 //   12  row 1: Auto-invite ?   Party slots [ 5 ]   Asking price [ 4 ] div          Reset counters
@@ -48,8 +48,7 @@ namespace PoeChatMacro
             y += Kit.HeadStep + SessionFeedH + Kit.Gap12;
             BuildSessionLists(page, y);
 
-            // The legacy builders filled the controls they made; these are new ones, so fill them now:
-            // the tally, the two panes and the feed, from the engine and the log as they stand.
+            // Fill the tally, the two panes and the feed from the engine and the log as they stand.
             RefreshInvitePanes();
         }
 

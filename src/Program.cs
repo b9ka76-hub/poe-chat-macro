@@ -590,35 +590,6 @@ namespace PoeChatMacro
         [DllImport("user32.dll")]
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-        // Basic is laid out to the budget in docs/FRONTEND.md §0: the page is
-        // exactly ContentBudget tall and the decision log is the fill pane that
-        // absorbs the remainder, so neither has a number of its own any more.
-        private const int BasicHeight = Ui.TabBand + Ui.MinContentBudget;
-        // The screen line is three lines tall now: calibration answers with
-        // what it measured, and that is the whole point of pressing it.
-        private const int ScreenNoteLines = 3;
-        // The Advanced page is a page of sections, taller than any screen it
-        // opens on; the rest is reached by the wheel. It no longer has a height
-        // constant: the one that was here was 1136 while the page had grown to
-        // 1401, so the scrollbar clamped 353 px short and the last two sections
-        // could not be reached at all. The height is measured off the children.
-        // The gutter a page keeps under its lowest control.
-        private const int PageBottomGutter = Ui.Gap16;
-
-        // ---- the Advanced page grid ----
-        // The wandering rhythm was the bug: one caption column, one control
-        // column, one row step. Nothing on that page may place a control by a
-        // number of its own.
-        private const int AdvPadX = 16;          // captions and switches start here
-        private const int AdvColX = 360;         // every control lines up here
-        private const int AdvRowStep = 36;       // caption + control row to the next
-        private const int AdvCheckStep = 30;     // one switch to the next
-        private const int AdvSectionGap = 22;    // blank space before a heading
-        // The page scrolls, so the vertical scrollbar eats into the width. A
-        // full-width control measured against the whole panel pushed a
-        // horizontal scrollbar in as well and cost 14 px of height with it.
-        private const int AdvScrollbar = 20;
-        private const int MacrosHeight = 520;
         private const int HK_MACRO_BASE = 10;
 
         private const int WM_HOTKEY = 0x0312;
@@ -751,7 +722,9 @@ namespace PoeChatMacro
         private ShadButton btnVocab;
         private Label lblVocab;
         private ShadInput inpQueue, inpPending;
+#pragma warning disable 169   // unused since phase D; declared until the final merge (docs/REDESIGN.md section 3)
         private Label lblCounters;
+#pragma warning restore 169
         private Label lblFill;
         private Label lblParty;
         // Ticks the run clock under the decision feed. Nothing else in the form
@@ -836,26 +809,32 @@ namespace PoeChatMacro
         private ShadInput inpMacroName, inpMacroSteps;
         private HotkeyBox hkMacro;
         private ShadButton[] variantButtons;
+#pragma warning disable 169   // unused since phase D; declared until the final merge (docs/REDESIGN.md section 3)
         private Panel pageMacros;
         private Panel pageInvites;
+#pragma warning restore 169
         private List<Step> pendingMacro;
         private ShadNumeric numMaxTrade, numTradeStart, numCycle, numOpenDelay,
                             numPreSend, numJitter, numCharDelay, numCounter, numCounterStep;
         private ShadCheck chkManual, chkClipboard, chkClear, chkClose, chkFocus, chkRotate, chkTop;
         private ShadButton btnReset, btnSave, btnLock;
         private bool uiLocked;
+#pragma warning disable 169   // unused since phase D; declared until the final merge (docs/REDESIGN.md section 3)
         private ShadCard statusCard;
         private Label lblMaxCap, lblStartCap;
         private Label lblTiming;
+#pragma warning restore 169
         private HotkeyBox hkStart, hkStop;
         private ShadButton btnStart, btnStop;
         // The slot row's three buttons: fields, because they are packed from
         // the right edge and the window is resizable.
         private ShadButton btnDup, btnCopy, btnClear;
         private Label lblState, lblDetail;
+#pragma warning disable 169   // unused since phase D; declared until the final merge (docs/REDESIGN.md section 3)
         private Panel pageBasic, pageAdvanced;
         // The themed scrollbars of the two pages that are longer than a screen.
         private ShadScroll advScroll, invScroll;
+#pragma warning restore 169
         private ShadTitleBar titleBar;
 
         private Thread worker;
@@ -967,12 +946,8 @@ namespace PoeChatMacro
 
             SuspendLayout();
             Controls.Clear();
-            // A rebuild takes the same path as the first build: legacy pages
-            // first, then BuildShell over them.
+            // A rebuild (a profile load) takes the same path as the first build.
             shellBuilt = false;
-            // Every registration below belongs to the controls that are about
-            // to be thrown away; a profile load rebuilds the lot.
-            elastics.Clear();
 
             titleBar = new ShadTitleBar(this)
             {
@@ -984,98 +959,14 @@ namespace PoeChatMacro
             };
             Controls.Add(titleBar);
 
-            var tabs = new ShadTabs("Basic", "Advanced", "Macros", "Invites")
-            {
-                Location = new Point(16, 56),
-                Size = new Size(440, 36)
-            };
-            Controls.Add(tabs);
-
-            // The collapse button (btnLock, the old Lock) is built by BuildShell
-            // in the chrome row; the theme button is gone (docs/REDESIGN.md D3).
-
-            pageBasic = new Panel
-            {
-                Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
-                BackColor = Color.Transparent
-            };
-            pageAdvanced = new Panel
-            {
-                Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
-                BackColor = Color.Transparent,
-                Visible = false
-            };
-            pageMacros = new Panel
-            {
-                Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
-                BackColor = Color.Transparent,
-                Visible = false
-            };
-            pageInvites = new Panel
-            {
-                Location = new Point(0, 104),
-                Size = new Size(ClientSize.Width, Ui.ContentBudget(ClientSize.Height)),
-                BackColor = Color.Transparent,
-                Visible = false
-            };
-            Controls.Add(pageBasic);
-            Controls.Add(pageAdvanced);
-            Controls.Add(pageMacros);
-            Controls.Add(pageInvites);
-
-            // The two pages that are longer than a screen scroll with the
-            // themed bar. The native one painted a white column down the right
-            // edge of a black window, and a horizontal one along the bottom.
-            advScroll = Ui.Scroll(pageAdvanced);
-            invScroll = Ui.Scroll(pageInvites);
-
-            tabs.SelectedChanged += delegate
-            {
-                int idx = tabs.SelectedIndex;
-                pageBasic.Visible = idx == 0;
-                pageAdvanced.Visible = idx == 1;
-                pageMacros.Visible = idx == 2;
-                pageInvites.Visible = idx == 3;
-                // Each tab is a different length; one fixed height left dead space.
-                // Relaying explicitly: OnResize alone clipped the Advanced page,
-                // because the panel was not resized yet when it became visible.
-                // Only the pages that MUST fit grow the window; Advanced and
-                // Invites scroll instead of dragging the window off the screen.
-                int want = idx == 0 ? BasicHeight : (idx == 2 ? MacrosHeight : 0);
-                // want is a CLIENT height. Height is the OUTER height, and
-                // this borderless form adds WS_THICKFRAME, so outer is
-                // client + 14. Comparing the two shrank every page by 14 px
-                // and made Ui.ContentBudget a number the window never had.
-                if (want > 0 && ClientSize.Height < want)
-                    ClientSize = new Size(ClientSize.Width, want);
-                LayoutPages();
-                // The page scrolls now, and showing it put the focus on a
-                // control half-way down: the tab opened in its own middle.
-                // The scroll has to be reset AFTER that focus settles, so it
-                // goes behind the current message rather than inline.
-                // Without a window handle there is nothing to post to and
-                // nothing has stolen the focus yet either, so do it inline.
-                if (idx == 1 || idx == 3)
-                {
-                    ShadScroll bar = idx == 1 ? advScroll : invScroll;
-                    MethodInvoker toTop = delegate
-                    {
-                        if (bar != null && !bar.IsDisposed) bar.ScrollToTop();
-                    };
-                    if (IsHandleCreated) BeginInvoke(toTop); else toTop();
-                }
-            };
-
-            BuildBasic(cfg);
-            BuildAdvanced(cfg);
-            BuildMacros(cfg);
-            BuildInvites(cfg);
-
-            // The redesign: park the four legacy pages above and build the new window over them.
+            // The window: chrome, rail, the pages, the status bar (Shell.cs). Every control field is assigned
+            // there or by a page builder (Page.*.cs); the collapse button (btnLock, the old Lock) is in the chrome.
             BuildShell(cfg);
+
+            // A watcher that was on starts with the window, as the Invites tab used to start it. Only now: a new
+            // engine is made from CaptureSettings, which reads controls of every page. A rebuild does not restart
+            // a watcher that is still alive, and it only starts at all for a log file that exists.
+            if (inviteOn) StartWatcher();
 
             ResumeLayout();
             RefreshChips();
@@ -1084,989 +975,12 @@ namespace PoeChatMacro
             UpdateStatus(pendingStatus);
         }
 
-        // The y the slot chips sit at. Not a magic number: it is the page
-        // gutter plus the first section head, and RefreshChips needs it
-        // without re-walking the whole page.
-        private const int BasicChipsY = Ui.PageX + Ui.SectionHeadStep;
-
-        // Full-bleed controls on Basic - section captions, hairlines,
-        // descriptions, panes. The window is resizable, so their width is set
-        // in LayoutBasic rather than frozen at build time (rule 13).
-        private readonly List<Control> basicWide = new List<Control>();
-
-        // The caption of the section just built, so a trailing help badge can
-        // be placed after it by Ui.HelpAfter instead of a hand-picked x.
-        private Label lastSectionCaption;
-
-        private int BasicSection(Panel pg, string caption, int y, int contentW)
+        // The status card is gone (docs/REDESIGN.md section 8), so there is nothing to pack any more. Every status
+        // write and every decision-pane refresh still ends here: the rail and the status bar re-read their snapshot.
+        private void PackStatusCard()
         {
-            int before = pg.Controls.Count;
-            int next = Ui.SectionHead(pg, caption, Ui.PageX, y, contentW);
-            lastSectionCaption = (Label)pg.Controls[before];
-            for (int i = before; i < pg.Controls.Count; i++) basicWide.Add(pg.Controls[i]);
-            return next;
-        }
-
-        private void BuildBasic(Settings cfg)
-        {
-            var pg = pageBasic;
-            basicWide.Clear();
-            int contentW = Ui.ContentW(ClientSize.Width, false);
-            int y = Ui.PageX;
-
-            // ---- the pool -------------------------------------------------
-            y = BasicSection(pg, "MESSAGE POOL", y, contentW);
-
-            // Five fixed slots. Each chip is as wide as its own caption and the
-            // next one starts a Gap4 later; RefreshChips owns the captions and
-            // the packing, because both change as he types a name.
-            chips = new ShadButton[Settings.PoolSize];
-            for (int i = 0; i < Settings.PoolSize; i++)
-            {
-                int slot = i;
-                var chip = new ShadButton
-                {
-                    Location = new Point(Ui.PageX, BasicChipsY),
-                    Size = new Size(Ui.ButtonMinW, Ui.ChipH),
-                    Radius = Theme.RadiusMd
-                };
-                chip.Click += delegate { SelectPreset(slot); };
-                chips[i] = chip;
-                pg.Controls.Add(chip);
-            }
-            y += Ui.ControlStep;
-
-            // ---- the slot's name, and what can be done to the slot ----------
-            var lblNameCap = Ui.RowLabel("Slot name", Ui.PageX, y, contentW);
-            pg.Controls.Add(lblNameCap);
-            basicWide.Add(lblNameCap);
-            int rowY = y + Ui.LineH + Ui.Gap8;
-
-            // Sized from their own text and packed from the right edge first;
-            // the input then takes whatever is left. Never the other way round.
-            btnClear = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Clear slot",
-                Size = new Size(Ui.ButtonW("Clear slot"), Theme.ControlHeight)
-            };
-            btnCopy = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Copy",
-                Size = new Size(Ui.ButtonW("Copy"), Theme.ControlHeight)
-            };
-            btnDup = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Duplicate",
-                Size = new Size(Ui.ButtonW("Duplicate"), Theme.ControlHeight)
-            };
-
-            inpName = new ShadInput(false);
-            inpName.Inner.Text = presets[activePreset].Name;
-            inpName.SetPlaceholder("Slot name (optional)");
-            inpName.Inner.TextChanged += delegate
-            {
-                presets[activePreset].Name = inpName.Inner.Text;
-                RefreshChips();
-                RefreshMacroChips();
-            };
-            pg.Controls.Add(inpName);
-
-            btnDup.Click += delegate { DuplicatePreset(); };
-            pg.Controls.Add(btnDup);
-
-            btnCopy.Click += delegate
-            {
-                try
-                {
-                    if (inpMessage.Text.Length > 0)
-                    {
-                        Clipboard.SetText(inpMessage.Text);
-                        UpdateStatus("Слот " + (activePreset + 1) + " скопирован в буфер.");
-                    }
-                }
-                catch (Exception)
-                {
-                    UpdateStatus("Буфер занят другой программой, попробуй ещё раз.");
-                }
-            };
-            pg.Controls.Add(btnCopy);
-
-            btnClear.Click += delegate
-            {
-                presets[activePreset].Text = "";
-                presets[activePreset].Name = "";
-                inpMessage.Text = "";
-                inpName.Inner.Text = "";
-                RefreshChips();
-                RefreshMacroChips();
-                UpdateStatus("Слот " + (activePreset + 1) + " очищен.");
-            };
-            pg.Controls.Add(btnClear);
-
-            PackNameRow(contentW, rowY);
-            y += Ui.RowStep;
-
-            // ---- the message itself ----------------------------------------
-            inpMessage = new ShadInput(true);
-            inpMessage.SetBounds(Ui.PageX, y, contentW, Ui.PaneSm);
-            inpMessage.Text = presets[activePreset].Text;
-            inpMessage.Inner.TextChanged += delegate { presets[activePreset].Text = inpMessage.Text; };
-            pg.Controls.Add(inpMessage);
-            basicWide.Add(inpMessage);
-            Ui.Empty(inpMessage,
-                "Напиши сюда сообщение для трейд-чата. {t} — номер канала, {n} — счётчик.");
-            y += Ui.PaneSm + Ui.Gap16;
-
-            y += Ui.SectionBreak;
-
-            // ---- how and where it goes out ----------------------------------
-            y = BasicSection(pg, "SENDING", y, contentW);
-
-            chkRotate = new ShadCheck { Text = "Rotate the pool", Checked = cfg.RotatePool };
-            int beforeRotate = pg.Controls.Count;
-            Ui.SettingRow(pg, chkRotate,
-                "На каждом канале берёт следующий заполненный слот.", contentW, ref y);
-            for (int i = beforeRotate + 1; i < pg.Controls.Count; i++) basicWide.Add(pg.Controls[i]);
-
-            int colW = Ui.ColW(contentW);
-            int colRightX = Ui.ColRightX(contentW);
-            int colRightW = Ui.ColRightW(contentW);
-
-            lblMaxCap = Ui.RowLabel("Max trade channel", Ui.PageX, y, colW);
-            pg.Controls.Add(lblMaxCap);
-            lblStartCap = Ui.RowLabel("Start at channel", colRightX, y, colRightW);
-            pg.Controls.Add(lblStartCap);
-
-            numMaxTrade = new ShadNumeric { Minimum = 1, Maximum = 999 };
-            numMaxTrade.SetBounds(Ui.PageX, y + Ui.LineH + Ui.Gap8, colW, Theme.ControlHeight);
-            numMaxTrade.Value = cfg.MaxTrade;
-            pg.Controls.Add(numMaxTrade);
-
-            numTradeStart = new ShadNumeric { Minimum = 1, Maximum = 999 };
-            numTradeStart.SetBounds(colRightX, y + Ui.LineH + Ui.Gap8, colRightW, Theme.ControlHeight);
-            numTradeStart.Value = cfg.TradeStart;
-            pg.Controls.Add(numTradeStart);
-            y += Ui.RowStep;
-
-            chkManual = new ShadCheck { Text = "Manual mode", Checked = cfg.ManualMode };
-            chkManual.CheckedChanged += delegate { UpdateStatus(""); };
-            int beforeManual = pg.Controls.Count;
-            Ui.SettingRow(pg, chkManual,
-                "F8 отправляет один круг и переходит к следующему каналу.", contentW, ref y);
-            for (int i = beforeManual + 1; i < pg.Controls.Count; i++) basicWide.Add(pg.Controls[i]);
-
-            // ---- the controls, ending in the one primary action -------------
-            btnStart = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Start   F8",
-                Size = new Size(Ui.ButtonW("Start   F8"), Theme.ControlHeight)
-            };
-            btnStart.Click += delegate { if (chkManual.Checked) ManualCycle(); else StartMacro(); };
-
-            btnStop = new ShadButton
-            {
-                Variant = ShadVariant.Destructive,
-                Text = "Stop   F9",
-                Size = new Size(Ui.ButtonW("Stop   F9"), Theme.ControlHeight),
-                Enabled = false
-            };
-            btnStop.Click += delegate { StopAll(); };
-
-            btnReset = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Reset counters",
-                Size = new Size(Ui.ButtonW("Reset counters"), Theme.ControlHeight)
-            };
-            btnReset.Click += delegate
-            {
-                tradeNum = numTradeStart.Value;
-                counter = numCounter.Value;
-                cyclesDone = 0;
-                sentTotal = 0;
-                lock (engineLock) { if (engine != null) engine.ClearQueue(); }
-                RefreshInvitePanes();
-                UpdateStatus("Счётчики сброшены, очередь ожидающих очищена.");
-            };
-
-            // Basic is the page that writes the settings file, so by §2 its one
-            // accent control is Сохранить - not Старт, which used to take it and
-            // left two accents fighting with the selected pool chip.
-            btnSave = new ShadButton
-            {
-                Variant = ShadVariant.Primary,
-                Text = "Save",
-                Size = new Size(Ui.ButtonW("Save"), Theme.ControlHeightLg)
-            };
-            btnSave.Click += delegate { SaveSettings(); };
-
-            Ui.ButtonRow(pg, contentW, ref y, btnStart, btnStop, btnReset, btnSave);
-
-            // ---- the status card: two mono lines, and that is the limit -----
-            statusCard = new ShadCard();
-            statusCard.SetBounds(Ui.PageX, y, contentW, Ui.StatusCardH);
-            lblState = MonoLine(Theme.P.Foreground);
-            lblParty = MonoLine(Theme.P.MutedForeground);
-            lblFill = MonoLine(Theme.P.MutedForeground);
-            lblDetail = MonoLine(Theme.P.MutedForeground);
-            lblHealth = MonoLine(Theme.P.MutedForeground);
-            lblParty.TextAlign = ContentAlignment.TopRight;
-            lblFill.TextAlign = ContentAlignment.TopRight;
-            lblHealth.TextAlign = ContentAlignment.TopRight;
-            statusCard.Controls.Add(lblState);
-            statusCard.Controls.Add(lblParty);
-            statusCard.Controls.Add(lblFill);
-            statusCard.Controls.Add(lblDetail);
-            statusCard.Controls.Add(lblHealth);
-            pg.Controls.Add(statusCard);
-            basicWide.Add(statusCard);
-            PackStatusCard(contentW);
-            y += Ui.StatusCardH + Ui.Gap16;
-
-            y += Ui.SectionBreak;
-
-            // ---- the decision log. This is the tab he watches while he spams,
-            // so this is where the classifier has to account for itself. The
-            // gateway's health is the status card's second line now, visible
-            // from whichever section he is looking at.
-            int headY = y;
-            y = BasicSection(pg, "DECISIONS", y, contentW);
-
-            chkFollow = new ShadCheck { Text = "Auto-scroll", Checked = followDecisions };
-            Ui.FitCheck(chkFollow);
-            chkFollow.Height = Ui.CheckH;
-            chkFollow.Location = new Point(Ui.PageX + contentW - chkFollow.Width,
-                                           headY + (Ui.LineH - Ui.CheckH) / 2);
-            chkFollow.CheckedChanged += delegate
-            {
-                followDecisions = chkFollow.Checked;
-                // Ticking it again should take him to the newest line at once,
-                // not at whatever moment the next whisper happens to arrive.
-                if (followDecisions) ScrollDecisionsToEnd();
-            };
-            pg.Controls.Add(chkFollow);
-            // The section caption spans the whole content width, and in a
-            // WinForms z-order the control added first sits on top: without
-            // this the switch was painted over by the caption's own rectangle.
-            chkFollow.BringToFront();
-
-            helpDecisions = Ui.HelpAfter(pg, lastSectionCaption, 0, 470,
-                "Лента решений: одна строка — одно сообщение в личку и то, что "
-                + "программа по нему сделала. Новые внизу, в памяти последние 200.\r\n\r\n"
-                + "Колонки слева направо:\r\n"
-                + "— время;\r\n"
-                + "— пауза с прошлого решения (+28s), чтобы видеть, когда затишье;\r\n"
-                + "— сколько думал классификатор (1.3s), «--» значит мерить нечего;\r\n"
-                + "— кто решал: gw — твой шлюз (модель), wl — встроенный список слов;\r\n"
-                + "— метка и тема: BUY, QUESTION:LEVEL, HAGGLE, THANKS, JUNK;\r\n"
-                + "— ник;\r\n"
-                + "— само сообщение, обрезанное до 24 знаков;\r\n"
-                + "— что сделано: invite N/M, answer ru, answer en, queued, "
-                + "needs answer, ignore, stop — пати полная.\r\n\r\n"
-                + "[+2 ctx] в конце строки значит, что решение принято не по "
-                + "одному сообщению, а вместе с двумя предыдущими от этого же "
-                + "человека. Так «есть» / «ещё» / «место?» тремя сообщениями "
-                + "читается как одна заявка. Память — последние несколько минут "
-                + "и только в пределах одного забега.\r\n\r\n"
-                + "То же самое пишется в logs\\decisions-ГГГГ-ММ-ДД.txt рядом с "
-                + "exe — вечер можно разобрать потом. Там чужая переписка, в git "
-                + "это не едет.");
-            helpDecisions.BringToFront();
-
-            // The fill pane: last control on the page, and the only one whose
-            // height is not a token. It is what makes Basic end on the budget.
-            inpDecisions = MonoPane(Ui.PageX, y, contentW,
-                Ui.FillPaneHeight(y, Ui.ContentBudget(ClientSize.Height)));
-            pg.Controls.Add(inpDecisions);
-            basicWide.Add(inpDecisions);
-            Ui.Empty(inpDecisions,
-                "Здесь появятся решения по входящим сообщениям."
-                + "\r\nНажми «Start», и каждая личка добавит строку: кто написал, "
-                + "что программа поняла и что сделала.");
-
-            RefreshDecisionPane();
-        }
-
-        private static Label MonoLine(Color colour)
-        {
-            return new Label
-            {
-                Font = Theme.FontMono,
-                ForeColor = colour,
-                BackColor = Color.Transparent,
-                Size = new Size(Ui.ButtonMinW, Ui.LineH)
-            };
-        }
-
-        // The three buttons are packed from the right edge and the name box
-        // takes what is left (§2 "an input with trailing buttons").
-        private void PackNameRow(int contentW, int rowY)
-        {
-            if (btnClear == null) return;
-            btnClear.Location = new Point(Ui.PageX + contentW - btnClear.Width, rowY);
-            btnCopy.Location = new Point(btnClear.Left - Ui.Gap12 - btnCopy.Width, rowY);
-            btnDup.Location = new Point(btnCopy.Left - Ui.Gap12 - btnDup.Width, rowY);
-            inpName.SetBounds(Ui.PageX, rowY,
-                Math.Max(Ui.ButtonMinW, btnDup.Left - Ui.Gap16 - Ui.PageX),
-                Theme.ControlHeight);
-        }
-
-        // Two mono lines, five fields. Line 1 is the state and the party; line
-        // 2 is the last thing that happened and the gateway's health. The
-        // right-hand fields are measured, so none of them can run over another.
-        private void PackStatusCard(int contentW)
-        {
-            if (statusCard == null || lblState == null) { RailChanged(); return; }
-            int inner = contentW - 2 * Ui.CardPad;
-            int line1 = Ui.CardPad;
-            int line2 = Ui.CardPad + Ui.LineH + Ui.Gap4;
-            int right = Ui.CardPad + inner;
-
-            int fillW = MonoWidth(lblFill);
-            lblFill.SetBounds(right - fillW, line1, fillW, Ui.LineH);
-            int partyW = MonoWidth(lblParty);
-            int partyRight = fillW > 0 ? lblFill.Left - Ui.Gap12 : right;
-            lblParty.SetBounds(partyRight - partyW, line1, partyW, Ui.LineH);
-            int stateRight = partyW > 0 ? lblParty.Left - Ui.Gap12 : partyRight;
-            lblState.SetBounds(Ui.CardPad, line1,
-                Math.Max(Ui.ButtonMinW, stateRight - Ui.CardPad), Ui.LineH);
-
-            int healthW = MonoWidth(lblHealth);
-            lblHealth.SetBounds(right - healthW, line2, healthW, Ui.LineH);
-            int detailRight = healthW > 0 ? lblHealth.Left - Ui.Gap12 : right;
-            lblDetail.SetBounds(Ui.CardPad, line2,
-                Math.Max(Ui.ButtonMinW, detailRight - Ui.CardPad), Ui.LineH);
-            // Every status write and every decision-pane refresh ends here:
-            // the rail and the status bar re-read their snapshot.
             RailChanged();
         }
-
-        private static int MonoWidth(Label l)
-        {
-            if (l == null || l.Text.Length == 0) return 0;
-            return TextRenderer.MeasureText(l.Text, Theme.FontMono).Width + Ui.Gap4;
-        }
-
-
-        private void BuildAdvanced(Settings cfg)
-        {
-            var pg = pageAdvanced;
-            int w = ClientSize.Width - 32 - AdvScrollbar;
-
-            // ---- profiles ----
-            pg.Controls.Add(Ui.Small("Profile", AdvPadX, 12, 90, 18));
-
-            selProfile = new ShadSelect
-            {
-                Location = new Point(16, 32),
-                Size = new Size(220, Theme.ControlHeight),
-                Placeholder = "(unsaved)"
-            };
-            selProfile.SetItems(ProfileStore.List());
-            selProfile.SelectedItem = currentProfile;
-            selProfile.SelectedChanged += delegate { LoadProfile(selProfile.SelectedItem); };
-            pg.Controls.Add(selProfile);
-
-            inpProfileName = new ShadInput(false) { Location = new Point(248, 32), Size = new Size(160, Theme.ControlHeight) };
-            inpProfileName.Text = currentProfile;
-            inpProfileName.SetPlaceholder("new profile name");
-            pg.Controls.Add(inpProfileName);
-
-            var btnProfSave = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Save as",
-                Location = new Point(416, 32),
-                Size = new Size(126, Theme.ControlHeight)
-            };
-            btnProfSave.Click += delegate { SaveProfile(); };
-            pg.Controls.Add(btnProfSave);
-
-            var btnProfDel = new ShadButton
-            {
-                Variant = ShadVariant.Ghost,
-                Text = "Delete",
-                Location = new Point(550, 32),
-                Size = new Size(80, Theme.ControlHeight)
-            };
-            btnProfDel.Click += delegate { DeleteProfile(); };
-            pg.Controls.Add(btnProfDel);
-
-            // Delete sat at a literal 550 and walked off the page as soon as
-            // the window was narrower than the constructor assumed; the name
-            // field is what gives way instead.
-            Fits(btnProfDel, Fit.PackRight);
-            Fits(btnProfSave, Fit.LeftOf, btnProfDel, Ui.Gap8, 0);
-            Fits(inpProfileName, Fit.FillTo, btnProfSave, Ui.Gap8, 80);
-
-            // ---- channel ----
-            pg.Controls.Add(Ui.Small("Channel command", AdvPadX, 84, 200, 18));
-            inpCommand = new ShadInput(false) { Location = new Point(AdvPadX, 104), Size = new Size(200, Theme.ControlHeight) };
-            inpCommand.Text = presets[activePreset].Command;
-            inpCommand.Inner.TextChanged += delegate { presets[activePreset].Command = inpCommand.Text; };
-            pg.Controls.Add(inpCommand);
-
-            pg.Controls.Add(Ui.Small("Chat language", 232, 84, 160, 18));
-            inpLang = new ShadInput(false) { Location = new Point(232, 104), Size = new Size(190, Theme.ControlHeight) };
-            inpLang.Text = presets[activePreset].Language;
-            inpLang.SetPlaceholder("en");
-            inpLang.Inner.TextChanged += delegate { presets[activePreset].Language = inpLang.Text; };
-            pg.Controls.Add(inpLang);
-
-            pg.Controls.Add(Ui.Small("Message tag", 438, 84, 140, 18));
-            inpTag = new ShadInput(false) { Location = new Point(438, 104), Size = new Size(80, Theme.ControlHeight) };
-            inpTag.Text = cfg.MessageTag;
-            pg.Controls.Add(inpTag);
-
-            // ---- ОТПРАВКА ----
-            int y = Ui.Section(pg, "SENDING", AdvPadX, 152, w);
-
-            numCycle = AddRow(pg, "Delay between channels (ms)", ref y, 0, 600000, cfg.CycleDelayMs, 500);
-            numOpenDelay = AddRow(pg, "Delay after opening chat (ms)", ref y, 0, 5000, cfg.OpenChatDelay, 10);
-            numPreSend = AddRow(pg, "Delay before pressing Enter (ms)", ref y, 0, 5000, cfg.PreSendDelay, 10);
-            numJitter = AddRow(pg, "Random jitter added to each wait (ms)", ref y, 0, 2000, cfg.JitterMs, 10);
-            numCharDelay = AddRow(pg, "Typing mode: per-character delay (ms)", ref y, 0, 200, cfg.CharDelayMs, 1);
-            numCounter = AddRow(pg, "Counter {n} start value", ref y, -99999, 99999, cfg.Counter, 1);
-            numCounterStep = AddRow(pg, "Counter {n} step per cycle", ref y, -999, 999, cfg.CounterStep, 1);
-
-            // ---- the steps themselves, each line "text|delay in ms" ----
-            pg.Controls.Add(Ui.Small("Delay between steps  (text|ms)", AdvPadX, y + 2, 300, 18));
-            y += 24;
-
-            inpSteps = new ShadInput(true, true) { Location = new Point(AdvPadX, y), Size = new Size(w, 74) };
-            inpSteps.Text = cfg.Steps;
-            pg.Controls.Add(inpSteps);
-            y += 86;
-
-            // ---- the sum of it all ----
-            var btnTiming = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Total delay",
-                Location = new Point(AdvPadX, y),
-                Size = new Size(140, Theme.ControlHeight)
-            };
-            btnTiming.Click += delegate { RefreshTiming(); };
-            pg.Controls.Add(btnTiming);
-
-            lblTiming = Ui.Small("", AdvPadX + 152, y - 2, w - 168, 40);
-            lblTiming.Font = Theme.FontMono;
-            pg.Controls.Add(lblTiming);
-            y += 44;
-
-            chkClipboard = AddCheck(pg, "Send text via clipboard + Ctrl+V (needed for Cyrillic)", ref y, cfg.UseClipboard);
-            chkClear = AddCheck(pg, "Ctrl+A first (clears text the chat box kept)", ref y, cfg.ClearChatBox);
-            chkClose = AddCheck(pg, "Escape after sending (leave the chat box closed)", ref y, cfg.CloseChatAfter);
-
-            // ---- ОКНО И КЛАВИШИ ----
-            y = Ui.Section(pg, "WINDOW AND KEYS", AdvPadX, y + AdvSectionGap, w);
-
-            chkFocus = new ShadCheck
-            {
-                Text = "Only send while this window is active",
-                Location = new Point(AdvPadX, y + 5),
-                Checked = cfg.OnlyWhenFocused
-            };
-            Ui.FitCheck(chkFocus);
-            pg.Controls.Add(chkFocus);
-
-            inpWindow = new ShadInput(false) { Location = new Point(AdvColX, y), Size = new Size(240, Theme.ControlHeight) };
-            inpWindow.Inner.TextChanged += delegate { RememberWantedTitle(); };
-            inpWindow.Text = cfg.WindowTitle;
-            RememberWantedTitle();
-            pg.Controls.Add(inpWindow);
-            y += 40;
-
-            // ---- hotkeys ----
-            pg.Controls.Add(Ui.Small("Start", AdvPadX, y + 8, 44, 18));
-            hkStart = new HotkeyBox { Location = new Point(AdvPadX + 46, y), Width = 92, Key = (Keys)cfg.StartKey };
-            hkStart.KeyChanged += delegate { RebindHotkeys(); };
-            pg.Controls.Add(hkStart);
-
-            pg.Controls.Add(Ui.Small("Stop", AdvPadX + 156, y + 8, 44, 18));
-            hkStop = new HotkeyBox { Location = new Point(AdvPadX + 196, y), Width = 92, Key = (Keys)cfg.StopKey };
-            hkStop.KeyChanged += delegate { RebindHotkeys(); };
-            pg.Controls.Add(hkStop);
-
-            chkTop = new ShadCheck
-            {
-                Text = "Always on top",
-                Location = new Point(AdvColX, y + 5),
-                Checked = cfg.AlwaysOnTop
-            };
-            Ui.FitCheck(chkTop);
-            chkTop.CheckedChanged += delegate { TopMost = chkTop.Checked; };
-            pg.Controls.Add(chkTop);
-
-            y += 36;
-
-            // ---- ПАТИ ----
-            y = Ui.Section(pg, "PARTY", AdvPadX, y + AdvSectionGap, w);
-
-            // ---- what counts as a full party ----
-            chkGameFull = new ShadCheck
-            {
-                Text = "Full party = only the game says so",
-                Location = new Point(AdvPadX, y + 4),
-                Checked = onlyGameFull
-            };
-            Ui.FitCheck(chkGameFull);
-            chkGameFull.CheckedChanged += delegate
-            {
-                onlyGameFull = chkGameFull.Checked;
-                SyncEngineConfig();
-            };
-            pg.Controls.Add(chkGameFull);
-
-            Ui.HelpAfter(pg, chkGameFull, Ui.CheckTextStart, 460,
-                "Что считать полной пати.\r\n\r\n"
-                + "Выключено (как было): программа считает свои инвайты и "
-                + "на пятом (сколько стоит в Slots на вкладке Invites) "
-                + "останавливает спам и инвайты.\r\n\r\n"
-                + "Включено: счёт инвайтов больше ничего не останавливает. "
-                + "Программа зовёт дальше, пока игра сама не ответит "
-                + "\"your party is already full\" - только это и считается "
-                + "полной пати.\r\n\r\n"
-                + "Зачем: пять инвайтов - это не пять человек. Кто-то "
-                + "отказался, кто-то не нажал, и ты остаёшься с неполной "
-                + "пати и макросом, который считает, что всё готово.\r\n\r\n"
-                + "Каждого зовёт по одному разу, так что лишних инвайтов "
-                + "одному и тому же человеку не будет. Таймер и строка "
-                + "PARTY FULL тоже ждут слова игры.");
-
-            y += AdvCheckStep;
-
-            // ---- the party panel, read off the screen ----
-            chkScreen = new ShadCheck
-            {
-                Text = "Count the party off the screen",
-                Location = new Point(AdvPadX, y + 4),
-                Checked = screenOn
-            };
-            Ui.FitCheck(chkScreen);
-            chkScreen.CheckedChanged += delegate { screenOn = chkScreen.Checked; };
-            pg.Controls.Add(chkScreen);
-
-            Ui.HelpAfter(pg, chkScreen, Ui.CheckTextStart, 480,
-                "Считает людей в пати прямо по панели участников в левом "
-                + "верхнем углу экрана. Это надёжнее лога: в панели виден "
-                + "и тот, кого ты позвал руками, и сразу видно, когда "
-                + "кто-то вышел.\r\n\r\n"
-                + "Работает только в оконном и безрамочном режиме. В "
-                + "эксклюзивном полноэкранном снимок экрана приходит "
-                + "чёрным - программа это поймёт и скажет, а не будет "
-                + "считать, что пати пустая.\r\n\r\n"
-                + "Калибровка: собери пати хотя бы из двух человек и нажми "
-                + "\"Calibrate\". Программа сама найдёт, где стоят "
-                + "строки и какой между ними шаг - под твой монитор и твой "
-                + "масштаб интерфейса. Повтори её, если поменяешь "
-                + "разрешение или масштаб.\r\n\r\n"
-                + "Тебя самого в панели нет, поэтому полная пати из шести - "
-                + "это пять строк. Больше пяти в Slots экран показать не "
-                + "сможет.");
-
-            y += 28;
-
-            // The button and the status line belong to the switch above, so
-            // they are indented under it instead of sharing its row.
-            var btnCal = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Calibrate",
-                Location = new Point(AdvPadX + 26, y),
-                Size = new Size(120, Theme.ControlHeight)
-            };
-            btnCal.Click += delegate { AfterSwitchToGame("калибровка", CalibratePanel); };
-            pg.Controls.Add(btnCal);
-
-            y += 38;
-
-            lblScreen = Ui.Text(ScreenStatus(), AdvPadX, y, w, true);
-            // Calibrating now answers with what the detector measured on the
-            // frame, which is a long line on purpose - he pastes it into chat
-            // when it refuses. Three lines of room so it wraps instead of
-            // being cut off in the middle of the numbers that matter.
-            lblScreen.Size = new Size(w, ScreenNoteLines * 18);
-            pg.Controls.Add(lblScreen);
-
-            y += ScreenNoteLines * 18 + 8;
-
-            chkResume = new ShadCheck
-            {
-                Text = "Refill when somebody leaves",
-                Location = new Point(AdvPadX, y + 4),
-                Checked = resumeOnLeave
-            };
-            Ui.FitCheck(chkResume);
-            chkResume.CheckedChanged += delegate
-            {
-                resumeOnLeave = chkResume.Checked;
-                SyncEngineConfig();
-            };
-            pg.Controls.Add(chkResume);
-
-            Ui.HelpAfter(pg, chkResume, Ui.CheckTextStart, 460,
-                "Если кто-то вышел посреди круга - снова включить спам и "
-                + "звать следующего.\r\n\r\n"
-                + "По умолчанию - нет: набрали пятерых, остановились. С "
-                + "галочкой макрос продолжает круг с того места, где он "
-                + "стоял: таймер, счётчики и сообщение в Telegram остаются "
-                + "от того же круга, нового не начинается.\r\n\r\n"
-                + "Работает по панели участников, так что галочка выше - "
-                + "\"Count the party off the screen\" - должна быть включена: "
-                + "уход из пати в логе чата не виден.");
-
-            y += AdvCheckStep;
-
-            // ---- inviting back the people who invite us ----
-            //
-            // The one switch in this program that makes it move the mouse, so
-            // it sits under ПАТИ with the rest of the party rules and it is
-            // off until he turns it on.
-            chkInviteBack = new ShadCheck
-            {
-                Text = "Invite back whoever invites me",
-                Location = new Point(AdvPadX, y + 4),
-                Checked = inviteBackOn
-            };
-            Ui.FitCheck(chkInviteBack);
-            chkInviteBack.CheckedChanged += delegate { inviteBackOn = chkInviteBack.Checked; };
-            pg.Controls.Add(chkInviteBack);
-
-            Ui.HelpAfter(pg, chkInviteBack, Ui.CheckTextStart, 470,
-                "Кто-то зовёт тебя в пати - программа зовёт его в ответ, к "
-                + "себе. Принимать его приглашение нельзя: ты окажешься в ЕГО "
-                + "пати и перестанешь быть лидером.\r\n\r\n"
-                + "КАК ЭТО РАБОТАЕТ ТЕПЕРЬ: программа читает плашку "
-                + "приглашения справа (SENT A PARTY INVITE), берёт с неё ник "
-                + "персонажа и печатает в чат /invite ник - той же очередью, "
-                + "что и ответы покупателям, не останавливая спам. Мышь не "
-                + "трогает, соц. панель не открывает, калибровка не нужна. "
-                + "Одного и того же игрока зовёт не чаще раза в две минуты.\r\n\r\n"
-                + "Всё, что ниже про клики, - запасной путь, он включается "
-                + "только если чтение экрана выключено (нет model.bin).\r\n\r\n"
-                + "Делает это руками, как ты: жмёт клавишу соц. панели, "
-                + "правый клик по строке в \"Invitation Received\", "
-                + "\"INVITE TO PARTY\". Ничьё имя при этом не читается - "
-                + "программа узнаёт только четыре постоянные надписи самой "
-                + "игры.\r\n\r\n"
-                + "Это единственное место, где программа двигает мышь. "
-                + "Работает только пока идёт круг и игра - активное окно; "
-                + "курсор возвращается на место после каждой попытки, даже "
-                + "неудачной. Если ты переключился из игры - курсор твой, его "
-                + "не трогают.\r\n\r\n"
-                + "Ни один клик не идёт в заданную точку: программа кликает "
-                + "только туда, где прямо сейчас нашла нужную надпись. Не "
-                + "нашла - закрывает панель и пишет в ленту решений, что "
-                + "именно не нашлось.\r\n\r\n"
-                + "На 1920x1080 работает сразу. На другом разрешении нажми "
-                + "\"Calibrate invites\" один раз без приглашения на "
-                + "экране и второй раз - когда приглашение висит.");
-
-            y += AdvCheckStep;
-
-            pg.Controls.Add(Ui.Text("Social panel key", AdvPadX, y + 6,
-                AdvColX - AdvPadX - 8, true));
-            inpSocialKey = new ShadInput(false)
-            {
-                Location = new Point(AdvColX, y),
-                Size = new Size(60, Theme.ControlHeight),
-                Text = socialKey
-            };
-            inpSocialKey.Inner.TextChanged += delegate { socialKey = inpSocialKey.Text; };
-            pg.Controls.Add(inpSocialKey);
-
-            y += 36;
-
-            var btnCalInv = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Calibrate invites",
-                Location = new Point(AdvPadX + 26, y),
-                Size = new Size(200, Theme.ControlHeight)
-            };
-            btnCalInv.Click += delegate { AfterSwitchToGame("калибровка приглашений", CalibrateInvites); };
-            pg.Controls.Add(btnCalInv);
-
-            y += 38;
-
-            // ---- handing the party over to the runner ----
-            //
-            // The second place in the program that moves the mouse, and the
-            // one with something to lose, so it is off until he turns it on
-            // and it does nothing at all without a name to hand the party to.
-            chkPromote = new ShadCheck
-            {
-                Text = "Hand the party over to the runner",
-                Location = new Point(AdvPadX, y + 4),
-                Checked = promoteOn
-            };
-            Ui.FitCheck(chkPromote);
-            chkPromote.CheckedChanged += delegate { promoteOn = chkPromote.Checked; };
-            pg.Controls.Add(chkPromote);
-
-            Ui.HelpAfter(pg, chkPromote, Ui.CheckTextStart, 470,
-                "Пати собрана, бегун приглашён пятым - программа делает его "
-                + "главой пати, а дальше ты пишешь в чат, кому платить, и "
-                + "ливаешь сам.\r\n\r\n"
-                + "Впиши ниже АККАУНТ бегуна - то, что стоит в скобках во "
-                + "второй строке меню участника: (Имя#1234). Можно целиком, "
-                + "можно только часть до решётки. Ник персонажа не подойдёт: "
-                + "его строку в меню программа прочитать не может, плашка "
-                + "подогнана под него вплотную. Не совпало - в журнале будет "
-                + "написано, какой аккаунт она там увидела.\r\n\r\n"
-                + "Как она это делает: правый клик по строке участника, потом "
-                + "ЧИТАЕТ надпись на плашке и аккаунт в шапке меню. Жмёт "
-                + "только если на кнопке написано ровно PROMOTE TO LEADER, "
-                + "дважды подряд, и в шапке стоит твой бегун. Любое другое "
-                + "чтение - меню закрывается, в журнал пишется, что именно "
-                + "прочиталось.\r\n\r\n"
-                + "Почему так строго: KICK FROM PARTY - соседняя кнопка, на "
-                + "45 пикселей ниже. Клик по позиции когда-нибудь выкинул бы "
-                + "покупателя из пати, поэтому по позиции она не кликает "
-                + "никогда.\r\n\r\n"
-                + "После клика она ждёт до 5 секунд, пока игра сама напишет "
-                + "\"... has become a leader of your party\", и говорит, "
-                + "подтвердилось или нет.\r\n\r\n"
-                + "Проверено на трёх твоих кадрах: кнопка найдена чтением на "
-                + "обоих кадрах меню, чужая надпись не принята ни разу, "
-                + "оповещение о смене главы прочитано. В живой игре ещё ни "
-                + "разу не запускалось - первый раз нажми сам, в хайдауте, и "
-                + "смотри на экран.");
-
-            y += AdvCheckStep;
-
-            pg.Controls.Add(Ui.Text("Runner's account (Name#1234)", AdvPadX, y + 6,
-                AdvColX - AdvPadX - 8, true));
-            inpRunner = new ShadInput(false)
-            {
-                Location = new Point(AdvColX, y),
-                Size = new Size(200, Theme.ControlHeight),
-                Text = runnerNick
-            };
-            inpRunner.Inner.TextChanged += delegate { runnerNick = inpRunner.Text; };
-            pg.Controls.Add(inpRunner);
-
-            y += 36;
-
-            var btnPromote = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Hand over the party",
-                Location = new Point(AdvPadX + 26, y),
-                Size = new Size(200, Theme.ControlHeight)
-            };
-            btnPromote.Click += delegate { AfterSwitchToGame("передача лидерства", HandOver); };
-            pg.Controls.Add(btnPromote);
-
-            y += 38;
-
-            // ---- ТЕЛЕГРАМ ----
-            y = Ui.Section(pg, "TELEGRAM", AdvPadX, y + AdvSectionGap, w);
-
-            chkTg = new ShadCheck
-            {
-                Text = "Telegram when the party is full",
-                Location = new Point(AdvPadX, y + 4),
-                Checked = tgOn
-            };
-            Ui.FitCheck(chkTg);
-            chkTg.CheckedChanged += delegate { tgOn = chkTg.Checked; };
-            pg.Controls.Add(chkTg);
-
-            Ui.HelpAfter(pg, chkTg, Ui.CheckTextStart, 480,
-                "Пишет тебе в Telegram одну строку, когда пати собралась: "
-                + "\"Пати собрана за 1:12\". Ников в нём нет. Вопросы "
-                + "покупателей - отдельная галочка ниже.\r\n\r\n"
-                + "Как настроить, один раз:\r\n"
-                + "1) в Telegram найди @BotFather, /newbot, он выдаст токен "
-                + "вида 8123456789:AAH...;\r\n"
-                + "2) вставь токен сюда;\r\n"
-                + "3) напиши своему боту любое сообщение (иначе он не имеет "
-                + "права тебе писать);\r\n"
-                + "4) нажми \"Find my chat\" - программа сама подхватит "
-                + "твой чат и пришлёт проверочное сообщение.\r\n\r\n"
-                + "Телефон получит уведомление, даже если Telegram на компе "
-                + "закрыт. Токен лежит в poe-chat-macro.json рядом с ключом "
-                + "gateway и в обновлениях не передаётся.");
-
-            y += AdvCheckStep;
-
-            pg.Controls.Add(Ui.Text("Bot token", AdvPadX, y + 6, AdvColX - AdvPadX - 8, true));
-            inpTgToken = new ShadInput(false)
-            {
-                Location = new Point(AdvColX, y),
-                Size = new Size(240, Theme.ControlHeight)
-            };
-            inpTgToken.Text = tgToken;
-            inpTgToken.SetPlaceholder("8123456789:AAH...");
-            inpTgToken.Inner.TextChanged += delegate { tgToken = inpTgToken.Text; };
-            pg.Controls.Add(inpTgToken);
-
-            y += AdvRowStep + 4;
-
-            var btnTgChat = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Find my chat",
-                Location = new Point(AdvPadX, y),
-                Size = new Size(140, Theme.ControlHeight)
-            };
-            btnTgChat.Click += delegate { FindTgChat(); };
-            pg.Controls.Add(btnTgChat);
-
-            // The memo, because the help bubble is only found by somebody who
-            // already knows to look under the question mark. It sits beside
-            // the button, not under it.
-            var btnTgHelp = new ShadButton
-            {
-                Variant = ShadVariant.Ghost,
-                Text = "How to set up",
-                Location = new Point(AdvPadX + 148, y),
-                Size = new Size(130, Theme.ControlHeight)
-            };
-            btnTgHelp.Click += delegate
-            {
-                MessageBox.Show(this, Tg.Howto, "Telegram: как настроить",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-            };
-            pg.Controls.Add(btnTgHelp);
-
-            y += 38;
-
-            // The journal's two controls. This page is still label-left, so
-            // these two rows use the token scale (FRONTEND.md section 2:
-            // a setting with a description, a button row) and nothing legacy:
-            // checkbox and button at PageX, description at the caption's x.
-            chkTgDaily = new ShadCheck
-            {
-                Text = "Daily summary in Telegram",
-                Checked = tgDaily
-            };
-            chkTgDaily.CheckedChanged += delegate { tgDaily = chkTgDaily.Checked; };
-            int dailyY = y;
-            Ui.SettingRow(pg, chkTgDaily,
-                "Вчерашние цифры одним сообщением, без звука. Только числа.",
-                w, ref y);
-            Ui.HelpAfter(pg, chkTgDaily, Ui.CheckTextStart, 480,
-                "Раз в сутки бот присылает одно сообщение с цифрами за "
-                + "прошлый день: сколько личных сообщений прочитано, кого "
-                + "позвали, сколько пати собрано и за какое время, сколько "
-                + "ошибок. Приходит без звука - это вчерашние цифры, будить "
-                + "ими не нужно.\r\n\r\n"
-                + "В сообщении только числа: ни ников, ни текста сообщений. "
-                + "Работает, когда включена галочка про Telegram выше и "
-                + "запущен авто-инвайт.");
-
-            // Questions on the phone. Same shape as the row above: the token
-            // scale, caption English, description and bubble Russian.
-            chkTgQuestions = new ShadCheck
-            {
-                Text = "Questions to Telegram",
-                Checked = tgQuestions
-            };
-            chkTgQuestions.CheckedChanged += delegate
-            {
-                tgQuestions = chkTgQuestions.Checked;
-                if (tgQuestions) EnsureTgPoller(); else StopTgPoller();
-            };
-            Ui.SettingRow(pg, chkTgQuestions,
-                "Вопрос покупателя приходит в чат бота с тремя кнопками.",
-                w, ref y);
-            Ui.HelpAfter(pg, chkTgQuestions, Ui.CheckTextStart, 480,
-                "Когда покупатель написал вопрос, на который у программы нет "
-                + "готового ответа, бот присылает его текст в твой чат и три "
-                + "кнопки:\r\n"
-                + "- Ответить и позвать: напиши ответ в чат бота, программа "
-                + "шепнёт его игроку и сразу позовёт в пати;\r\n"
-                + "- Позвать: позвать без ответа;\r\n"
-                + "- Игнор: ничего не делать.\r\n\r\n"
-                + "После нажатия вопрос удаляется (и твой ответ тоже), остаётся "
-                + "одна строка \"Ответил и позвал ...\", она исчезает через "
-                + "минуту. Если не вышло (пати уже полная, нет окна игры) - "
-                + "строка про неудачу придёт с уведомлением и тоже исчезнет "
-                + "через минуту. Без нажатия вопрос удаляется через 5 минут."
-                + "\r\n\r\n"
-                + "Работает только пока макрос запущен и включена галочка про "
-                + "Telegram выше. Пока идёт раунд, бот постоянно слушает чат, "
-                + "поэтому \"Find my chat\" в это время не работает.");
-
-            btnTgUpload = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Upload log",
-                Size = new Size(Ui.ButtonW("Upload log"), Theme.ControlHeight)
-            };
-            btnTgUpload.Click += delegate { UploadLog(); };
-            int uploadY = y;
-            Ui.ButtonRow(pg, w, ref y, btnTgUpload);
-            var uploadHelp = new HelpBadge
-            {
-                Location = new Point(btnTgUpload.Right + Ui.Gap8,
-                    uploadY + (Theme.ControlHeight - 18) / 2),
-                BubbleWidth = 480,
-                Help = "Отправляет в чат бота сегодняшний журнал (с шапкой) и, "
-                    + "если есть, архив с картинками калибровок за сегодня.\r\n\r\n"
-                    + "ВНИМАНИЕ: в журнале ники других игроков и их сообщения. "
-                    + "Файл уходит только в твой собственный чат с ботом - "
-                    + "дальше его пересылаешь сам, кому решишь. Токен бота и "
-                    + "ключ gateway в журнал не попадают."
-            };
-            pg.Controls.Add(uploadHelp);
-
-            lblTg = Ui.Text(TgStatus(), AdvPadX, y, w, true);
-            pg.Controls.Add(lblTg);
-
-            y += 24;
-
-            // ---- ОБНОВЛЕНИЯ ----
-            // Not a setting, so it no longer sits in the middle of the ones
-            // that are: its own block, at the bottom of the page.
-            y = Ui.Section(pg, "UPDATES", AdvPadX, y + AdvSectionGap, w);
-
-            Label lblVersion = Ui.Text("Version " + Updater.Version, AdvPadX, y + 7, 110, true);
-            pg.Controls.Add(lblVersion);
-
-            btnUpdate = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Check for updates",
-                Location = new Point(AdvPadX + 140, y),
-                Size = new Size(160, Theme.ControlHeight)
-            };
-            btnUpdate.Click += delegate { CheckForUpdate(); };
-            pg.Controls.Add(btnUpdate);
-
-            lblUpdate = Ui.Text("", AdvPadX + 312, y + 7, w - 328, true);
-            pg.Controls.Add(lblUpdate);
-
-            Ui.HelpAfter(pg, lblVersion, 0, 460,
-                "\"Check for updates\" спрашивает у GitHub, есть ли сборка новее "
-                + "этой, и если есть - качает её и ставит.\r\n\r\n"
-                + "Как это проходит: программа закрывается, поверх папки "
-                + "распаковывается новый exe со шрифтами, программа "
-                + "запускается снова. Твои настройки, профили и ключ от "
-                + "gateway лежат в poe-chat-macro.json - этого файла в "
-                + "обновлении нет, его не трогают.\r\n\r\n"
-                + "Пока макрос или авто-инвайт работают, кнопка ничего не "
-                + "делает: перезапуск в середине спама оборвал бы цикл.");
-
-            y += 48;
-            // keep the total honest as soon as anything feeding it changes
-            foreach (ShadNumeric n in new[] { numCycle, numOpenDelay, numPreSend, numJitter,
-                                              numCharDelay, numMaxTrade, numTradeStart })
-                n.ValueChanged += delegate { RefreshTiming(); };
-            inpSteps.Inner.TextChanged += delegate { RefreshTiming(); };
-            chkClipboard.CheckedChanged += delegate { RefreshTiming(); };
-            chkClose.CheckedChanged += delegate { RefreshTiming(); };
-            RefreshTiming();
-            FitScreenNote();
-        }
-
 
         // ---- self-update over GitHub releases ----
 
@@ -2246,157 +1160,7 @@ namespace PoeChatMacro
             return answer;
         }
 
-        // ---- custom macros: own hotkey, own list of chat lines with own delays ----
-
-        private void BuildMacros(Settings cfg)
-        {
-            var pg = pageMacros;
-            int w = ClientSize.Width - 32;
-
-            pg.Controls.Add(Ui.Small("Macro", 16, 12, 70, 18));
-
-            macroChips = new ShadButton[Settings.MacroCount];
-            for (int i = 0; i < Settings.MacroCount; i++)
-            {
-                int slot = i;
-                var chip = new ShadButton
-                {
-                    Text = (i + 1).ToString(CultureInfo.InvariantCulture),
-                    Location = new Point(16 + i * 66, 32),
-                    Size = new Size(60, Theme.ControlHeight),
-                    Radius = Theme.RadiusMd
-                };
-                chip.Click += delegate { SelectMacro(slot); };
-                macroChips[i] = chip;
-                pg.Controls.Add(chip);
-            }
-
-            inpMacroName = new ShadInput(false) { Location = new Point(16, 76), Size = new Size(220, Theme.ControlHeight) };
-            inpMacroName.Text = macros[activeMacro].Name;
-            inpMacroName.SetPlaceholder("macro name");
-            inpMacroName.Inner.TextChanged += delegate
-            {
-                macros[activeMacro].Name = inpMacroName.Text;
-                RefreshMacroChips();
-            };
-            pg.Controls.Add(inpMacroName);
-
-            pg.Controls.Add(Ui.Small("Bind", 248, 83, 44, 18));
-            hkMacro = new HotkeyBox
-            {
-                Location = new Point(292, 76),
-                Width = 150,
-                Key = (Keys)macros[activeMacro].Key
-            };
-            hkMacro.KeyChanged += delegate
-            {
-                macros[activeMacro].Key = (int)hkMacro.Key;
-                RefreshMacroChips();
-                RebindHotkeys();
-            };
-            pg.Controls.Add(hkMacro);
-
-            var btnRun = new ShadButton
-            {
-                Variant = ShadVariant.Primary,
-                Text = "Run now",
-                Location = new Point(456, 76),
-                Size = new Size(110, Theme.ControlHeight)
-            };
-            btnRun.Click += delegate { RunMacro(activeMacro); };
-            pg.Controls.Add(btnRun);
-
-            var btnClearMacro = new ShadButton
-            {
-                Variant = ShadVariant.Ghost,
-                Text = "Clear",
-                Location = new Point(574, 76),
-                Size = new Size(80, Theme.ControlHeight)
-            };
-            btnClearMacro.Click += delegate
-            {
-                macros[activeMacro].Name = "";
-                foreach (MacroVariant v in macros[activeMacro].Variants) v.Steps = "";
-                macros[activeMacro].Key = 0;
-                inpMacroName.Inner.Text = "";
-                inpMacroSteps.Text = "";
-                hkMacro.Key = Keys.None;
-                RefreshMacroChips();
-                RebindHotkeys();
-                UpdateStatus("Macro " + (activeMacro + 1) + " cleared.");
-            };
-            pg.Controls.Add(btnClearMacro);
-
-            pg.Controls.Add(Ui.Small("Lines to send  (text|delay in ms)", 16, 124, 200, 18));
-
-            var help = new HelpBadge
-            {
-                Location = new Point(236, 125),
-                BubbleWidth = 460,
-                Help =
-                    "Одна строка - одно сообщение в чат. Число после | это пауза ПОСЛЕ неё, "
-                    + "в миллисекундах. Строка, начинающаяся с #, это комментарий.\r\n\r\n"
-                    + "Чат выбирается тегом в начале строки:\r\n"
-                    + "$ trade    # global    % party    & guild    @ник - личка\r\n"
-                    + "Пример:   %заходите|500\r\n\r\n"
-                    + "{msg} подставляет ВЕСЬ текст активного слота со вкладки Basic. Это "
-                    + "замена, а не пустое место, куда можно дописать.\r\n\r\n"
-                    + "{cmd} {t} {lang} {tag} - из цикла Basic, тут тоже работают, но {t} это "
-                    + "тот канал, до которого цикл дошёл последним. Сам макрос номер канала "
-                    + "не крутит.\r\n\r\n"
-                    + "Срабатывает ОДИН раз на нажатие - это макрос, а не цикл. Не трогает "
-                    + "номер канала, счётчик и пул слотов. Задержки применяются у всех строк, "
-                    + "включая последнюю."
-            };
-            pg.Controls.Add(help);
-            help.BringToFront();
-
-            // one macro, two language versions - the active one is what the bind sends
-            variantButtons = new ShadButton[macros[activeMacro].Variants.Length];
-            for (int v = 0; v < variantButtons.Length; v++)
-            {
-                int which = v;
-                var vb = new ShadButton
-                {
-                    Text = macros[activeMacro].Variants[v].Name,
-                    Location = new Point(170 + v * 52, 330),
-                    Size = new Size(48, Theme.ControlHeight),
-                    Radius = Theme.RadiusMd
-                };
-                vb.Click += delegate { SelectVariant(which); };
-                variantButtons[v] = vb;
-                pg.Controls.Add(vb);
-            }
-            RefreshVariantButtons();   // ShadButton defaults to Primary - paint the real state
-
-            var btnTemplate = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Base template",
-                Location = new Point(16, 330),
-                Size = new Size(134, Theme.ControlHeight)
-            };
-            btnTemplate.Click += delegate { FillMacroTemplate(); };
-            pg.Controls.Add(btnTemplate);
-
-            inpMacroSteps = new ShadInput(true, true) { Location = new Point(16, 146), Size = new Size(w, 170) };
-            inpMacroSteps.Text = CurrentVariant().Steps;
-            inpMacroSteps.Inner.TextChanged += delegate
-            {
-                CurrentVariant().Steps = inpMacroSteps.Text;
-                RefreshVariantButtons();
-                RefreshMacroChips();
-            };
-            pg.Controls.Add(inpMacroSteps);
-
-            // Clear was pinned at a literal 574 and lost its caption to the
-            // window edge; Run now follows it.
-            Fits(btnClearMacro, Fit.PackRight);
-            Fits(btnRun, Fit.LeftOf, btnClearMacro, Ui.Gap8, 0);
-            Fits(inpMacroSteps, Fit.Wide);
-        }
-
-        // ------------------------------------------------------- Invites tab
+        // ------------------------------------------------------- the classifier gateway
 
         // The gateway the owner pays for. The URL is not a secret; the key is,
         // and it lives in the config file only - never in the repository.
@@ -2420,371 +1184,6 @@ namespace PoeChatMacro
             "deepseek-v4-flash-1214",
             "deepseek-v4-pro-0813"
         };
-
-        private void BuildInvites(Settings cfg)
-        {
-            var pg = pageInvites;
-            // This page scrolls, and the vertical scrollbar eats the right
-            // margin: laying it out to the full width adds a horizontal bar.
-            int w = ClientSize.Width - 50;
-
-            pg.Controls.Add(Ui.Text("Auto-invite", 16, 4, 120, false));
-
-            var help = new HelpBadge
-            {
-                Location = new Point(110, 5),
-                BubbleWidth = 470,
-                Help =
-                    "Читает СОБСТВЕННЫЙ лог игры - не смотрит в экран, не лезет в память "
-                    + "и сам по себе ничего не пишет, кроме строк, которые ты задал ниже.\r\n\r\n"
-                    + "Каждое сообщение в личку раскладывается по пяти корзинам: buy, question, "
-                    + "haggle, thanks, junk. /invite уходит только на buy. Ответ уходит только "
-                    + "на question, и только если ты написал ответ для его темы. На торг, "
-                    + "спасибо и мусор программа молчит.\r\n\r\n"
-                    + "На вопрос она ОТВЕЧАЕТ, но НЕ зовёт. Человек после ответа сам пишет '+', "
-                    + "и вот этот '+' уже превращается в инвайт.\r\n\r\n"
-                    + "Party slots - это потолок на ОТПРАВЛЕННЫЕ инвайты, а не на дошедших. На "
-                    + "последнем спам-цикл останавливается сам, дальше пачка твоя.\r\n\r\n"
-                    + "Язык ответа выбирает само сообщение: есть хоть одна кириллическая буква "
-                    + "- уходит русская строка, иначе английская.\r\n\r\n"
-                    + "Нейросеть только ВЫБИРАЕТ тему. Каждое слово, которое попадёт в чат, "
-                    + "написано тобой. Если gateway выключен, тормозит или недоступен, решает "
-                    + "встроенный словарь, и программа продолжает работать.\r\n\r\n"
-                    + "Вопрос, на который ответа нет, падает в 'Needs an answer'. Выбери рядом "
-                    + "тему и нажми 'Make a topic', чтобы завести на него ответ."
-            };
-            pg.Controls.Add(help);
-            help.BringToFront();
-
-            chkInvite = new ShadCheck
-            {
-                Text = "Watch the game log and invite buyers",
-                Location = new Point(16, 30),
-                Width = w,
-                Checked = inviteOn
-            };
-            chkInvite.CheckedChanged += delegate
-            {
-                inviteOn = chkInvite.Checked;
-                if (inviteOn) StartWatcher();
-                else StopWatcher("Watcher off.");
-            };
-            pg.Controls.Add(chkInvite);
-
-            pg.Controls.Add(Ui.Small("Game log  (Path of Exile\\logs\\Client.txt)", 16, 58, 320, 18));
-
-            inpLogPath = new ShadInput(false)
-            {
-                Location = new Point(16, 78),
-                Size = new Size(Math.Max(200, w - 132), Theme.ControlHeight)
-            };
-            inpLogPath.Text = gameLogPath;
-            inpLogPath.SetPlaceholder("C:\\...\\Path of Exile\\logs\\Client.txt");
-            inpLogPath.Inner.TextChanged += delegate { gameLogPath = inpLogPath.Text; };
-            pg.Controls.Add(inpLogPath);
-
-            var btnBrowse = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Browse",
-                Location = new Point(16 + Math.Max(200, w - 132) + 8, 78),
-                Size = new Size(108, Theme.ControlHeight)
-            };
-            btnBrowse.Click += delegate { BrowseLog(); };
-            pg.Controls.Add(btnBrowse);
-
-            pg.Controls.Add(Ui.Small("Party slots", 16, 120, 100, 18));
-            pg.Controls.Add(Ui.Small("Asking price, div", 124, 120, 120, 18));
-            pg.Controls.Add(Ui.Small("Classifier model", 256, 120, 200, 18));
-
-            numSlots = new ShadNumeric
-            {
-                Location = new Point(16, 138),
-                Width = 100,
-                Minimum = 1,
-                Maximum = 20
-            };
-            numSlots.Value = inviteSlots;
-            numSlots.ValueChanged += delegate
-            {
-                int v = numSlots.Value;
-                if (v == inviteSlots) return;
-                bool grew = v > inviteSlots;
-                inviteSlots = v;
-                SyncEngineConfig();
-                // Raising the cap frees slots, and the names already waiting in
-                // the queue are what fills them.
-                if (grew) DrainEngine();
-            };
-            pg.Controls.Add(numSlots);
-
-            inpAskPrice = new ShadInput(false)
-            {
-                Location = new Point(124, 138),
-                Size = new Size(124, Theme.ControlHeight)
-            };
-            inpAskPrice.Text = askPriceDiv.ToString(CultureInfo.InvariantCulture);
-            inpAskPrice.Inner.TextChanged += delegate
-            {
-                double v;
-                if (!double.TryParse(inpAskPrice.Text.Trim(), NumberStyles.Float,
-                        CultureInfo.InvariantCulture, out v) || v <= 0) return;
-                askPriceDiv = v;
-                // Through the lock, not straight at the static: the watcher
-                // thread reads it, and a double written off-lock is not
-                // guaranteed to be seen whole.
-                SyncEngineConfig();
-            };
-            pg.Controls.Add(inpAskPrice);
-
-            selModel = new ShadSelect
-            {
-                Location = new Point(256, 138),
-                Width = Math.Max(200, w - 256)
-            };
-            selModel.SetItems(ApiModels);
-            selModel.SelectedItem = apiModel;
-            if (selModel.SelectedIndex < 0)
-            {
-                // A model from a profile this build does not list is still his
-                // choice: show it rather than silently swapping it out.
-                var merged = new List<string>(ApiModels);
-                merged.Insert(0, apiModel);
-                selModel.SetItems(merged.ToArray());
-                selModel.SelectedItem = apiModel;
-            }
-            selModel.SelectedChanged += delegate
-            {
-                if (selModel.SelectedItem.Length == 0) return;
-                apiModel = selModel.SelectedItem;
-                RebuildModel();
-            };
-            pg.Controls.Add(selModel);
-
-            pg.Controls.Add(Ui.Small("API key  (stored in the config file, never in the repo)",
-                16, 178, 360, 18));
-
-            inpApiKey = new ShadInput(false)
-            {
-                Location = new Point(16, 198),
-                Size = new Size(Math.Max(200, w - 124), Theme.ControlHeight)
-            };
-            inpApiKey.Text = apiKey;
-            inpApiKey.Inner.UseSystemPasswordChar = true;
-            inpApiKey.SetPlaceholder("sk-...");
-            inpApiKey.Inner.TextChanged += delegate
-            {
-                apiKey = inpApiKey.Text;
-                RebuildModel();
-            };
-            pg.Controls.Add(inpApiKey);
-
-            var btnShowKey = new ShadButton
-            {
-                Variant = ShadVariant.Ghost,
-                Text = "Show",
-                Location = new Point(16 + Math.Max(200, w - 124) + 8, 198),
-                Size = new Size(108, Theme.ControlHeight)
-            };
-            btnShowKey.Click += delegate
-            {
-                bool hidden = inpApiKey.Inner.UseSystemPasswordChar;
-                inpApiKey.Inner.UseSystemPasswordChar = !hidden;
-                btnShowKey.Text = hidden ? "Hide" : "Show";
-                btnShowKey.Invalidate();
-            };
-            pg.Controls.Add(btnShowKey);
-
-            chkApi = new ShadCheck
-            {
-                Text = "Use the model to sort whispers (off = the built-in word list)",
-                Location = new Point(16, 238),
-                Width = w,
-                Checked = apiOn
-            };
-            chkApi.CheckedChanged += delegate
-            {
-                apiOn = chkApi.Checked;
-                RebuildModel();
-            };
-            pg.Controls.Add(chkApi);
-
-            pg.Controls.Add(Ui.Small("Never invite these - one name per line", 16, 266, 300, 18));
-            inpIgnore = new ShadInput(true) { Location = new Point(16, 286), Size = new Size(300, 54) };
-            inpIgnore.Text = ignoreList;
-            inpIgnore.Inner.TextChanged += delegate
-            {
-                ignoreList = inpIgnore.Text;
-                SyncEngineConfig();
-            };
-            pg.Controls.Add(inpIgnore);
-
-            // ---- the vocabulary: his topics, his words, edited in one place
-            pg.Controls.Add(Ui.Text("Answers and keywords - your words, nobody else's", 16, 352, 400, false));
-
-            var helpAnswers = new HelpBadge
-            {
-                Location = new Point(300, 353),
-                BubbleWidth = 480,
-                Help =
-                    "Нейросеть не сочиняет текст. Она только определяет, О ЧЁМ спросили, "
-                    + "а в чат уходит та строка, которую ты написал сам.\r\n\r\n"
-                    + "Edit topics and words открывает редактор, где лежит всё, по чему "
-                    + "программа принимает решения:\r\n\r\n"
-                    + "ТЕМЫ ВОПРОСОВ - можно добавлять свои, переименовывать и удалять. "
-                    + "У темы есть ключевые слова (по ним её узнают) и два ответа - русский "
-                    + "и английский. Язык выбирается по сообщению покупателя: есть кириллица "
-                    + "- уходит русская строка.\r\n\r\n"
-                    + "СПИСКИ СЛОВ - по каким словам сообщение считается заявкой на инвайт, "
-                    + "мусором, благодарностью или продажей тебе вещи. Пиши корень, а не "
-                    + "слово целиком: 'мест' ловит и 'место', и 'места', и 'есть ещё место'.\r\n\r\n"
-                    + "Оставишь ответ пустым - на эту тему автоответа не будет, сообщение "
-                    + "уйдёт в 'Needs an answer' и ответишь руками."
-            };
-            pg.Controls.Add(helpAnswers);
-            helpAnswers.BringToFront();
-
-            lblVocab = Ui.Small("", 16, 386, Math.Max(200, w - 240), 18);
-            pg.Controls.Add(lblVocab);
-
-            btnVocab = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Edit topics and words",
-                Location = new Point(Math.Max(220, w - 216), 378),
-                Size = new Size(216, Theme.ControlHeight)
-            };
-            btnVocab.Click += delegate { EditVocabulary(""); };
-            pg.Controls.Add(btnVocab);
-            RefreshVocabLine();
-
-            // ---- the three read-only panes
-            int paneTop = 424;
-            pg.Controls.Add(Ui.Small("Waiting for a slot", 16, paneTop, 118, 18));
-
-            var helpQueue = new HelpBadge
-            {
-                Location = new Point(136, paneTop - 2),
-                BubbleWidth = 430,
-                Help =
-                    "Покупатели, которые написали, когда пачка уже была полной.\r\n\r\n"
-                    + "Это просто запись, а не очередь на инвайт: на новом круге "
-                    + "программа их НЕ зовёт. Круг достаётся тем, кто пишет сейчас, "
-                    + "а не тем, кто спрашивал полчаса назад и давно ушёл с другим.\r\n\r\n"
-                    + "Если кто-то из них всё ещё хочет - он напишет ещё раз и будет "
-                    + "позван как все, и тогда же пропадёт из этого списка. Позвать "
-                    + "любого из них руками тебе никто не мешает.\r\n\r\n"
-                    + "Никому из них ничего не отправлено - они не знают, что записаны. "
-                    + "Список хранит последние 60 ников и чистится кнопкой Reset counters."
-            };
-            pg.Controls.Add(helpQueue);
-            helpQueue.BringToFront();
-            pg.Controls.Add(Ui.Small("Counters", 330, paneTop, 200, 18));
-
-            inpQueue = ReadOnlyPane(16, paneTop + 20, 300, 72);
-            pg.Controls.Add(inpQueue);
-
-            var card = new ShadCard
-            {
-                Location = new Point(330, paneTop + 20),
-                Size = new Size(Math.Max(200, w - 314), 72)
-            };
-            lblCounters = Ui.Text("invited 0, arrived 0", 14, 12, Math.Max(180, w - 342), false);
-            card.Controls.Add(lblCounters);
-            Label lblCardNote = Ui.Small("the cap counts invites sent",
-                14, 38, Math.Max(180, w - 342), 30);
-            card.Controls.Add(lblCardNote);
-            pg.Controls.Add(card);
-
-            int askTop = paneTop + 100;
-            var helpPending = new HelpBadge
-            {
-                Location = new Point(440, askTop - 2),
-                BubbleWidth = 450,
-                Help =
-                    "Сообщения, на которые программа отвечать не стала: тему вопроса она не "
-                    + "распознала, либо ответ для этой темы ты оставил пустым.\r\n\r\n"
-                    + "Этим людям НИЧЕГО не отправлено - отвечай сам в игре.\r\n\r\n"
-                    + "Если один и тот же вопрос лезет постоянно: ткни строку, выбери справа "
-                    + "тему, к которой он относится, и нажми Make a topic - откроется "
-                    + "редактор на этой теме, напиши ответ, и дальше он будет уходить "
-                    + "сам.\r\n\r\n"
-                    + "Нет подходящей темы - выбери (new topic) и заведи свою: id, "
-                    + "ключевые слова и два ответа."
-            };
-            pg.Controls.Add(helpPending);
-            helpPending.BringToFront();
-
-            pg.Controls.Add(Ui.Small("Needs an answer - click a line, pick its topic, make a topic",
-                16, askTop, 420, 18));
-
-            inpPending = ReadOnlyPane(16, askTop + 20, Math.Max(200, w - 224), 78);
-            pg.Controls.Add(inpPending);
-
-            selTopic = new ShadSelect
-            {
-                Location = new Point(16 + Math.Max(200, w - 224) + 8, askTop + 20),
-                Width = 208,
-                Placeholder = "topic"
-            };
-            selTopic.SetItems(TopicIds());
-            pg.Controls.Add(selTopic);
-
-            var btnMake = new ShadButton
-            {
-                Variant = ShadVariant.Outline,
-                Text = "Make a topic",
-                Location = new Point(16 + Math.Max(200, w - 224) + 8, askTop + 60),
-                Size = new Size(208, Theme.ControlHeight)
-            };
-            btnMake.Click += delegate { MakeTopic(); };
-            pg.Controls.Add(btnMake);
-
-            // Everything on this page was sized off a `w` frozen at build time.
-            // Same shapes, re-applied against the running width at layout.
-            Fits(chkInvite, Fit.Wide);
-            Fits(btnBrowse, Fit.PackRight);
-            Fits(inpLogPath, Fit.FillTo, btnBrowse, Ui.Gap8, 200);
-            Fits(selModel, Fit.Wide);
-            Fits(btnShowKey, Fit.PackRight);
-            Fits(inpApiKey, Fit.FillTo, btnShowKey, Ui.Gap8, 200);
-            Fits(chkApi, Fit.Wide);
-            Fits(btnVocab, Fit.PackRight);
-            Fits(card, Fit.Wide);
-            Fits(lblCounters, Fit.InParent, null, 0, 180);
-            Fits(lblCardNote, Fit.InParent, null, 0, 180);
-            Fits(selTopic, Fit.PackRight);
-            Fits(btnMake, Fit.PackRight);
-            Fits(inpPending, Fit.FillTo, selTopic, Ui.Gap8, 200);
-
-            RefreshInvitePanes();
-
-            // A theme switch rebuilds this page; the watcher is not restarted,
-            // and it only starts at all for a log file that exists.
-            if (inviteOn) StartWatcher();
-
-        }
-
-        private static ShadInput ReadOnlyPane(int x, int y, int w, int h)
-        {
-            var pane = new ShadInput(true) { Location = new Point(x, y), Size = new Size(w, h) };
-            pane.Inner.ReadOnly = true;
-            pane.Inner.ScrollBars = ScrollBars.None;   // ugly, off-theme; the wheel still works
-            pane.Inner.WordWrap = true;
-            return pane;
-        }
-
-        // The decision log is columnar: wrapping it would destroy the columns, and
-        // a horizontal scrollbar is not an option here, so it is plain mono text
-        // clipped at the right edge. The wheel still scrolls it vertically.
-        private static ShadInput MonoPane(int x, int y, int w, int h)
-        {
-            var pane = new ShadInput(true, true) { Location = new Point(x, y), Size = new Size(w, h) };
-            pane.Inner.ReadOnly = true;
-            pane.Inner.ScrollBars = ScrollBars.None;
-            pane.Inner.WordWrap = false;
-            return pane;
-        }
 
         private void BrowseLog()
         {
@@ -3610,9 +2009,7 @@ namespace PoeChatMacro
                 if (lblFill.Text != span) lblFill.Text = span;
             }
 
-            // The card's right-hand fields are measured, so they have to be
-            // re-packed whenever one of them changes length.
-            PackStatusCard(Ui.ContentW(ClientSize.Width, false));
+            PackStatusCard();
         }
 
         // DecisionLog is the engine's own vocabulary and the log file's; the
@@ -3662,11 +2059,10 @@ namespace PoeChatMacro
         {
             RefreshDecisionPane();
 
-            if (inpQueue == null || lblCounters == null || inpPending == null) return;
+            if (inpQueue == null || inpPending == null) return;
 
             string queue, pending;
             int invited, arrived;
-            bool full;
             int slots = 0;
             bool haveEngine = false;
             lock (engineLock)
@@ -3677,7 +2073,6 @@ namespace PoeChatMacro
                     pending = "";
                     invited = 0;
                     arrived = 0;
-                    full = false;
                 }
                 else
                 {
@@ -3685,7 +2080,6 @@ namespace PoeChatMacro
                     pending = string.Join("\r\n", engine.Pending.ToArray());
                     invited = engine.InvitesSent;
                     arrived = engine.Arrived;
-                    full = engine.PartyFull;
                     slots = engine.Config.Slots;
                     haveEngine = true;
                 }
@@ -3693,12 +2087,9 @@ namespace PoeChatMacro
 
             if (inpQueue.Inner.Text != queue) inpQueue.Inner.Text = queue;
             if (inpPending.Inner.Text != pending) inpPending.Inner.Text = pending;
-            // The state the game put us in is the first thing he needs to see:
-            // it explains why nothing is being invited and why the spam died.
-            lblCounters.Text = "invited " + invited + ", arrived " + arrived
-                + (full ? "  -  PARTY FULL, press START for the next one" : "");
 
-            // The Session page's round tally: lblCounters' two numbers, the invites against the cap.
+            // The Session page's round tally (the old counters card's two numbers): the invites against the cap,
+            // and who arrived. A full party is the rail's to say (docs/REDESIGN.md section 8).
             // No engine (auto-invite never switched on) means there is nothing to count: no tally.
             if (sessionTally != null)
             {
@@ -3872,259 +2263,19 @@ namespace PoeChatMacro
             }
         }
 
-        private ShadNumeric AddRow(Panel pg, string label, ref int y, int min, int max, int val, int step)
-        {
-            pg.Controls.Add(Ui.Text(label, AdvPadX, y + 6, AdvColX - AdvPadX - 8, true));
-            var n = new ShadNumeric
-            {
-                Location = new Point(AdvColX, y),
-                Width = 140,
-                Minimum = min,
-                Maximum = max,
-                Step = step
-            };
-            n.Value = val;
-            pg.Controls.Add(n);
-            y += AdvRowStep;
-            return n;
-        }
-
-        private ShadCheck AddCheck(Panel pg, string label, ref int y, bool value)
-        {
-            var c = new ShadCheck
-            {
-                Text = label,
-                Location = new Point(AdvPadX, y),
-                Size = new Size(ClientSize.Width - 32, 22),
-                Checked = value
-            };
-            pg.Controls.Add(c);
-            y += AdvCheckStep;
-            return c;
-        }
-
         // ----------------------------------------------------------- engine
 
-        // The window is resizable, so the Basic tab reflows: fixed blocks keep their
-        // height and the message box absorbs whatever vertical slack is left.
-        private const int AdvancedContentHeight = 1010;
-
-        [DllImport("user32.dll")] private static extern bool ReleaseCapture();
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
-        private const int WM_NCLBUTTONDOWN = 0x00A1;
 
+#pragma warning disable 169   // unused since the grips went; declared until the final merge (docs/REDESIGN.md section 3)
         private Control gripRight, gripBottom, gripLeft, gripCorner;
+#pragma warning restore 169
 
-        // The pages cover the client area edge to edge, so WM_NCHITTEST on the form
-        // never sees the pointer - a child window gets it instead and the frame is
-        // unreachable. These thin strips sit on top of everything and hand the drag
-        // straight to the window manager.
-        private Control MakeGrip(Cursor cursor, int hitCode)
-        {
-            var strip = new Control { Cursor = cursor, BackColor = Theme.P.Background, TabStop = false };
-            strip.MouseDown += delegate(object sender, MouseEventArgs e)
-            {
-                if (e.Button != MouseButtons.Left) return;
-                ReleaseCapture();
-                SendMessage(Handle, WM_NCLBUTTONDOWN, hitCode, 0);
-            };
-            Controls.Add(strip);
-            strip.BringToFront();
-            return strip;
-        }
-
-        private void BuildGrips()
-        {
-            gripRight = MakeGrip(Cursors.SizeWE, HTRIGHT);
-            gripLeft = MakeGrip(Cursors.SizeWE, HTLEFT);
-            gripBottom = MakeGrip(Cursors.SizeNS, HTBOTTOM);
-            gripCorner = MakeGrip(Cursors.SizeNWSE, HTBOTTOMRIGHT);
-        }
-
-        private void LayoutGrips()
-        {
-            if (gripRight == null) return;
-            int w = ClientSize.Width, h = ClientSize.Height;
-            const int g = GripSize;
-
-            gripLeft.SetBounds(0, 104, g, Math.Max(0, h - 104 - g));
-            gripRight.SetBounds(w - g, 104, g, Math.Max(0, h - 104 - g));
-            gripBottom.SetBounds(0, h - g, Math.Max(0, w - 14), g);
-            gripCorner.SetBounds(w - 14, h - 14, 14, 14);
-
-            gripLeft.BringToFront();
-            gripRight.BringToFront();
-            gripBottom.BringToFront();
-            gripCorner.BringToFront();
-        }
-
-        // ---- rule 13, made mechanical (docs/FRONTEND.md) -------------------
-        // "No control's width is derived from ClientSize at build time." The
-        // rule was there; the code froze a width anyway, on every page, and a
-        // window narrower than the constructor assumed packed Lock, Delete and
-        // Clear off their own right edge. So a control that depends on the
-        // window width now records HOW it depends, once, and LayoutElastic
-        // re-applies that against the RUNNING client width.
-        private enum Fit
-        {
-            Wide,        // full-bleed from its own left to the content right edge
-            PackRight,   // keeps its width, flush to the content right edge
-            LeftOf,      // keeps its width, sits a gap left of another control
-            FillTo,      // grows up to a gap before another control
-            InParent     // full-bleed inside its own parent, minus the card padding
-        }
-
-        private sealed class Elastic
-        {
-            public Control C;
-            public Fit How;
-            public Control Other;
-            public int Gap;
-            public int MinW;
-        }
-
-        private readonly List<Elastic> elastics = new List<Elastic>();
-
-        private void Fits(Control c, Fit how) { Fits(c, how, null, 0, 0); }
-
-        private void Fits(Control c, Fit how, Control other, int gap, int minW)
-        {
-            elastics.Add(new Elastic { C = c, How = how, Other = other, Gap = gap, MinW = minW });
-        }
-
-        // Registered right-to-left, applied in the same order, so a control
-        // that fills up to another one reads a Left that is already correct.
-        private void LayoutElastic(int pw)
-        {
-            for (int i = 0; i < elastics.Count; i++)
-            {
-                Elastic e = elastics[i];
-                Control c = e.C;
-                if (c == null || c.IsDisposed || c.Parent == null) continue;
-
-                if (e.How == Fit.InParent)
-                {
-                    c.Width = Math.Max(e.MinW, c.Parent.Width - Ui.CardPad - c.Left);
-                    continue;
-                }
-
-                bool scrolling = c.Parent == pageAdvanced || c.Parent == pageInvites;
-                int right = Ui.PageX + Ui.ContentW(pw, scrolling);
-                switch (e.How)
-                {
-                    case Fit.Wide:
-                        c.Width = Math.Max(e.MinW, right - c.Left);
-                        break;
-                    case Fit.PackRight:
-                        c.Left = Math.Max(Ui.PageX, right - c.Width);
-                        break;
-                    case Fit.LeftOf:
-                        if (e.Other != null)
-                            c.Left = Math.Max(Ui.PageX, e.Other.Left - e.Gap - c.Width);
-                        break;
-                    case Fit.FillTo:
-                        if (e.Other != null)
-                            c.Width = Math.Max(e.MinW, e.Other.Left - e.Gap - c.Left);
-                        break;
-                }
-            }
-        }
-
+        // The window is one fixed size per state and the shell owns its geometry (Shell.cs LayoutShell). Before the
+        // shell exists there is nothing to lay out.
         private void LayoutPages()
         {
-            // Once the redesign's shell exists the legacy geometry below must never run again: the new
-            // page builders re-assign the same fields, and the legacy layout would drag them back.
-            if (shellBuilt) { LayoutShell(); return; }
-            if (pageBasic == null) return;
-
-            int pw = ClientSize.Width;
-            int ph = Ui.ContentBudget(ClientSize.Height);
-            pageBasic.SetBounds(0, 104, pw, ph);
-            pageAdvanced.SetBounds(0, 104, pw, ph);
-            pageMacros.SetBounds(0, 104, pw, ph);
-            pageInvites.SetBounds(0, 104, pw, ph);
-
-            // Content taller than the window scrolls instead of being cut off.
-            LayoutBasic(pw, ph);
-            LayoutAdvanced(pw);
-            LayoutElastic(pw);
-
-            // The two bars measure the page they own rather than trusting a
-            // constant: a row added to a page used to make its last sections
-            // unreachable until someone remembered to bump a number.
-            if (advScroll != null)
-            {
-                advScroll.BringToFront();
-                advScroll.AfterLayoutMeasured(PageBottomGutter);
-            }
-            if (invScroll != null)
-            {
-                invScroll.BringToFront();
-                invScroll.AfterLayoutMeasured(PageBottomGutter);
-            }
-        }
-
-        private void LayoutBasic(int pw, int ph)
-        {
-            if (inpMessage == null || statusCard == null) return;
-
-            int contentW = Ui.ContentW(pw, false);
-
-            // Everything full-bleed follows the window; the vertical rhythm is
-            // fixed by the steps in Ui and is never recomputed here.
-            for (int i = 0; i < basicWide.Count; i++)
-            {
-                Control c = basicWide[i];
-                if (c == null || c.IsDisposed) continue;
-                // Full-bleed means "to the content right edge", which for a
-                // description indented under its checkbox is NOT the whole
-                // column: they were all given contentW and hung 26 px over.
-                c.Width = Math.Max(1, contentW - (c.Left - Ui.PageX));
-            }
-
-            RefreshChips();
-            PackNameRow(contentW, inpName.Top);
-
-            int colW = Ui.ColW(contentW);
-            int colRightX = Ui.ColRightX(contentW);
-            int colRightW = Ui.ColRightW(contentW);
-            lblMaxCap.SetBounds(Ui.PageX, lblMaxCap.Top, colW, Ui.LineH);
-            lblStartCap.SetBounds(colRightX, lblStartCap.Top, colRightW, Ui.LineH);
-            numMaxTrade.SetBounds(Ui.PageX, numMaxTrade.Top, colW, Theme.ControlHeight);
-            numTradeStart.SetBounds(colRightX, numTradeStart.Top, colRightW, Theme.ControlHeight);
-
-            // The one primary is packed to the right edge; the other three keep
-            // the places Ui.ButtonRow gave them.
-            btnSave.Location = new Point(Ui.PageX + contentW - btnSave.Width, btnSave.Top);
-
-            PackStatusCard(contentW);
-
-            if (chkFollow != null)
-                chkFollow.Left = Ui.PageX + contentW - chkFollow.Width;
-
-            if (inpDecisions != null)
-                inpDecisions.SetBounds(Ui.PageX, inpDecisions.Top, contentW,
-                    Ui.FillPaneHeight(inpDecisions.Top, ph));
-        }
-
-        private void LayoutAdvanced(int pw)
-        {
-            if (inpSteps == null) return;
-            int w = Ui.ContentW(pw, true);
-            inpSteps.Width = w;
-            foreach (Control c in pageAdvanced.Controls)
-            {
-                if (c.Left != Ui.PageX) continue;
-                // A section hairline is a 1 px panel; it was built against the
-                // constructor's width and stuck out of every narrower window.
-                var rule = c as Panel;
-                if (rule != null && rule.Height == 1) { rule.Width = w; continue; }
-                // A control sized to the whole column - a description, or a
-                // switch whose hit box spans the row - is re-sized to the
-                // column the window actually has. A text-sized one (FitCheck,
-                // a caption) is left alone: shrinking it would cut the words.
-                if (c.Width > 400 && (c is Label || c is ShadCheck)) c.Width = w;
-            }
+            if (shellBuilt) LayoutShell();
         }
 
         protected override void OnResize(EventArgs e)
@@ -4305,15 +2456,6 @@ namespace PoeChatMacro
             return ms;
         }
 
-        private static string FormatSpan(double ms)
-        {
-            double sec = ms / 1000.0;
-            if (sec < 60) return sec.ToString("0.0", CultureInfo.InvariantCulture) + " с";
-            int min = (int)(sec / 60);
-            double rest = sec - min * 60;
-            return min + " мин " + rest.ToString("0", CultureInfo.InvariantCulture) + " с";
-        }
-
         private void RefreshTiming()
         {
             RefreshPreview();
@@ -4322,7 +2464,6 @@ namespace PoeChatMacro
             List<Step> st = ParseSteps(inpSteps.Text);
             if (st.Count == 0)
             {
-                if (lblTiming != null) lblTiming.Text = "шагов нет - считать нечего.";
                 if (roundEstimate != null) roundEstimate.SetParts("шагов нет - считать нечего.");
                 return;
             }
@@ -4338,13 +2479,6 @@ namespace PoeChatMacro
             }
 
             int gap = numCycle.Value + numJitter.Value / 2;
-            double ten = 10.0 * lap + 9.0 * gap;   // nine gaps sit between ten laps
-
-            // The legacy label is parked with Advanced; the Messages page reads the same numbers.
-            if (lblTiming != null)
-                lblTiming.Text = string.Format(CultureInfo.InvariantCulture,
-                    "1 круг   ~ {0}   (без паузы между каналами){1}10 кругов ~ {2}   (плюс 9 пауз по {3})",
-                    FormatSpan(lap), "\r\n", FormatSpan(ten), FormatSpan(gap));
             if (roundEstimate != null) roundEstimate.SetParts(EstimateParts(lap, gap));
         }
         private void RefreshChips()
@@ -4432,7 +2566,7 @@ namespace PoeChatMacro
             lblState.ForeColor = running ? Theme.P.Success : Theme.P.Foreground;
             lblDetail.Text = pendingStatus;
             if (statusBar != null) statusBar.Say(pendingStatus);
-            PackStatusCard(Ui.ContentW(ClientSize.Width, false));
+            PackStatusCard();
         }
 
         private static List<Step> ParseSteps(string text)
@@ -6913,10 +5047,9 @@ namespace PoeChatMacro
         // long ones right after a refusal. Reserving the most it can need left
         // an empty hole in the middle of the section, so the label takes the
         // height its text needs and every control below it moves with it.
-        // Whichever panel holds lblScreen is the one re-laid: the parked legacy
-        // page while BuildAdvanced runs, then the Settings section "Party and
-        // screen" (Page.SettingsMore.cs), which scrolls once the release
-        // window's rows make it taller than the page.
+        // Whichever panel holds lblScreen is the one re-laid: the Settings
+        // section "Party and screen" (Page.SettingsMore.cs), which scrolls once
+        // the release window's rows make it taller than the page.
         private void FitScreenNote()
         {
             if (lblScreen == null || lblScreen.IsDisposed) return;
@@ -6953,9 +5086,9 @@ namespace PoeChatMacro
             // reading is visible, the three-line one a calibration actually
             // writes falls past the last reachable pixel, and the line looks
             // dead - "works, then stops working", in his words, on 2026-12-22.
-            int gutter = bar == advScroll ? PageBottomGutter : Kit.PadY;
+            int gutter = Kit.PadY;
             bar.AfterLayoutMeasured(gutter);
-            if (bar != partyScroll) return;     // the parked legacy page: as before
+            if (bar != partyScroll) return;     // a host this method does not know: measured, not pinned
             PinPartyRight(bar);
 
             // Reachable is not enough: the note is what he looks at after a

@@ -1,14 +1,10 @@
 ﻿// The window shell of the redesign: chrome row, rail, three pages, status bar, and the collapse to the rail.
 // Contract: docs/REDESIGN.md sections 5-7. Reference pixels: tools/mock/Mock.cs Chrome(), Rail(), Collapsed().
 //
-// How the build works during the sprint:
-//   1. BuildUi still runs the four LEGACY builders (BuildBasic / BuildAdvanced / BuildMacros / BuildInvites):
-//      they create every control field with its wiring. Their panels are PARKED - hidden, never shown.
-//   2. BuildShell then builds the new window. Each new page builder re-creates the controls it owns,
-//      assigning the SAME fields, so the field now points at the visible control and the parked one is dead.
-//      The shell itself re-creates btnStart / btnStop (children of the rail) and btnLock (the collapse button).
-//   3. LayoutPages stops touching legacy geometry once the shell exists (see the guard there).
-// Parking keeps every field non-null while pages are written in parallel; phase D removes the legacy builders.
+// How the window is built: BuildUi makes the title bar and calls BuildShell, which builds everything else -
+// the engine's status fields (never shown), the tabs, the collapse button (btnLock), the rail with btnStart /
+// btnStop, the pages from the page table, and the status bar. Each page builder (Page.*.cs) creates the controls
+// it owns and assigns their fields. The legacy builders and their parked pages are gone (phase D).
 //
 // The shell is also where the rail's model comes from: ReadRail() turns existing fields and the engine into a
 // RailModel. RailView only paints it. Two triggers re-read it: RailChanged() at the tail of PackStatusCard (every
@@ -93,15 +89,9 @@ namespace PoeChatMacro
         private void BuildShell(Settings cfg)
         {
             shellCfg = cfg;
-            // 1. Park the legacy UI. Exactly one ShadTabs may remain a direct child of the form: the new one.
-            for (int i = Controls.Count - 1; i >= 0; i--)
-            {
-                Control c = Controls[i];
-                if (c is ShadTabs) { Controls.RemoveAt(i); continue; }
-                if (c == titleBar) continue;
-                c.Visible = false;
-            }
             titleBar.Height = Kit.ChromeH;
+            // 1. What the engine writes and nobody sees. First: the Session page's first refresh writes into them.
+            BuildStatusFields();
 
             // 2. The page table and the tabs that switch it. Placed after the app name and sized from the captions
             //    (Mock.cs Chrome()), never from a fixed strip width.
@@ -153,6 +143,29 @@ namespace PoeChatMacro
             ApplyCollapse();
             statusBar.Say(pendingStatus);
             RailChanged();
+        }
+
+        // ---------------------------------------------------------------- the engine's status fields
+        // UpdateStatus writes lblState and lblDetail; RefreshDecisionPane writes lblParty, lblFill, lblHealth and the
+        // whole decision log into inpDecisions. The rail, the status bar and the feed read them back, and so do the
+        // suites. None of them is on screen any more (the status card and the log pane went, docs/REDESIGN.md
+        // section 8), so they are made here and never added to a container: no parent, no handle, nothing to paint.
+        private void BuildStatusFields()
+        {
+            lblState = UnshownLine();
+            lblParty = UnshownLine();
+            lblFill = UnshownLine();
+            lblDetail = UnshownLine();
+            lblHealth = UnshownLine();
+            // The decision log as text, columnar: mono, read-only, never wrapped (what the Basic page's pane was).
+            inpDecisions = new ShadInput(true, true);
+            inpDecisions.Inner.ReadOnly = true;
+            inpDecisions.Inner.WordWrap = false;
+        }
+
+        private static Label UnshownLine()
+        {
+            return new Label { AutoSize = false, UseMnemonic = false, Font = Theme.FontMono };
         }
 
         private static int TabsWidth(string[] captions)

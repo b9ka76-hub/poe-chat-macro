@@ -11,8 +11,8 @@
 // Labels sit left, numerics and short fields end on the right edge. A section taller than the page scrolls
 // inside its own panel (Ui.Scroll), never the page; the four sections here all fit.
 //
-// Every control below RE-CREATES one that BuildAdvanced still builds on the parked legacy page, assigns the
-// SAME field, and carries the legacy wiring: same handlers, same calls, initial values read from shellCfg
+// Every control below takes over a field the legacy BuildAdvanced assigned (gone since phase D) and carries
+// its wiring: same handlers, same calls, initial values read from shellCfg
 // exactly as the legacy code read cfg. A value is set BEFORE its handler is attached, as the legacy
 // initialisers did, so building the page fires nothing (no LoadProfile, no RebindHotkeys, no TopMost flip).
 

@@ -1,10 +1,10 @@
 ﻿// The Messages page: what gets typed. Pool | Macros in one rectangle. Contract: docs/REDESIGN.md section 8 (Messages).
 // Reference pixels: docs/redesign/mock/3-messages.png, tools/mock/Mock.cs PageMessages().
 //
-// BuildUi still runs the legacy builders first and parks their pages. This builder re-creates every control the
-// page owns, assigns the SAME field and copies the legacy wiring: BuildBasic for the slots, the advert, the trade
-// channels, Rotate, Manual and Save; BuildAdvanced for Channel command and Chat language; BuildMacros for the
-// macros. Initial values come from shellCfg exactly as the legacy code read cfg.
+// This builder creates every control the page owns and assigns its field, with the wiring the legacy builders
+// had (they are gone since phase D): BuildBasic's for the slots, the advert, the trade channels, Rotate, Manual
+// and Save; BuildAdvanced's for Channel command and Chat language; BuildMacros' for the macros. Initial values
+// come from shellCfg exactly as the legacy code read cfg.
 //
 // The switch row is in page coordinates; the two panels share one rectangle under it, and their rows are in
 // panel coordinates (page y = panel y + 40):
