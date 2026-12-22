@@ -79,6 +79,12 @@ namespace PoeChatMacro
 
         // (line, added): added is true for a new line, false for a new copy
         // of a line already shown.
+        //
+        // An event is news, not the truth: a change already handed to post is
+        // delivered even after Clear(), and even to a listener that has since
+        // unsubscribed. So a listener looks the line up with Find(line.Id)
+        // before it shows anything - null means the line is gone (cleared, or
+        // pushed out of the ring), anything else is the copy to show.
         public event Action<FeedLine, bool> Changed;
 
         public int Capacity { get { return _ring.Length; } }
