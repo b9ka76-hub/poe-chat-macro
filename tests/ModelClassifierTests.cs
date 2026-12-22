@@ -139,6 +139,162 @@ namespace PoeChatMacro
                 "QUESTION:LEVEL", "the content field is read out of a real envelope");
             TestKit.Eq(Classifier.FirstChoiceContent("{\"error\":\"no credit\"}"), "",
                 "an envelope without content reads as empty, which falls back");
+
+            GatewayGateTrips();
+        }
+
+        // The gateway on the second machine can go quiet, and then every
+        // whisper waited out the whole timeout before the word list decided
+        // anyway. The gate stops asking after two failures in a row, lets the
+        // word list decide at once, and sends one probe when the pause is
+        // over. Each change of state is one journal line, never one per
+        // whisper. The clock is the test's own: nothing here sleeps.
+        private static void GatewayGateTrips()
+        {
+            DateTime t0 = new DateTime(2026, 12, 23, 14, 0, 0);
+            bool probe;
+
+            // --- one failure is not an outage ---------------------------------
+            GatewayGate g = new GatewayGate();
+            TestKit.Eq(g.Failed(t0, false, "WebException: The operation has timed out"), "",
+                "gate: one failure writes no line");
+            TestKit.Ok(!g.Open, "gate: one failure leaves it closed");
+            TestKit.Ok(g.MayAsk(t0.AddSeconds(1), out probe) && !probe,
+                "gate: after one failure the gateway is still asked, and not as a probe");
+
+            // --- two in a row: the word list alone, one line naming the next try
+            DateTime second = t0.AddSeconds(13);
+            TestKit.Eq(g.Failed(second, false, "WebException: The operation has timed out"),
+                "gateway: 2 failures in a row (WebException: The operation has timed out)"
+                + " - word list only, next try at 14:05:13",
+                "gate: the second failure in a row writes one line naming the next try");
+            TestKit.Ok(g.Open, "gate: two failures in a row shut the gateway out");
+            TestKit.Eq(g.RetryAt, second.AddSeconds(300), "gate: the next try is five minutes after the second failure");
+            TestKit.Ok(!g.MayAsk(second.AddSeconds(1), out probe) && !probe,
+                "gate: shut, the gateway is not asked - the word list decides at once");
+            TestKit.Ok(!g.MayAsk(new DateTime(2026, 12, 23, 14, 5, 12), out probe),
+                "gate: nor a second before the next try");
+
+            // --- calls already on the wire when it shut say nothing -------------
+            TestKit.Eq(g.Failed(second.AddSeconds(2), false, "WebException: late"), "",
+                "gate: a failure from a call already in flight writes no line");
+            TestKit.Eq(g.Failed(second.AddSeconds(7), false, "WebException: later"), "",
+                "gate: nor does the next one");
+            TestKit.Eq(g.RetryAt, second.AddSeconds(300), "gate: late failures do not move the next try");
+            TestKit.Ok(g.Open, "gate: late failures leave it shut");
+
+            // --- at the next try exactly one of ten threads is the probe ---------
+            DateTime retry = g.RetryAt;
+            int asked, probes;
+            TestKit.Eq(AskTogether(g, retry, 10, out asked, out probes), "",
+                "gate: ten threads asking at the same instant all come back");
+            TestKit.Eq(asked, 1, "gate: at the next try exactly one of ten threads may ask");
+            TestKit.Eq(probes, 1, "gate: and that one is the probe");
+            TestKit.Ok(!g.MayAsk(retry.AddSeconds(3), out probe) && !probe,
+                "gate: while the probe is out nobody else asks");
+
+            // --- the probe fails: one line, a new pause from its own failure -----
+            DateTime probeFailed = retry.AddSeconds(12);
+            TestKit.Eq(g.Failed(probeFailed, true, "WebException: Unable to connect\r\nto the remote server"),
+                "gateway: still not answering (WebException: Unable to connect to the remote server)"
+                + " - next try at 14:10:25",
+                "gate: a failed probe writes one line, on one line, naming the new next try");
+            TestKit.Eq(g.RetryAt, probeFailed.AddSeconds(300), "gate: a failed probe re-arms the pause");
+            TestKit.Ok(g.Open && !g.MayAsk(probeFailed.AddSeconds(60), out probe),
+                "gate: after a failed probe the gateway rests again");
+
+            // --- the probe answers: asked again, one line --------------------------
+            DateTime again = g.RetryAt;
+            TestKit.Ok(g.MayAsk(again, out probe) && probe, "gate: at the new next try one probe goes again");
+            TestKit.Eq(g.Answered(again.AddSeconds(1.3)), "gateway: answering again",
+                "gate: an answered probe writes one line");
+            TestKit.Ok(!g.Open, "gate: an answered probe lets every call ask again");
+            TestKit.Ok(g.MayAsk(again.AddSeconds(2), out probe) && !probe,
+                "gate: the next call asks the gateway, and not as a probe");
+            TestKit.Eq(g.Answered(again.AddSeconds(3)), "", "gate: an answer while nothing was shut writes nothing");
+
+            // --- the failures must be in a row --------------------------------------
+            GatewayGate mixed = new GatewayGate();
+            mixed.Failed(t0, false, "a");
+            TestKit.Eq(mixed.Answered(t0.AddSeconds(1)), "", "gate: an answer between failures writes nothing");
+            TestKit.Eq(mixed.Failed(t0.AddSeconds(2), false, "b"), "", "gate: fail, answer, fail writes no line");
+            TestKit.Ok(!mixed.Open && mixed.MayAsk(t0.AddSeconds(3), out probe),
+                "gate: fail, answer, fail keeps asking - an answer starts the count over");
+
+            // --- a probe that never reports back is not waited for forever ---------
+            GatewayGate lost = new GatewayGate();
+            lost.Failed(t0, false, "a");
+            lost.Failed(t0, false, "b");
+            TestKit.Ok(lost.MayAsk(t0.AddSeconds(300), out probe) && probe, "gate: lost probe - the probe goes");
+            TestKit.Ok(!lost.MayAsk(t0.AddSeconds(599), out probe),
+                "gate: lost probe - a probe out keeps the others off for a whole pause");
+            TestKit.Ok(lost.MayAsk(t0.AddSeconds(600), out probe) && probe,
+                "gate: lost probe - a whole pause later another probe goes");
+
+            // --- Reset: a fresh start, whatever was going on -------------------------
+            GatewayGate fresh = new GatewayGate();
+            fresh.Failed(t0, false, "a");
+            fresh.Reset();
+            TestKit.Eq(fresh.Failed(t0.AddSeconds(1), false, "b"), "",
+                "gate: Reset clears the count - one failure after it writes nothing");
+            TestKit.Ok(!fresh.Open, "gate: and leaves the gateway asked");
+
+            GatewayGate shut = new GatewayGate();
+            shut.Failed(t0, false, "a");
+            shut.Failed(t0, false, "b");
+            TestKit.Ok(shut.MayAsk(t0.AddSeconds(300), out probe) && probe, "gate: Reset - a probe is out");
+            shut.Reset();
+            TestKit.Ok(!shut.Open, "gate: Reset - the gateway is no longer shut out");
+            TestKit.Eq(shut.RetryAt, DateTime.MinValue, "gate: Reset leaves no next try pending");
+            TestKit.Ok(shut.MayAsk(t0.AddSeconds(301), out probe) && !probe,
+                "gate: after Reset every call asks, none as a probe");
+            TestKit.Eq(shut.Failed(t0.AddSeconds(302), true, "c"), "",
+                "gate: the probe from before Reset fails - an ordinary first failure, no line");
+            TestKit.Ok(!shut.Open, "gate: one failure after Reset does not shut it");
+            TestKit.Eq(shut.Failed(t0.AddSeconds(303), false, ""),
+                "gateway: 2 failures in a row - word list only, next try at 14:10:03",
+                "gate: with no reason there are no empty brackets");
+        }
+
+        // Ten classify threads ask at the same instant. Counts who may ask and
+        // who of those is the probe. Start together, no sleeping; a thread that
+        // throws says so here instead of taking the whole run down with it.
+        private static string AskTogether(GatewayGate gate, DateTime now, int threads,
+                                          out int asked, out int probes)
+        {
+            int yes = 0, probed = 0;
+            object sync = new object();
+            string error = "";
+            var go = new System.Threading.ManualResetEvent(false);
+            var all = new System.Collections.Generic.List<System.Threading.Thread>();
+            for (int t = 0; t < threads; t++)
+            {
+                var th = new System.Threading.Thread(delegate()
+                {
+                    try
+                    {
+                        go.WaitOne();
+                        bool probe;
+                        if (gate.MayAsk(now, out probe)) System.Threading.Interlocked.Increment(ref yes);
+                        if (probe) System.Threading.Interlocked.Increment(ref probed);
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (sync) { if (error.Length == 0) error = ex.GetType().Name + ": " + ex.Message; }
+                    }
+                });
+                th.IsBackground = true;
+                all.Add(th);
+                th.Start();
+            }
+            go.Set();
+            string late = "";
+            foreach (var th in all)
+                if (!th.Join(10000)) late = "a thread never came back";
+            asked = yes;
+            probes = probed;
+            if (late.Length > 0) return late;
+            lock (sync) { return error; }
         }
 
         private static ModelClassifier Reply(string canned)
