@@ -2175,7 +2175,7 @@ namespace PoeChatMacro
             // Restarting mid-run would cut the spam cycle off and drop the
             // invites still queued, so the button simply declines while
             // anything is live.
-            if (running || workerRunning || watcherRunning)
+            if (UpdateWouldInterrupt())
             {
                 SayUpdate("Сначала останови макрос и авто-инвайт.");
                 return;
@@ -2188,6 +2188,17 @@ namespace PoeChatMacro
             Thread t = new Thread(UpdateWorker);
             t.IsBackground = true;
             t.Start();
+        }
+
+        // What a restart would cut off: the spam cycle, a line being typed, or
+        // the auto-invite reading the log. Not the tail by itself - that now
+        // also runs for the overlay alone, which has nothing a restart would
+        // lose, and "stop the auto-invite first" is no help to somebody who
+        // has not got it on. A method of its own so that the suite can ask
+        // without pressing the button, which goes out to GitHub.
+        internal bool UpdateWouldInterrupt()
+        {
+            return running || workerRunning || (watcherRunning && inviteOn);
         }
 
         private void UpdateWorker()
@@ -3038,6 +3049,17 @@ namespace PoeChatMacro
             bool alive = watcher != null && watcher.IsAlive;
 
             string path = gameLogPath == null ? "" : gameLogPath.Trim();
+            // Left as it is - unless he has since pointed the program at
+            // another log, and that log is there. Then the tail starts again
+            // on it, and the old thread goes by its number. A path that names
+            // no file moves nothing: a tail that works is worth more than a
+            // typo.
+            LogTail running = tail;
+            if (alive && running != null && path.Length > 0
+                && !string.Equals(running.Path, path, StringComparison.OrdinalIgnoreCase)
+                && File.Exists(path))
+                alive = false;
+
             if (!alive && (path.Length == 0 || !File.Exists(path)))
             {
                 UpdateStatus("Point 'Game log' at the game's Client.txt first.");
@@ -3065,7 +3087,6 @@ namespace PoeChatMacro
                 // StopWatcher may have left its "still reading for the
                 // overlay" line on screen, and with the auto-invite back on
                 // that is no longer what is happening.
-                LogTail running = tail;
                 if (inviteOn && running != null && pendingStatus == FeedOnlyStatus)
                     UpdateStatus("Watching " + running.Path);
                 return;
@@ -3088,10 +3109,23 @@ namespace PoeChatMacro
             // goes on, and WatcherLoop already keeps the engine out of it once
             // inviteOn is false. The rule sits here and not in the switch's
             // handler so that it holds however the Invites page is built.
-            if (!string.IsNullOrEmpty(reason) && feedWanted && !inviteOn && watcherRunning)
+            if (!string.IsNullOrEmpty(reason) && feedWanted && !inviteOn)
             {
-                UpdateStatus(FeedOnlyStatus);
-                return;
+                // The tail may be dead by now - an exception on its thread
+                // ends it for the session - and the overlay has then had
+                // nobody reading for it. This is the moment to put it back.
+                if (!watcherRunning || watcher == null || !watcher.IsAlive)
+                {
+                    watcher = null;
+                    StartWatcher();
+                }
+                if (watcherRunning)
+                {
+                    UpdateStatus(FeedOnlyStatus);
+                    return;
+                }
+                // No log to read for it either: on to the plain stop below,
+                // which then says what is true.
             }
 
             watcherRunning = false;
@@ -3147,9 +3181,13 @@ namespace PoeChatMacro
                         J(Journal.Error, "a replaced watcher failed: " + ex);
                         break;
                     }
+                    // Lowered here, in the same breath as that check. It used
+                    // to come last, after the status post and the journal
+                    // line, and a tail restarted while those were written had
+                    // its flag lowered by the very thread it replaced.
+                    if (watcherGen == mine) watcherRunning = false;
                     Post("Watcher stopped: " + ex.Message);
                     J(Journal.Error, "watcher stopped: " + ex);
-                    watcherRunning = false;
                     break;
                 }
 
@@ -7460,6 +7498,7 @@ namespace PoeChatMacro
             if (cfg == null) return;
             cfg.NormaliseInvite();
             inviteOn = cfg.InviteOn;
+            if (!inviteOn && !feedWanted && watcherRunning) StopWatcher(null);   // nobody is left who wants the log
             inviteSlots = cfg.InviteSlots;
             onlyGameFull = cfg.InviteOnlyGameFull;
             // The two message ids belong to one bot and one chat. A profile

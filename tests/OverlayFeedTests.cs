@@ -172,29 +172,66 @@ namespace PoeChatMacro
         private static MainForm QuietForm()
         {
             MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
-            Call(f, "StopWatcher", (object)null);
-            SetF(f, "inviteOn", false);
-            ((ShadCheck)F(f, "chkInvite")).Checked = false;
-            SetF(f, "screenOn", false);
-            SetF(f, "inviteBackOn", false);
-            SetF(f, "tgOn", false);
-            SetF(f, "tgDaily", false);
-            SetF(f, "tgQuestions", false);
-            SetF(f, "apiOn", false);
+            try
+            {
+                Call(f, "StopWatcher", (object)null);
+                SetF(f, "inviteOn", false);
+                ((ShadCheck)F(f, "chkInvite")).Checked = false;
+                SetF(f, "screenOn", false);
+                SetF(f, "inviteBackOn", false);
+                SetF(f, "tgOn", false);
+                SetF(f, "tgDaily", false);
+                SetF(f, "tgQuestions", false);
+                SetF(f, "apiOn", false);
+            }
+            catch (Exception)
+            {
+                // A name that is no longer there: the form is not handed out
+                // half quietened.
+                Retire(f);
+                throw;
+            }
             return f;
         }
 
         // Everything a test here may have started is stopped and waited out
         // before the form goes: Dispose alone leaves a watcher thread running.
+        // Each step stands on its own. This runs in a finally, often after
+        // the test has already thrown, and one name that is no longer there
+        // must not leave a thread reading behind it.
         private static void Retire(MainForm f)
         {
             if (f == null) return;
-            Thread t = (Thread)F(f, "watcher");
-            SetF(f, "inviteOn", false);
-            f.SetFeedWanted(false);
-            Call(f, "StopWatcher", (object)null);
+            object held;
+            Thread t = TryF(f, "watcher", out held) ? held as Thread : null;
+            try { SetF(f, "inviteOn", false); } catch (Exception) { }
+            try { f.SetFeedWanted(false); } catch (Exception) { }
+            try { Call(f, "StopWatcher", (object)null); } catch (Exception) { }
             if (t != null) WaitFor(delegate() { return !t.IsAlive; }, Patience);
             f.Dispose();
+        }
+
+        // A test that throws is a failed test, not a dead run. F, SetF and Call
+        // throw on a name that is not there, and nothing above RunAll catches:
+        // one private field renamed on another branch would end the whole
+        // process - every suite after this one unrun, and no line at the end
+        // to say how any of it went.
+        private static void Run(string suite, Action test)
+        {
+            TestKit.Suite(suite);
+            try { test(); }
+            catch (Exception ex)
+            {
+                TestKit.Check(false, "the test ran to its end", Why(ex));
+            }
+        }
+
+        // On one line, and out of the wrapper reflection puts round whatever
+        // the method it called has thrown.
+        private static string Why(Exception ex)
+        {
+            while (ex is TargetInvocationException && ex.InnerException != null) ex = ex.InnerException;
+            return ex.GetType().Name + ": " + ex.Message.Replace("\r", " ").Replace("\n", " ");
         }
 
         // A stand-in for the game's Client.txt, with a little history in it.
@@ -276,31 +313,143 @@ namespace PoeChatMacro
             return false;
         }
 
+        // What StartWatcherMakesNoThreadUnasked found, and it runs second: 1
+        // when StartWatcher's own text shows it leaving, before the one place
+        // it makes a thread, both for a log that is not there and for a tail
+        // that already runs; -1 when it does not; 0 with no source to look at.
+        // The two tests that tick the auto-invite click only on a 1.
+        private static int startIsGuarded;
+
+        private static bool TickingAllowed(string what)
+        {
+            if (startIsGuarded > 0) return true;
+            if (startIsGuarded == 0)
+                TestKit.Skip(what, "no source tree to show what StartWatcher does with a ticked auto-invite");
+            else
+                TestKit.Check(false, what,
+                    "not run: the auto-invite is not ticked while StartWatcher could make a thread for it");
+            return false;
+        }
+
+        // After every click that reaches StartWatcher with the auto-invite on:
+        // the only thread the form may hold is the stand-in the test put
+        // there (none, when it put none). Anything else is a real watcher
+        // beside a ticked auto-invite - switched off before another word.
+        private static bool NoRealThread(MainForm f, Thread standIn, string after)
+        {
+            object held;
+            bool known = TryF(f, "watcher", out held);
+            if (known && (held == null || object.ReferenceEquals(held, standIn))) return true;
+
+            try { SetF(f, "inviteOn", false); } catch (Exception) { }
+            try { Call(f, "StopWatcher", (object)null); } catch (Exception) { }
+            TestKit.Check(false, "no real watcher thread " + after,
+                known ? "one was started beside a ticked auto-invite; it has been stopped and the test ends here"
+                      : "the form's thread cannot be read; everything was stopped and the test ends here");
+            return false;
+        }
+
         public static void RunAll()
         {
-            TheScreenAndTheMouseStayBehindTheSwitch();
-            TheTailRunsForTheFeedAlone();
-            TheEngineHearsNothingWithAutoInviteOff();
-            TheSwitchBesideAnOpenOverlay();
-            UntickingLeavesARealTailReading();
-            ABadPathStartsNothing();
-            StopThenStartLeavesOneThread();
-            TheCharacterNameSurvives();
-            TypedLinesAreRemembered();
-            FeedOfferTakesAnything();
-            EveryChannelReachesTheFeed();
-            FeedOfferKeepsWhatTheLineSays();
-            AWhisperWaitsThenGetsItsVerdict();
-            AWhisperWithNoVerdictSaysWhy();
-            TheFeedTellsItsListenersOnTheUiThreadOnly();
-            TheEchoNamesTheCharacter();
-            ABrokenFeedDoesNotStopTheWatcher();
-            AStrangersWordsDoNotReachTheEngine();
-            AWhisperStaysAWhisperWhateverItSays();
-            TheGamesOwnLinesStillReachTheEngine();
-            WithAutoInviteOffHearLineFeedsOnlyTheOverlay();
-            DistrustIsWrittenDownWithoutTheWords();
-            TheLoopHearsEveryLineThroughHearLine();
+            Run("Overlay feed: the screen and the mouse stay behind the switch", TheScreenAndTheMouseStayBehindTheSwitch);
+            Run("Overlay feed: StartWatcher makes no thread unasked", StartWatcherMakesNoThreadUnasked);
+            Run("Overlay feed: the tail runs for the feed alone", TheTailRunsForTheFeedAlone);
+            Run("Overlay feed: the engine hears nothing with auto-invite off", TheEngineHearsNothingWithAutoInviteOff);
+            Run("Overlay feed: the auto-invite switch beside an open overlay", TheSwitchBesideAnOpenOverlay);
+            Run("Overlay feed: unticking leaves a real tail reading", UntickingLeavesARealTailReading);
+            Run("Overlay feed: a log that is not there starts nothing", ABadPathStartsNothing);
+            Run("Overlay feed: stop then start leaves one thread", StopThenStartLeavesOneThread);
+            Run("Overlay feed: the character name is a setting", TheCharacterNameSurvives);
+            Run("Overlay feed: what was typed lately", TypedLinesAreRemembered);
+            Run("Overlay feed: FeedOffer takes anything", FeedOfferTakesAnything);
+            Run("Overlay feed: every channel reaches the feed", EveryChannelReachesTheFeed);
+            Run("Overlay feed: FeedOffer keeps what the line says", FeedOfferKeepsWhatTheLineSays);
+            Run("Overlay feed: a whisper waits, then gets its verdict", AWhisperWaitsThenGetsItsVerdict);
+            Run("Overlay feed: a whisper with no verdict says why", AWhisperWithNoVerdictSaysWhy);
+            Run("Overlay feed: listeners are told on the UI thread only", TheFeedTellsItsListenersOnTheUiThreadOnly);
+            Run("Overlay feed: the echo names the character", TheEchoNamesTheCharacter);
+            Run("Overlay feed: a broken feed does not stop the watcher", ABrokenFeedDoesNotStopTheWatcher);
+            Run("Overlay feed: a stranger's words do not reach the engine", AStrangersWordsDoNotReachTheEngine);
+            Run("Overlay feed: a whisper stays a whisper, whatever it says", AWhisperStaysAWhisperWhateverItSays);
+            Run("Overlay feed: the game's own lines still reach the engine", TheGamesOwnLinesStillReachTheEngine);
+            Run("Overlay feed: with auto-invite off HearLine feeds only the overlay", WithAutoInviteOffHearLineFeedsOnlyTheOverlay);
+            Run("Overlay feed: distrust is written down, without the words", DistrustIsWrittenDownWithoutTheWords);
+            Run("Overlay feed: the loop hears every line through HearLine", TheLoopHearsEveryLineThroughHearLine);
+            Run("Overlay feed: an update waits only for what it would interrupt", AnUpdateWaitsOnlyForWhatItWouldInterrupt);
+            Run("Overlay feed: a live tail moves to a new log", ALiveTailMovesToANewLog);
+            Run("Overlay feed: unticking revives a dead tail for the overlay", UntickingRevivesADeadTailForTheOverlay);
+            Run("Overlay feed: a failed thread does not switch off its successor", AFailedThreadDoesNotSwitchOffItsSuccessor);
+            Run("Overlay feed: a profile with auto-invite off stops the tail", AProfileWithAutoInviteOffStopsTheTail);
+        }
+
+        // ---------------------------------------------------------------
+        // Two tests below tick the auto-invite and so reach StartWatcher with
+        // it on. A real watcher thread started there would poll the screen
+        // while somebody is playing, and what stands in its way is the code
+        // those tests are about. So its text is read first: the one place a
+        // thread is made must come after both ways out - the log that is not
+        // there, and the tail that already runs - and `alive` may only be
+        // taken back for a log that IS there (the tail moving to another
+        // file), which the missing path those tests use can never be.
+        // ---------------------------------------------------------------
+        private static void StartWatcherMakesNoThreadUnasked()
+        {
+            startIsGuarded = 0;
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string body = CodeOnly(Body(src, "private void StartWatcher(") ?? "");
+            int thread = body.IndexOf("new Thread(");
+            bool once = thread >= 0 && body.IndexOf("new Thread(", thread + 1) < 0;
+            TestKit.Ok(once, "StartWatcher makes its thread in one place");
+
+            bool refuses = LeavesBefore(body, "if (!alive && (path.Length == 0 || !File.Exists(path)))", thread);
+            TestKit.Ok(refuses, "a log that is not there is turned away before it");
+
+            bool leaves = LeavesBefore(body, "if (alive)", thread);
+            TestKit.Ok(leaves, "and a tail that already runs is left as it is before it");
+
+            bool honest = true;
+            int places = 0;
+            for (int at = body.IndexOf("alive = false"); at >= 0; at = body.IndexOf("alive = false", at + 1))
+            {
+                places++;
+                int cond = body.LastIndexOf("if (", at);
+                string between = cond < 0 ? "" : body.Substring(cond, at - cond);
+                if (cond < 0 || between.IndexOf(';') >= 0 || between.IndexOf("&& File.Exists(path)") < 0)
+                    honest = false;
+            }
+            TestKit.Ok(honest, "'alive' is only taken back for a log that is there (" + places + " place(s))");
+
+            startIsGuarded = once && refuses && leaves && honest ? 1 : -1;
+        }
+
+        // A statement that begins with `head`, whose block - the brace right
+        // after it to the brace that closes that one - holds a return and is
+        // over before `limit`.
+        private static bool LeavesBefore(string code, string head, int limit)
+        {
+            int at = code.IndexOf(head);
+            if (at < 0 || limit < 0 || at > limit) return false;
+            int from = at + head.Length;
+            int open = code.IndexOf('{', from);
+            if (open < 0 || code.Substring(from, open - from).Trim().Length != 0) return false;
+            int depth = 0, close = -1;
+            for (int k = open; k < code.Length; k++)
+            {
+                if (code[k] == '{') depth++;
+                else if (code[k] == '}')
+                {
+                    depth--;
+                    if (depth == 0) { close = k; break; }
+                }
+            }
+            return close > open && close < limit
+                && code.Substring(open, close - open).IndexOf("return;") >= 0;
         }
 
         // ---------------------------------------------------------------
@@ -310,7 +459,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheTailRunsForTheFeedAlone()
         {
-            TestKit.Suite("Overlay feed: the tail runs for the feed alone");
             if (!RealWatcherAllowed("the tail runs for the feed alone")) return;
 
             string path = TempLog();
@@ -364,7 +512,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheEngineHearsNothingWithAutoInviteOff()
         {
-            TestKit.Suite("Overlay feed: the engine hears nothing with auto-invite off");
             if (!RealWatcherAllowed("the engine hears nothing with auto-invite off")) return;
 
             string path = TempLog();
@@ -443,8 +590,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheScreenAndTheMouseStayBehindTheSwitch()
         {
-            TestKit.Suite("Overlay feed: the screen and the mouse stay behind the switch");
-
             pollsBehindTheSwitch = 0;
             string src = Src("Program.cs");
             if (src == null)
@@ -505,14 +650,21 @@ namespace PoeChatMacro
         // ever look at "is the thread alive", and a real loop behind a ticked
         // auto-invite would poll the screen while somebody is playing.
         //
-        // The log path names a file that does not exist, on purpose. Whatever
-        // the code under test does with this switch, the only way it has of
-        // starting a real thread is past the "is the file there" check - so
-        // in this test it cannot start one at all, not even by being wrong.
+        // The auto-invite IS on for part of this test, so what keeps a real
+        // watcher thread from starting behind it has to be said exactly. It
+        // is StartWatcher itself - the code under test - leaving for a tail
+        // that already runs and for a log that is not there (the path here
+        // names no file, on purpose). That is no protection against
+        // StartWatcher being wrong, so two things stand beside it: its text
+        // is read before the first click (see StartWatcherMakesNoThreadUnasked)
+        // and nothing is clicked unless both ways out are there; and after
+        // every call that reaches it the form's thread is looked at - anything
+        // but the stand-in is stopped at once and ends the test. A thread that
+        // did get that far would find every switch QuietForm turned off.
         // ---------------------------------------------------------------
         private static void TheSwitchBesideAnOpenOverlay()
         {
-            TestKit.Suite("Overlay feed: the auto-invite switch beside an open overlay");
+            if (!TickingAllowed("the auto-invite switch beside an open overlay")) return;
 
             string path = Path.Combine(Path.GetTempPath(),
                 "poe-overlay-no-such-" + Guid.NewGuid().ToString("N") + ".txt");
@@ -533,6 +685,7 @@ namespace PoeChatMacro
                 Label status = (Label)F(f, "lblDetail");
 
                 f.SetFeedWanted(true);
+                if (!NoRealThread(f, standIn, "after the overlay opened")) return;
                 TestKit.Ok(F(f, "engine") == null,
                     "the overlay opening on a tail that already runs builds no engine");
                 TestKit.Ok(object.ReferenceEquals(F(f, "watcher"), standIn),
@@ -540,6 +693,7 @@ namespace PoeChatMacro
 
                 // He ticks the auto-invite while the tail runs for the overlay.
                 Click(box);
+                if (!NoRealThread(f, standIn, "after the first tick")) return;
                 TestKit.Eq(F(f, "inviteOn"), true, "the switch is on");
                 TestKit.Ok(F(f, "engine") != null,
                     "ticking it on a tail that already runs still builds the engine");
@@ -551,6 +705,7 @@ namespace PoeChatMacro
 
                 // He unticks it again; the overlay is still open.
                 Click(box);
+                if (!NoRealThread(f, standIn, "after the untick")) return;
                 TestKit.Eq(F(f, "inviteOn"), false, "the switch is off");
                 TestKit.Ok((bool)F(f, "watcherRunning"),
                     "unticking it with the overlay open leaves the tail running");
@@ -563,6 +718,7 @@ namespace PoeChatMacro
 
                 // And ticks it once more.
                 Click(box);
+                if (!NoRealThread(f, standIn, "after the second tick")) return;
                 TestKit.Eq(status.Text, "Watching " + path,
                     "ticking it again takes that sentence off the status line");
                 TestKit.Ok(object.ReferenceEquals(F(f, "watcher"), standIn),
@@ -570,12 +726,14 @@ namespace PoeChatMacro
 
                 // The overlay closes while the auto-invite is on.
                 f.SetFeedWanted(false);
+                if (!NoRealThread(f, standIn, "after the overlay closed")) return;
                 TestKit.Ok((bool)F(f, "watcherRunning")
                     && object.ReferenceEquals(F(f, "watcher"), standIn),
                     "closing the overlay leaves the auto-invite its tail");
 
                 // Now nobody else wants the log, and the switch is what it was.
                 Click(box);
+                if (!NoRealThread(f, standIn, "after the last untick")) return;
                 TestKit.Ok(!(bool)F(f, "watcherRunning") && F(f, "watcher") == null,
                     "with the overlay closed, unticking stops the tail as it always has");
                 TestKit.Eq(status.Text, "Watcher off.", "and says so");
@@ -605,7 +763,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void UntickingLeavesARealTailReading()
         {
-            TestKit.Suite("Overlay feed: unticking leaves a real tail reading");
             if (!RealWatcherAllowed("unticking leaves a real tail reading")) return;
 
             string path = TempLog();
@@ -654,10 +811,15 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         // The path is checked before anything is built, for either reader: a
         // log that is not there starts no thread and makes no engine.
+        //
+        // This one ticks the auto-invite too, and is held to the same two
+        // rules as the test above: StartWatcher's text is read first, and
+        // after every call that reaches it a thread on the form - any thread,
+        // there is no stand-in here - is stopped and ends the test.
         // ---------------------------------------------------------------
         private static void ABadPathStartsNothing()
         {
-            TestKit.Suite("Overlay feed: a log that is not there starts nothing");
+            if (!TickingAllowed("a log that is not there starts nothing")) return;
 
             MainForm f = QuietForm();
             try
@@ -670,12 +832,14 @@ namespace PoeChatMacro
                 Label status = (Label)F(f, "lblDetail");
 
                 Click(box);
+                if (!NoRealThread(f, null, "after the tick")) return;
                 TestKit.Eq(F(f, "inviteOn"), true, "the switch is on");
                 TestKit.Ok(!(bool)F(f, "watcherRunning") && F(f, "watcher") == null,
                     "but no thread was started for a file that is not there");
                 TestKit.Ok(F(f, "engine") == null, "and no engine was built for it");
 
                 f.SetFeedWanted(true);
+                if (!NoRealThread(f, null, "after the overlay opened")) return;
                 TestKit.Ok(f.FeedWanted, "the overlay still wants the feed");
                 TestKit.Ok(!(bool)F(f, "watcherRunning") && F(f, "engine") == null,
                     "and gets the same answer: nothing started, nothing built");
@@ -684,8 +848,12 @@ namespace PoeChatMacro
                     "with the reason on the status line");
 
                 // Nothing is being read, so unticking must not claim otherwise.
+                // (With the overlay open the untick tries the tail once more
+                // for it - and is turned away again by the same missing file.)
                 Click(box);
+                if (!NoRealThread(f, null, "after the untick")) return;
                 TestKit.Eq(F(f, "inviteOn"), false, "the switch is off");
+                TestKit.Ok(!f.TailRunning, "the tail is not running");
                 TestKit.Eq(status.Text, "Watcher off.",
                     "with no tail running, the status does not say the overlay still reads");
             }
@@ -702,7 +870,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void StopThenStartLeavesOneThread()
         {
-            TestKit.Suite("Overlay feed: stop then start leaves one thread");
             if (!RealWatcherAllowed("stop then start leaves one thread")) return;
 
             string path = TempLog();
@@ -773,8 +940,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheCharacterNameSurvives()
         {
-            TestKit.Suite("Overlay feed: the character name is a setting");
-
             MainForm f = QuietForm();
             try
             {
@@ -833,8 +998,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TypedLinesAreRemembered()
         {
-            TestKit.Suite("Overlay feed: what was typed lately");
-
             MainForm f = QuietForm();
             try
             {
@@ -932,8 +1095,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void FeedOfferTakesAnything()
         {
-            TestKit.Suite("Overlay feed: FeedOffer takes anything");
-
             MainForm f = QuietForm();
             try
             {
@@ -1035,7 +1196,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void EveryChannelReachesTheFeed()
         {
-            TestKit.Suite("Overlay feed: every channel reaches the feed");
             if (!RealWatcherAllowed("every channel reaches the feed")) return;
 
             string path = TempLog();
@@ -1147,8 +1307,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void FeedOfferKeepsWhatTheLineSays()
         {
-            TestKit.Suite("Overlay feed: FeedOffer keeps what the line says");
-
             MainForm f = QuietForm();
             try
             {
@@ -1197,8 +1355,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void AWhisperWaitsThenGetsItsVerdict()
         {
-            TestKit.Suite("Overlay feed: a whisper waits, then gets its verdict");
-
             MainForm f = QuietForm();
             try
             {
@@ -1302,8 +1458,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void AWhisperWithNoVerdictSaysWhy()
         {
-            TestKit.Suite("Overlay feed: a whisper with no verdict says why");
-
             // He is on the ignore list.
             MainForm f = QuietForm();
             try
@@ -1418,8 +1572,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheFeedTellsItsListenersOnTheUiThreadOnly()
         {
-            TestKit.Suite("Overlay feed: listeners are told on the UI thread only");
-
             MainForm f = QuietForm();
             try
             {
@@ -1475,8 +1627,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheEchoNamesTheCharacter()
         {
-            TestKit.Suite("Overlay feed: the echo names the character");
-
             // The rule on its own.
             TestKit.Ok(MainForm.EchoOf("$WTS four floors", FeedChannel.Trade, "WTS four floors"),
                 "a line typed with the trade mark is echoed in trade");
@@ -1596,8 +1746,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void ABrokenFeedDoesNotStopTheWatcher()
         {
-            TestKit.Suite("Overlay feed: a broken feed does not stop the watcher");
-
             MainForm f = QuietForm();
             ChatFeed real = f.Feed;
             try
@@ -1700,7 +1848,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void AStrangersWordsDoNotReachTheEngine()
         {
-            TestKit.Suite("Overlay feed: a stranger's words do not reach the engine");
             DateTime now = DateTime.UtcNow;
 
             // A whisper faked in global chat.
@@ -1836,8 +1983,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void AWhisperStaysAWhisperWhateverItSays()
         {
-            TestKit.Suite("Overlay feed: a whisper stays a whisper, whatever it says");
-
             MainForm f = QuietForm();
             var hold = new ManualResetEvent(false);
             try
@@ -1903,8 +2048,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheGamesOwnLinesStillReachTheEngine()
         {
-            TestKit.Suite("Overlay feed: the game's own lines still reach the engine");
-
             MainForm f = QuietForm();
             try
             {
@@ -1956,8 +2099,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void WithAutoInviteOffHearLineFeedsOnlyTheOverlay()
         {
-            TestKit.Suite("Overlay feed: with auto-invite off HearLine feeds only the overlay");
-
             MainForm f = QuietForm();
             try
             {
@@ -2002,8 +2143,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void DistrustIsWrittenDownWithoutTheWords()
         {
-            TestKit.Suite("Overlay feed: distrust is written down, without the words");
-
             string forged = LogLine(1, "#Villain_One: @From Victim_One: + come to my hideout now");
             string note = MainForm.DistrustNote(forged, ChatKind.Whisper, ChatKind.None, 0);
             TestKit.Ok(note.IndexOf("parse=Whisper") >= 0 && note.IndexOf("engine=None") >= 0
@@ -2079,8 +2218,6 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void TheLoopHearsEveryLineThroughHearLine()
         {
-            TestKit.Suite("Overlay feed: the loop hears every line through HearLine");
-
             string src = Src("Program.cs");
             if (src == null)
             {
@@ -2110,6 +2247,337 @@ namespace PoeChatMacro
             string note = CodeOnly(Body(src, "private void NoteDistrust(") ?? "");
             TestKit.Ok(note.IndexOf("J(Journal.App,") >= 0 && note.IndexOf("Journal.Error") < 0,
                 "the note of distrust is journalled as APP, not as an error");
+        }
+
+        // ================================================================
+        // What "the log is being read" used to mean - the auto-invite is on -
+        // and no longer does. Five places took the one for the other.
+        // ================================================================
+
+        private static string TailPath(MainForm f)
+        {
+            LogTail tail = F(f, "tail") as LogTail;
+            return tail == null ? null : tail.Path;
+        }
+
+        // ---------------------------------------------------------------
+        // The update button declines while a restart would cut something off.
+        // A tail kept for the overlay alone holds nothing a restart would
+        // lose, and "stop the macro and the auto-invite first" is not
+        // something he can do about it. The question is put to the form
+        // directly: pressing the button for real goes out to GitHub.
+        // ---------------------------------------------------------------
+        private static void AnUpdateWaitsOnlyForWhatItWouldInterrupt()
+        {
+            MainForm f = QuietForm();
+            try
+            {
+                TestKit.Ok(!f.UpdateWouldInterrupt(), "with nothing running an update interrupts nothing");
+
+                SetF(f, "running", true);
+                TestKit.Ok(f.UpdateWouldInterrupt(), "a spam cycle that runs would be cut off");
+                SetF(f, "running", false);
+
+                SetF(f, "workerRunning", true);
+                TestKit.Ok(f.UpdateWouldInterrupt(), "so would a line that is being typed");
+                SetF(f, "workerRunning", false);
+
+                // The two flags only: no thread stands behind them here.
+                SetF(f, "watcherRunning", true);
+                SetF(f, "inviteOn", true);
+                TestKit.Ok(f.UpdateWouldInterrupt(), "and so would the auto-invite reading the log");
+
+                SetF(f, "inviteOn", false);
+                TestKit.Ok(!f.UpdateWouldInterrupt(), "the tail kept for the overlay alone is no reason to wait");
+
+                SetF(f, "watcherRunning", false);
+                SetF(f, "inviteOn", true);
+                TestKit.Ok(!f.UpdateWouldInterrupt(), "nor is a ticked auto-invite with no log to read");
+                SetF(f, "inviteOn", false);
+            }
+            finally { Retire(f); }
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+            string check = CodeOnly(Body(src, "private void CheckForUpdate(") ?? "");
+            int asked = check.IndexOf("if (UpdateWouldInterrupt())");
+            int goes = check.IndexOf("new Thread(UpdateWorker)");
+            TestKit.Ok(asked >= 0 && goes > asked, "the button asks that question before it starts anything");
+            TestKit.Ok(check.IndexOf("watcherRunning") < 0, "and decides by nothing else");
+        }
+
+        // ---------------------------------------------------------------
+        // The tail is on one log; he points the program at another and
+        // something calls StartWatcher - the auto-invite's tick, in the
+        // complaint. The thread was alive, so nothing moved, and the engine
+        // went on being fed from the old file. Staged with the overlay's
+        // own call into StartWatcher, which may run with the auto-invite off.
+        // ---------------------------------------------------------------
+        private static void ALiveTailMovesToANewLog()
+        {
+            if (!RealWatcherAllowed("a live tail moves to a new log")) return;
+
+            string first = TempLog();
+            string second = TempLog();
+            MainForm f = QuietForm();
+            try
+            {
+                SetF(f, "gameLogPath", first);
+                f.SetFeedWanted(true);
+                Thread one = F(f, "watcher") as Thread;
+                TestKit.Ok(one != null && one.IsAlive
+                    && WaitFor(delegate() { return TailPrimed(f); }, Patience), "the tail reads the first log");
+                if (one == null) return;
+
+                // The same file, spelled another way.
+                SetF(f, "gameLogPath", "  " + first.ToUpperInvariant() + "  ");
+                f.SetFeedWanted(true);
+                TestKit.Ok(object.ReferenceEquals(F(f, "watcher"), one) && one.IsAlive,
+                    "the same path in other letters, with blanks round it, moves nothing");
+
+                // A path with no file behind it.
+                SetF(f, "gameLogPath", second + ".gone");
+                f.SetFeedWanted(true);
+                TestKit.Ok(object.ReferenceEquals(F(f, "watcher"), one) && TailPath(f) == first,
+                    "a path that names no file leaves the tail where it works");
+
+                // Another log that is there.
+                SetF(f, "gameLogPath", second);
+                f.SetFeedWanted(true);
+                Thread two = F(f, "watcher") as Thread;
+                bool moved = two != null && !object.ReferenceEquals(two, one) && two.IsAlive;
+                TestKit.Ok(moved, "pointed at another log that is there, the tail starts again");
+                TestKit.Eq(TailPath(f), second, "on that log");
+                if (!moved) return;
+                TestKit.Ok(WaitFor(delegate() { return !one.IsAlive; }, Patience), "the thread on the old log leaves");
+                TestKit.Ok(WaitFor(delegate() { return TailPrimed(f); }, Patience),
+                    "the new one finds the end of its log");
+
+                Append(first, Line("#Buyer_Old: written to the log nobody reads now"));
+                Append(second, Line("#Buyer_New: written to the log he pointed at"));
+                TestKit.Ok(WaitFor(delegate() { return f.Feed.Count >= 1 && TailReadAll(f, second); }, Patience),
+                    "what is written to the new log is read");
+                FeedLine[] shown = f.Feed.Snapshot();
+                TestKit.Ok(shown.Length == 1 && shown[0].Name == "Buyer_New",
+                    "and nothing from the old one (" + shown.Length + " line(s) in the feed)");
+                TestKit.Eq(F(f, "inviteOn"), false, "the auto-invite was off the whole time");
+            }
+            finally
+            {
+                Retire(f);
+                TryDelete(first);
+                TryDelete(second);
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // An exception on the watcher thread ends it for good: the flag goes
+        // down and the form is left holding a thread that has finished. With
+        // the overlay open, unticking the auto-invite then went all the way
+        // to "Watcher off." - the branch that keeps the tail for the overlay
+        // only looked at a tail that was running - and the overlay sat there
+        // with nobody reading for it.
+        // ---------------------------------------------------------------
+        private static void UntickingRevivesADeadTailForTheOverlay()
+        {
+            if (!RealWatcherAllowed("unticking revives a dead tail for the overlay")) return;
+
+            string path = TempLog();
+            MainForm f = QuietForm();
+            try
+            {
+                // What the exception leaves behind, set by hand.
+                Thread dead = new Thread(delegate() { });
+                dead.IsBackground = true;
+                dead.Start();
+                TestKit.Ok(dead.Join(Patience), "(a thread that has ended)");
+                SetF(f, "gameLogPath", path);
+                SetF(f, "tail", new LogTail(path));
+                SetF(f, "watcher", dead);
+                SetF(f, "watcherRunning", false);
+                SetF(f, "feedWanted", true);
+
+                Untick(f);
+                TestKit.Eq(F(f, "inviteOn"), false, "the switch says off");
+                Thread tail = F(f, "watcher") as Thread;
+                bool back = tail != null && !object.ReferenceEquals(tail, dead) && tail.IsAlive && f.TailRunning;
+                TestKit.Ok(back, "unticking with the overlay open and the tail dead starts the tail again");
+                TestKit.Eq(((Label)F(f, "lblDetail")).Text, MainForm.FeedOnlyStatus,
+                    "and says the log is read for the overlay");
+                if (!back) return;
+
+                TestKit.Ok(WaitFor(delegate() { return TailPrimed(f); }, Patience),
+                    "the tail that came back finds the end of the log");
+                Append(path, Line("#Buyer_One: read by the tail that came back"));
+                TestKit.Ok(WaitFor(delegate() { return f.Feed.Count == 1; }, Patience),
+                    "and the overlay gets its lines again");
+                TestKit.Ok(F(f, "engine") == null, "with no engine built for it");
+            }
+            finally
+            {
+                Retire(f);
+                TryDelete(path);
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // A watcher thread that fails says so on the status line, writes it
+        // in the journal and lowers the flag. It checked first that it had
+        // not been replaced - but the flag came down last, after the two
+        // writes, and a tail restarted in that gap had its flag lowered by
+        // the thread it replaced. The journal is held shut here, which stops
+        // the failing thread exactly in that gap for as long as the test
+        // needs.
+        // ---------------------------------------------------------------
+        private static void AFailedThreadDoesNotSwitchOffItsSuccessor()
+        {
+            if (!RealWatcherAllowed("a failed thread does not switch off its successor")) return;
+
+            FieldInfo gate = typeof(Journal).GetField("_file", BindingFlags.Static | BindingFlags.NonPublic);
+            object journal = gate == null ? null : gate.GetValue(null);
+            TestKit.Ok(journal != null, "the journal's lock is where it was");
+            if (journal == null) return;
+
+            string path = TempLog();
+            MainForm f = QuietForm();
+            bool held = false;
+            try
+            {
+                SetF(f, "gameLogPath", path);
+                f.SetFeedWanted(true);
+                Thread failing = F(f, "watcher") as Thread;
+                TestKit.Ok(failing != null && failing.IsAlive
+                    && WaitFor(delegate() { return TailPrimed(f); }, Patience), "a tail is reading");
+                object tail = F(f, "tail");
+                object was;
+                bool reachable = failing != null && TryF(tail, "_path", out was);
+                TestKit.Ok(reachable, "the tail's path is where it was");
+                if (!reachable) return;
+
+                Monitor.Enter(journal);
+                held = true;
+
+                // Its next read throws: no path at all is not an I/O error,
+                // and those are the only ones the tail swallows.
+                SetF(tail, "_path", null);
+
+                TestKit.Ok(WaitFor(delegate() { return !f.TailRunning; }, Patience),
+                    "a thread that fails lowers the flag at once, before it writes a word");
+
+                // He restarts the tail while that thread is still at the journal.
+                f.SetFeedWanted(false);
+                f.SetFeedWanted(true);
+                Thread next = F(f, "watcher") as Thread;
+                bool restarted = next != null && !object.ReferenceEquals(next, failing) && next.IsAlive;
+                TestKit.Ok(restarted && f.TailRunning, "the tail is started again meanwhile");
+
+                Monitor.Exit(journal);
+                held = false;
+                TestKit.Ok(WaitFor(delegate() { return !failing.IsAlive; }, Patience),
+                    "the failed thread writes its last words and goes");
+                if (!restarted) return;
+
+                bool primed = WaitFor(delegate() { return TailPrimed(f); }, Patience);
+                Append(path, Line("#Buyer_One: read after the other thread failed"));
+                bool reads = primed && WaitFor(delegate() { return TailReadAll(f, path); }, Patience);
+                TestKit.Ok(reads && f.TailRunning && next.IsAlive,
+                    "and the thread that took over is still reading: its flag was left alone");
+            }
+            finally
+            {
+                if (held) Monitor.Exit(journal);
+                Retire(f);
+                TryDelete(path);
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Loading a profile that has the auto-invite off used to leave its
+        // tail running. The loop no longer feeds the engine then, which is
+        // right - but the thread lived on with nobody wanting it: the update
+        // button refused, and the next tick found "a tail that already runs"
+        // and never looked at the path again.
+        // ---------------------------------------------------------------
+        private static void AProfileWithAutoInviteOffStopsTheTail()
+        {
+            // The flags and a parked thread: what the form holds while the
+            // auto-invite's own tail runs, without a loop behind it.
+            MainForm f = QuietForm();
+            ManualResetEvent release = new ManualResetEvent(false);
+            Thread standIn = new Thread(delegate() { release.WaitOne(); });
+            standIn.IsBackground = true;
+            try
+            {
+                standIn.Start();
+                Settings off = (Settings)Call(f, "CaptureSettings");
+                off.InviteOn = false;
+                Settings on = (Settings)Call(f, "CaptureSettings");
+                on.InviteOn = true;
+
+                SetF(f, "watcher", standIn);
+                SetF(f, "watcherRunning", true);
+                SetF(f, "inviteOn", true);
+                SetF(f, "feedWanted", false);
+                Call(f, "AdoptInviteSettings", on);
+                TestKit.Ok((bool)F(f, "watcherRunning") && object.ReferenceEquals(F(f, "watcher"), standIn),
+                    "a profile that keeps the auto-invite on leaves its tail alone");
+
+                SetF(f, "feedWanted", true);
+                Call(f, "AdoptInviteSettings", off);
+                TestKit.Eq(F(f, "inviteOn"), false, "a profile with the auto-invite off switches it off");
+                TestKit.Ok((bool)F(f, "watcherRunning") && object.ReferenceEquals(F(f, "watcher"), standIn),
+                    "and leaves the tail to the overlay while that is open");
+
+                SetF(f, "inviteOn", true);
+                SetF(f, "feedWanted", false);
+                Call(f, "AdoptInviteSettings", off);
+                TestKit.Ok(!(bool)F(f, "watcherRunning") && F(f, "watcher") == null,
+                    "with nobody else wanting the log, it stops the tail");
+                TestKit.Ok(!f.UpdateWouldInterrupt(), "so an update no longer has anything to wait for");
+            }
+            finally
+            {
+                release.Set();
+                Retire(f);
+            }
+
+            // The same with a real thread, through BuildUi - what a profile
+            // load and a theme switch both go through. The auto-invite is off
+            // from start to finish: the tail is the overlay's, and the overlay
+            // is then taken away behind the form's back, which leaves exactly
+            // the thread nobody wants.
+            if (!RealWatcherAllowed("a profile with auto-invite off stops a real tail")) return;
+
+            string path = TempLog();
+            f = QuietForm();
+            try
+            {
+                SetF(f, "gameLogPath", path);
+                f.SetFeedWanted(true);
+                Thread tail = F(f, "watcher") as Thread;
+                TestKit.Ok(tail != null && tail.IsAlive
+                    && WaitFor(delegate() { return TailPrimed(f); }, Patience), "a tail is reading");
+                if (tail == null) return;
+
+                SetF(f, "feedWanted", false);
+                Settings profile = (Settings)Call(f, "CaptureSettings");
+                TestKit.Ok(!profile.InviteOn, "the profile has the auto-invite off");
+                Call(f, "BuildUi", profile);
+
+                TestKit.Ok(WaitFor(delegate() { return !tail.IsAlive; }, Patience),
+                    "loading it ends the thread nobody wants");
+                TestKit.Ok(!f.TailRunning && F(f, "watcher") == null, "and the form knows");
+            }
+            finally
+            {
+                Classifier.AskPriceDiv = Classifier.OwnerPriceDiv;
+                Retire(f);
+                TryDelete(path);
+            }
         }
     }
 }
