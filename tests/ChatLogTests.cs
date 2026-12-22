@@ -43,20 +43,20 @@ namespace PoeChatMacro
         }
 
         private const string Real =
-            "2026/12/18 13:05:28 104003859 3ef23181 [INFO Client 15528] @From Жабе: инв";
+            "2026/12/18 13:05:28 104003859 3ef23181 [INFO Client 15528] @From Торн: инв";
 
         private static void ParseWhispers()
         {
             TestKit.Eq(ChatLog.Parse(Real).Kind, ChatKind.Whisper, "a real @From line is a whisper");
-            TestKit.Eq(ChatLog.Parse(Real).Name, "Жабе", "the name comes from the log");
+            TestKit.Eq(ChatLog.Parse(Real).Name, "Торн", "the name comes from the log");
             TestKit.Eq(ChatLog.Parse(Real).Text, "инв", "the text is everything after the colon");
-            TestKit.Eq(ChatLog.Parse("... @From Жабе: инв").Text,
+            TestKit.Eq(ChatLog.Parse("... @From Торн: инв").Text,
                 "инв", "a line without a [tag] header still parses");
-            TestKit.Eq(ChatLog.Parse("... @From <ZOV> Жабе: инв").Name,
-                "Жабе", "a guild tag is stripped from the name");
-            TestKit.Eq(ChatLog.Parse("... @To Жабе: тп").Kind,
+            TestKit.Eq(ChatLog.Parse("... @From <ZOV> Торн: инв").Name,
+                "Торн", "a guild tag is stripped from the name");
+            TestKit.Eq(ChatLog.Parse("... @To Торн: тп").Kind,
                 ChatKind.None, "our own outgoing whisper is ignored");
-            TestKit.Eq(ChatLog.Parse("... @From Garnulist: Divine Orb так?").Text,
+            TestKit.Eq(ChatLog.Parse("... @From Dunbarrow: Divine Orb так?").Text,
                 "Divine Orb так?", "a colon-free item link survives whole");
             TestKit.Eq(ChatLog.Parse("... @From X: 12:30?").Text, "12:30?",
                 "only the first colon splits name from text");
@@ -66,14 +66,14 @@ namespace PoeChatMacro
 
         private static void ParseAreaLines()
         {
-            string joined = "2026/12/18 13:10:25 104301406 3ef23181 [INFO Client 15528] : Shama__ has joined the area.";
+            string joined = "2026/12/18 13:10:25 104301406 3ef23181 [INFO Client 15528] : Taleron has joined the area.";
             TestKit.Eq(ChatLog.Parse(joined).Kind, ChatKind.Joined, "an arrival is Joined");
-            TestKit.Eq(ChatLog.Parse(joined).Name, "Shama__", "the arrival carries the name");
-            TestKit.Eq(ChatLog.Parse("... : Shama__ has joined the area.").Name, "Shama__",
+            TestKit.Eq(ChatLog.Parse(joined).Name, "Taleron", "the arrival carries the name");
+            TestKit.Eq(ChatLog.Parse("... : Taleron has joined the area.").Name, "Taleron",
                 "the join pattern is anchored on the trailing sentence");
-            TestKit.Eq(ChatLog.Parse("... : Shama__ has left the area.").Kind, ChatKind.Left,
+            TestKit.Eq(ChatLog.Parse("... : Taleron has left the area.").Kind, ChatKind.Left,
                 "a departure is Left");
-            TestKit.Eq(ChatLog.Parse("... : Shama__ has left the area.").Name, "Shama__",
+            TestKit.Eq(ChatLog.Parse("... : Taleron has left the area.").Name, "Taleron",
                 "the departure carries the name");
             // Review Focus 2: one anchor away from the join pattern.
             TestKit.Eq(ChatLog.Parse("... : You have joined trade chat channel 10 Русский.").Kind,
@@ -163,7 +163,7 @@ namespace PoeChatMacro
                 DirectoryInfo d = new DirectoryInfo(roots[i]);
                 for (int up = 0; up < 6 && d != null; up++)
                 {
-                    string cand = Path.Combine(d.FullName, "samples\\seller-hansken.txt");
+                    string cand = Path.Combine(d.FullName, "samples\\seller-session.txt");
                     if (File.Exists(cand)) return cand;
                     d = d.Parent;
                 }
@@ -177,7 +177,7 @@ namespace PoeChatMacro
             string path = FindFixture();
             if (path == null)
             {
-                TestKit.Skip("replay samples/seller-hansken.txt", "fixture absent (samples/ is git-ignored)");
+                TestKit.Skip("replay samples/seller-session.txt", "fixture absent (samples/ is git-ignored)");
                 return;
             }
             int whispers = 0;
@@ -197,7 +197,7 @@ namespace PoeChatMacro
         }
 
         // The game refusing an invite because the party is full. Measured in
-        // samples/seller-hansken.txt: the client writes its refusals into
+        // samples/seller-session.txt: the client writes its refusals into
         // Client.txt as plain lines - "Failed to join requested chat channel
         // because it is full." is there 4 times, same sentence, same shape.
         private static void PartyFull()

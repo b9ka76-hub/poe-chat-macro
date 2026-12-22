@@ -106,7 +106,7 @@ git commit -m "feat(stencil): find a fixed piece of game text on screen"
   - `public static void RowBelowHeader(int headerX, int headerY, int scaleNum, int scaleDen, out int nameX, out int nameY)` — from the matched header's top-left to the point to right-click on the first invite row.
   - `public const int RowDownAt1080 = 44;` and `public const int RowLeftAt1080 = -110;` — the measured offsets at 1920×1080, scaled by `scaleNum/scaleDen`.
 
-**Measured on a real 1920×1080 frame** (`АХАХХАХАЧЕРТПОДЕРИ` with one invite pending, Social panel open on the Create Party tab): the `Invitation Received` text occupies roughly x 255..425, y 205..227; the invite row's character name sits at x 145..315, y 240..255; `INVITE TO PARTY` at x 457..597, y 349..360. The offsets above come from the header's top-left to the name's centre.
+**Measured on a real 1920×1080 frame** (`ПЕРСОНАЖПРИМЕРТЕСТ` with one invite pending, Social panel open on the Create Party tab): the `Invitation Received` text occupies roughly x 255..425, y 205..227; the invite row's character name sits at x 145..315, y 240..255; `INVITE TO PARTY` at x 457..597, y 349..360. The offsets above come from the header's top-left to the name's centre.
 
 - [ ] **Step 1: Write the failing tests**
 

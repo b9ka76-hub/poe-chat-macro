@@ -197,7 +197,7 @@ namespace PoeChatMacro
 
         // ---------------------------------------------------------- rendering
 
-        // 14:37:12  +28s  1.3s  gw  BUY             Shama__   "го"   -> invite 3/5
+        // 14:37:12  +28s  1.3s  gw  BUY             Taleron   "го"   -> invite 3/5
         // A negative gap or duration means "nothing to show", not zero.
         public static string Format(DateTime when, double gapSec, double tookSec, bool gateway,
                                     string label, string name, string whisper, string action)

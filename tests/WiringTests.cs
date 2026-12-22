@@ -854,8 +854,8 @@ namespace PoeChatMacro
                 ((ShadNumeric)F(f, "numSlots")).Value = 6;
                 TestKit.Eq(F(f, "inviteSlots"), 6, "the slot box writes into inviteSlots");
 
-                ((ShadInput)F(f, "inpIgnore")).Inner.Text = "Жабе\r\nShama__";
-                TestKit.Eq(F(f, "ignoreList"), "Жабе\r\nShama__",
+                ((ShadInput)F(f, "inpIgnore")).Inner.Text = "Торн\r\nTaleron";
+                TestKit.Eq(F(f, "ignoreList"), "Торн\r\nTaleron",
                     "the ignore box writes into ignoreList");
 
                 ((ShadInput)F(f, "inpApiKey")).Inner.Text = "sk-typed-by-hand";
@@ -899,7 +899,7 @@ namespace PoeChatMacro
                 TestKit.Eq(again.GameLogPath, @"C:\poe\logs\Other.txt",
                     "the typed log path survives a capture");
                 TestKit.Eq(again.InviteSlots, 6, "the typed slot count survives a capture");
-                TestKit.Eq(again.IgnoreList, "Жабе\r\nShama__",
+                TestKit.Eq(again.IgnoreList, "Торн\r\nTaleron",
                     "the typed ignore list survives a capture");
                 TestKit.Eq(again.ApiKey, "sk-typed-by-hand", "the typed key survives a capture");
                 TestKit.Eq(again.ApiModel, "deepseek-v4-pro-0813",
@@ -928,7 +928,7 @@ namespace PoeChatMacro
             s.InviteOn = true;
             s.InviteSlots = 3;
             s.GameLogPath = @"D:\PoE2\logs\Client.txt";
-            s.IgnoreList = "Жабе";
+            s.IgnoreList = "Торн";
             s.ApiKey = "sk-roundtrip";
             s.ApiModel = "deepseek-v4.1-flash-1214";
             s.ApiOn = true;
@@ -944,7 +944,7 @@ namespace PoeChatMacro
             TestKit.Eq(back.InviteSlots, 3, "profile JSON keeps InviteSlots");
             TestKit.Eq(back.GameLogPath, @"D:\PoE2\logs\Client.txt",
                 "profile JSON keeps GameLogPath");
-            TestKit.Eq(back.IgnoreList, "Жабе", "profile JSON keeps IgnoreList (Cyrillic)");
+            TestKit.Eq(back.IgnoreList, "Торн", "profile JSON keeps IgnoreList (Cyrillic)");
             TestKit.Eq(back.ApiKey, "sk-roundtrip", "profile JSON keeps ApiKey");
             TestKit.Eq(back.ApiModel, "deepseek-v4.1-flash-1214", "profile JSON keeps ApiModel");
             TestKit.Eq(back.ApiOn, true, "profile JSON keeps ApiOn");
@@ -960,7 +960,7 @@ namespace PoeChatMacro
             InviteConfig cfg = back.ToInviteConfig();
             TestKit.Eq(cfg.Slots, 3, "ToInviteConfig carries the slot count");
             TestKit.Eq(cfg.Ignore.Count, 1, "ToInviteConfig splits the ignore list");
-            TestKit.Eq(cfg.Ignore[0], "Жабе", "ToInviteConfig trims the ignore entries");
+            TestKit.Eq(cfg.Ignore[0], "Торн", "ToInviteConfig trims the ignore entries");
             TestKit.Eq(Settings.SplitLines("a\r\n\r\n  b  \nc").Count, 3,
                 "SplitLines drops blanks and trims");
         }
@@ -1057,7 +1057,7 @@ namespace PoeChatMacro
                 TestKit.Ok(c != null, "Snapshot built a run config");
 
                 // Queued while the first step is still the next thing to send.
-                Call(f, "PostChatLine", "/invite Shama__");
+                Call(f, "PostChatLine", "/invite Taleron");
                 TestKit.Eq(Call(f, "InboxCount"), 1, "PostChatLine enqueues");
 
                 Call(f, "OneStep", c);
@@ -1067,7 +1067,7 @@ namespace PoeChatMacro
 
                 Call(f, "DrainInbox", c);
                 TestKit.Eq(sent.Count, 2, "the drain sent the queued line");
-                TestKit.Eq(sent[1], "/invite Shama__", "the invite lands after the current line");
+                TestKit.Eq(sent[1], "/invite Taleron", "the invite lands after the current line");
                 TestKit.Eq(Call(f, "InboxCount"), 0, "the inbox is empty after the drain");
 
                 // FIFO, and more than one line per gap.
@@ -1086,22 +1086,22 @@ namespace PoeChatMacro
                 // The engine's actions reach the right place: Invite and Say
                 // become chat lines, NeedsAnswer stays silent.
                 Call(f, "ApplyInviteAction",
-                    new InviteAction(ActionKind.Invite, "Zonnicc", "/invite Zonnicc"));
+                    new InviteAction(ActionKind.Invite, "Quibbly", "/invite Quibbly"));
                 Call(f, "ApplyInviteAction",
-                    new InviteAction(ActionKind.Say, "Zonnicc", "да, с любого уровня"));
+                    new InviteAction(ActionKind.Say, "Quibbly", "да, с любого уровня"));
                 Call(f, "ApplyInviteAction",
                     new InviteAction(ActionKind.NeedsAnswer, "X", "а ты не возьмешь меня за ?"));
                 TestKit.Eq(Call(f, "InboxCount"), 2,
                     "Invite and Say queue a line, NeedsAnswer does not");
 
                 Call(f, "DrainInbox", c);
-                TestKit.Eq(sent[4], "/invite Zonnicc", "Invite sends the engine's own text");
-                TestKit.Eq(sent[5], "@Zonnicc да, с любого уровня",
+                TestKit.Eq(sent[4], "/invite Quibbly", "Invite sends the engine's own text");
+                TestKit.Eq(sent[5], "@Quibbly да, с любого уровня",
                     "Say is whispered back to the asker");
 
                 // StopCycle routes to PostStop, not to the chat.
                 Call(f, "ApplyInviteAction",
-                    new InviteAction(ActionKind.StopCycle, "Zonnicc", "Party full - 5 invited."));
+                    new InviteAction(ActionKind.StopCycle, "Quibbly", "Party full - 5 invited."));
                 TestKit.Eq(Call(f, "InboxCount"), 0, "StopCycle never types anything");
 
                 // A line queued while the game is not focused waits instead of
@@ -1144,9 +1144,9 @@ namespace PoeChatMacro
 
                 // Exactly what the engine returns on the fifth invite.
                 Call(f, "ApplyInviteAction",
-                    new InviteAction(ActionKind.Invite, "Zonnicc", "/invite Zonnicc"));
+                    new InviteAction(ActionKind.Invite, "Quibbly", "/invite Quibbly"));
                 Call(f, "ApplyInviteAction",
-                    new InviteAction(ActionKind.StopCycle, "Zonnicc", "Party full - 5 invited."));
+                    new InviteAction(ActionKind.StopCycle, "Quibbly", "Party full - 5 invited."));
 
                 TestKit.Eq(F(f, "stopPending"), true, "StopCycle asks for a stop");
                 TestKit.Eq(Call(f, "InboxCount"), 1, "the fifth invite is still queued");
@@ -1159,7 +1159,7 @@ namespace PoeChatMacro
 
                 object stopped = Call(f, "ServeInbox", c);
                 TestKit.Eq(sent.Count, 2, "the drain typed the queued invite");
-                TestKit.Eq(sent[1], "/invite Zonnicc",
+                TestKit.Eq(sent[1], "/invite Quibbly",
                     "the fifth /invite is typed BEFORE the cycle stops");
                 TestKit.Eq(stopped, true, "and only then does ServeInbox stop the cycle");
                 TestKit.Eq(F(f, "stopPending"), false, "the pending stop is spent");
@@ -3201,7 +3201,7 @@ namespace PoeChatMacro
 
             InviteConfig cfg = new InviteConfig();
             cfg.Ignore = new List<string>();
-            cfg.Ignore.Add("Жабе");
+            cfg.Ignore.Add("Торн");
 
             bool called = false;
             InviteEngine e = new InviteEngine(cfg, delegate(string[] h, string t)
@@ -3231,7 +3231,7 @@ namespace PoeChatMacro
             TestKit.Eq(e.ContextFor("Pavel", now).Length, 1,
                 "and reading it twice does not add to it");
 
-            TestKit.Ok(e.IsIgnored("жабе"), "the ignore list is readable before classifying");
+            TestKit.Ok(e.IsIgnored("торн"), "the ignore list is readable before classifying");
             TestKit.Ok(!e.IsIgnored("Ivan"), "and says no for everybody else");
         }
 
@@ -3263,21 +3263,21 @@ namespace PoeChatMacro
             TestKit.Suite("Decision log columns");
 
             DateTime t = new DateTime(2026, 12, 18, 14, 37, 12);
-            string line = DecisionLog.Format(t, 28, 1.3, true, "BUY", "Shama__", "го", "invite 3/5");
+            string line = DecisionLog.Format(t, 28, 1.3, true, "BUY", "Taleron", "го", "invite 3/5");
             TestKit.Eq(line,
-                "14:37:12  +28s  1.3s  gw  BUY             Shama__   \"го\"                 -> invite 3/5",
+                "14:37:12  +28s  1.3s  gw  BUY             Taleron   \"го\"                 -> invite 3/5",
                 "a gateway BUY renders column for column");
 
-            string q = DecisionLog.Format(t, 28, 0.9, true, "QUESTION:LEVEL", "Zonnicc",
+            string q = DecisionLog.Format(t, 28, 0.9, true, "QUESTION:LEVEL", "Quibbly",
                 "44 уровнем можно?", "answer ru");
             TestKit.Eq(q,
-                "14:37:12  +28s  0.9s  gw  QUESTION:LEVEL  Zonnicc   \"44 уровнем можно?\"  -> answer ru",
+                "14:37:12  +28s  0.9s  gw  QUESTION:LEVEL  Quibbly   \"44 уровнем можно?\"  -> answer ru",
                 "a Cyrillic question renders column for column");
 
-            string w = DecisionLog.Format(t, 22, -1, false, "JUNK", "krestoua",
+            string w = DecisionLog.Format(t, 22, -1, false, "JUNK", "talmoura",
                 "иди спать сучара", "ignore");
             TestKit.Eq(w,
-                "14:37:12  +22s   --   wl  JUNK            krestoua  \"иди спать сучара\"   -> ignore",
+                "14:37:12  +22s   --   wl  JUNK            talmoura  \"иди спать сучара\"   -> ignore",
                 "a word-list decision has no duration to show");
 
             TestKit.Eq(DecisionLog.Truncate("пойду я на сехем с вами если возьмёте", 24),
@@ -3410,36 +3410,36 @@ namespace PoeChatMacro
 
             ChatLine w = new ChatLine();
             w.Kind = ChatKind.Whisper;
-            w.Name = "Shama__";
+            w.Name = "Taleron";
             w.Text = "го";
 
             List<InviteAction> invite = new List<InviteAction>();
-            invite.Add(new InviteAction(ActionKind.Invite, "Shama__", "/invite Shama__"));
+            invite.Add(new InviteAction(ActionKind.Invite, "Taleron", "/invite Taleron"));
             TestKit.Eq(MainForm.DescribeActions(w, invite, 3, 5, false), "invite 3/5",
                 "an invite shows how many of the slots are spent");
 
             List<InviteAction> fifth = new List<InviteAction>();
-            fifth.Add(new InviteAction(ActionKind.Invite, "Shama__", "/invite Shama__"));
-            fifth.Add(new InviteAction(ActionKind.StopCycle, "Shama__", "Party full - 5 invited."));
+            fifth.Add(new InviteAction(ActionKind.Invite, "Taleron", "/invite Taleron"));
+            fifth.Add(new InviteAction(ActionKind.StopCycle, "Taleron", "Party full - 5 invited."));
             TestKit.Eq(MainForm.DescribeActions(w, fifth, 5, 5, false),
                 "invite 5/5, stop - party full", "the fifth invite also stops the cycle");
 
             List<InviteAction> say = new List<InviteAction>();
-            say.Add(new InviteAction(ActionKind.Say, "Shama__", "да, с любого уровня"));
+            say.Add(new InviteAction(ActionKind.Say, "Taleron", "да, с любого уровня"));
             TestKit.Eq(MainForm.DescribeActions(w, say, 0, 5, false), "answer ru",
                 "a Cyrillic whisper is answered in Russian");
 
             ChatLine en = new ChatLine();
             en.Kind = ChatKind.Whisper;
-            en.Name = "Hansken";
+            en.Name = "Varnhol";
             en.Text = "what level?";
             List<InviteAction> sayEn = new List<InviteAction>();
-            sayEn.Add(new InviteAction(ActionKind.Say, "Hansken", "yes, any level"));
+            sayEn.Add(new InviteAction(ActionKind.Say, "Varnhol", "yes, any level"));
             TestKit.Eq(MainForm.DescribeActions(en, sayEn, 0, 5, false), "answer en",
                 "an English whisper is answered in English");
 
             List<InviteAction> needs = new List<InviteAction>();
-            needs.Add(new InviteAction(ActionKind.NeedsAnswer, "Shama__", "го"));
+            needs.Add(new InviteAction(ActionKind.NeedsAnswer, "Taleron", "го"));
             TestKit.Eq(MainForm.DescribeActions(w, needs, 0, 5, false), "needs answer",
                 "a question with no answer written is his to handle");
 
@@ -3451,7 +3451,7 @@ namespace PoeChatMacro
             // A drained invite for somebody else rides in the same batch and must
             // not be reported as this sender's decision.
             List<InviteAction> other = new List<InviteAction>();
-            other.Add(new InviteAction(ActionKind.Invite, "Zonnicc", "/invite Zonnicc"));
+            other.Add(new InviteAction(ActionKind.Invite, "Quibbly", "/invite Quibbly"));
             TestKit.Eq(MainForm.DescribeActions(w, other, 2, 5, false), "ignore",
                 "somebody else's invite is not this whisper's action");
         }

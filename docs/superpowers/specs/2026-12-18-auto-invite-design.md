@@ -17,7 +17,7 @@ same send path the Basic tab already uses. Nothing reads or writes game memory.
 ## What the measurements established
 
 All numbers below come from a seller's own `Client.txt` (about two hours of real
-selling, 13:03-15:01, 477 KB, stored as `samples/seller-hansken.txt`, git-ignored). They are facts about
+selling, 13:03-15:01, 477 KB, stored as `samples/seller-session.txt`, git-ignored). They are facts about
 this workload, not assumptions, and the builder should not re-derive them.
 
 - Whispers appear as `@From <name>: <text>`; Cyrillic survives intact. The name comes
@@ -249,7 +249,7 @@ The existing UI is hand-wired and will punish a new tab that ignores it:
   switch** - the same class of bug as the macro text box that wrote to a dead field.
 - `README.md` still describes the old PowerShell script and needs the C# build command.
 - The log file is held open by the game: `FileShare.ReadWrite | FileShare.Delete`.
-- The roster is a set, not a list: the sample has `lowuszka has joined the area` twice
+- The roster is a set, not a list: the sample has `vendrika has joined the area` twice
   with no `left` between them.
 - The join pattern must be anchored on `has joined the area.`, or it also matches
   `: You have joined trade chat channel 10 Русский.`; `You` must never enter the roster.
@@ -261,7 +261,7 @@ The existing UI is hand-wired and will punish a new tab that ignores it:
 
 ## Verification
 
-Tests must not need the game. Replay `samples/seller-hansken.txt` through the parser and
+Tests must not need the game. Replay `samples/seller-session.txt` through the parser and
 the decision engine and assert against the facts above: 67 distinct senders, the 5 junk
 messages skipped, cohorts never above 5, and the queue draining in order as slots free.
 A growth test writes lines to a temp file while the watcher runs and asserts it sees only

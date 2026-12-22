@@ -24,7 +24,7 @@ namespace PoeChatMacro
         private static FakeEyes APlate(int y, string name)
         {
             FakeEyes e = new FakeEyes("");
-            e.Put("Hansken#7674", 1567, 1701, y);
+            e.Put("Varnhol#7674", 1567, 1701, y);
             e.Put(InviteNotice.Caption, 1716, 1841, y);
             e.Put(name, 1580, 1704, y + 40);
             e.Put("Level 95, Acolyte", 1721, 1902, y + 40);
@@ -45,7 +45,7 @@ namespace PoeChatMacro
 
         private static void ANameIsAName()
         {
-            TestKit.Ok(InviteNotice.LooksLikeAName("prikoluhaxd"), "латинский ник - ник");
+            TestKit.Ok(InviteNotice.LooksLikeAName("grimbletoss"), "латинский ник - ник");
             TestKit.Ok(InviteNotice.LooksLikeAName("МОНИпопо"), "кириллический - тоже");
             TestKit.Ok(InviteNotice.LooksLikeAName("Dan_Illka"), "с подчёркиванием - тоже");
             TestKit.Ok(!InviteNotice.LooksLikeAName("two words"), "с пробелом - нет: /invite съест только первое слово");
@@ -69,8 +69,8 @@ namespace PoeChatMacro
 
         private static void TheAccountIsTakenOffTheLine()
         {
-            TestKit.Eq(InviteNotice.TakeAccount("Hansken1#7674"), "Hansken1#7674", "аккаунт как есть");
-            TestKit.Eq(InviteNotice.TakeAccount("4 Hansken1#7674"), "Hansken1#7674", "мусор от значка слева отброшен");
+            TestKit.Eq(InviteNotice.TakeAccount("Varnhol1#7674"), "Varnhol1#7674", "аккаунт как есть");
+            TestKit.Eq(InviteNotice.TakeAccount("4 Varnhol1#7674"), "Varnhol1#7674", "мусор от значка слева отброшен");
             TestKit.Eq(InviteNotice.TakeAccount("no hash here"), "", "нет решётки - нет аккаунта");
         }
 
@@ -89,7 +89,7 @@ namespace PoeChatMacro
             string acc;
             TestKit.Eq(InviteNotice.Find(APlate(667, "BuyerOne"), 1920, 1080, out acc, null), "BuyerOne",
                        "с плашки прочитан ник персонажа");
-            TestKit.Eq(acc, "Hansken#7674", "и аккаунт - для журнала");
+            TestKit.Eq(acc, "Varnhol#7674", "и аккаунт - для журнала");
             // notices stack: the same plate higher up is still found
             TestKit.Eq(InviteNotice.Find(APlate(420, "BuyerTwo"), 1920, 1080, out acc, null), "BuyerTwo",
                        "плашка в другом месте по высоте тоже находится");
@@ -98,7 +98,7 @@ namespace PoeChatMacro
         private static void AnotherCaptionIsNotAnInvite()
         {
             FakeEyes e = new FakeEyes("");
-            e.Put("Hansken#7674", 1567, 1701, 667);
+            e.Put("Varnhol#7674", 1567, 1701, 667);
             e.Put("SENT A TRADE REQUEST", 1716, 1841, 667);
             e.Put("BuyerOne", 1580, 1704, 707);
             string acc;

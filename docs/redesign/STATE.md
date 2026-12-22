@@ -59,7 +59,7 @@ CS0649 on `tgTypeProbe` (Telegram code, not ours). `tools\quiet\quiet.ps1 -Timeo
 | macro | 7 | 0 | 0 |
 | invite | 3668 | 0 | 2 |
 
-The two skips are the absent `samples/seller-hansken.txt` fixture, as in the baseline. Against the last green
+The two skips are the absent `samples/seller-session.txt` fixture, as in the baseline. Against the last green
 run before the change (`run-20261223-002823-39620`, invite 3663) the masked verdicts are identical except
 the five added checks and the five status-label lines, which now say "found in no parent at all" instead of
 "in a ShadCard". `tools\shots\shots.ps1 -Label pre-d` before the change and `-Label phase-d` after: all three
@@ -86,8 +86,8 @@ Two full runs, back to back (artefacts in `tools\quiet\out\a1-base-1-try2\` and 
 
 Both runs gave exactly this; script exit code 0 both times.
 
-- Skipped (both runs): `invite / ChatLog: replay samples/seller-hansken.txt` and
-  `invite / Engine: replay samples/seller-hansken.txt` - the fixture is absent, `samples\` is git-ignored.
+- Skipped (both runs): `invite / ChatLog: replay samples/seller-session.txt` and
+  `invite / Engine: replay samples/seller-session.txt` - the fixture is absent, `samples\` is git-ignored.
 - Failed: none.
 - Wall clock for the script: 56.4 s (builds 1.4, macro 0.9, invite 54.1; machine 99 % busy, a foreign test
   run overlapped) and 32.6 s (builds 0.8, macro 0.6, invite 31.2; machine 69 % busy). The time is set by the

@@ -2,7 +2,7 @@
 
 namespace PoeChatMacro
 {
-    // The 37 messages measured in samples/seller-hansken.txt, with the labels
+    // The 37 messages measured in samples/seller-session.txt, with the labels
     // the spec records for them. These are real whispers from a real seller's
     // log: they are the ground truth. If a rule cannot satisfy them, the rule
     // is wrong, never the expectation.

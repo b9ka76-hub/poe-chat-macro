@@ -67,13 +67,13 @@ Five things the spec implies, that no obvious task would test, and that would bi
 
 ```csharp
 // Parse
-Eq(ChatLog.Parse("2026/12/18 13:05:28 1 x [INFO Client 1] @From Жабе: инв").Kind, ChatKind.Whisper);
-Eq(ChatLog.Parse("2026/12/18 13:05:28 1 x [INFO Client 1] @From Жабе: инв").Name, "Жабе");
-Eq(ChatLog.Parse("... @From Жабе: инв").Text, "инв");
-Eq(ChatLog.Parse("... @From <ZOV> Жабе: инв").Name, "Жабе");          // guild tag stripped
-Eq(ChatLog.Parse("... @To Жабе: тп").Kind, ChatKind.None);            // outgoing ignored
-Eq(ChatLog.Parse("... : Shama__ has joined the area.").Name, "Shama__");
-Eq(ChatLog.Parse("... : Shama__ has left the area.").Kind, ChatKind.Left);
+Eq(ChatLog.Parse("2026/12/18 13:05:28 1 x [INFO Client 1] @From Торн: инв").Kind, ChatKind.Whisper);
+Eq(ChatLog.Parse("2026/12/18 13:05:28 1 x [INFO Client 1] @From Торн: инв").Name, "Торн");
+Eq(ChatLog.Parse("... @From Торн: инв").Text, "инв");
+Eq(ChatLog.Parse("... @From <ZOV> Торн: инв").Name, "Торн");          // guild tag stripped
+Eq(ChatLog.Parse("... @To Торн: тп").Kind, ChatKind.None);            // outgoing ignored
+Eq(ChatLog.Parse("... : Taleron has joined the area.").Name, "Taleron");
+Eq(ChatLog.Parse("... : Taleron has left the area.").Kind, ChatKind.Left);
 Eq(ChatLog.Parse("... : You have joined trade chat channel 10 Русский.").Kind, ChatKind.None);
 Eq(ChatLog.Parse("... : You have joined global chat channel 1 Русский.").Kind, ChatKind.None);
 Eq(ChatLog.Parse("... Generating level 80 area \"Sanctum_4_Foyer_3\" with seed 1").Kind, ChatKind.RunStart);
@@ -232,8 +232,8 @@ resets only when he presses Start, which is what the spec promises; `RunStart` a
 
 ```csharp
 // a buy whisper produces one invite, and the name comes from the log
-Eq(Feed("@From Shama__: го")[0].Kind, ActionKind.Invite);
-Eq(Feed("@From Shama__: го")[0].Name, "Shama__");
+Eq(Feed("@From Taleron: го")[0].Kind, ActionKind.Invite);
+Eq(Feed("@From Taleron: го")[0].Name, "Taleron");
 // Review Focus 4: twenty '+' from one person is one invite
 // feed the same name 20 times -> InvitesSent == 1
 // the cap counts invites, and the fifth stops the cycle
@@ -242,11 +242,11 @@ Eq(Feed("@From Shama__: го")[0].Name, "Shama__");
 Eq(engine.Queue.Count, 1);
 // NewRound clears the counter and drains the queue
 // arrivals are counted but gate nothing
-// Joined("Shama__") after inviting him -> Arrived == 1, InvitesSent unchanged
+// Joined("Taleron") after inviting him -> Arrived == 1, InvitesSent unchanged
 // Joined("Прохожий") whom we never invited -> Arrived unchanged
 // questions are answered, never invited
-Eq(Feed("@From Zonnicc: 44 уровнем можно идти?")[0].Kind, ActionKind.Say);
-Eq(Feed("@From Zonnicc: 44 уровнем можно идти?")[0].Text, cfg.AnswerRu[(int)Topic.Level]);
+Eq(Feed("@From Quibbly: 44 уровнем можно идти?")[0].Kind, ActionKind.Say);
+Eq(Feed("@From Quibbly: 44 уровнем можно идти?")[0].Text, cfg.AnswerRu[(int)Topic.Level]);
 // ... and the same topic is answered to the same person only once
 // an English question gets the English answer
 // Topic.Other says nothing and asks the owner
@@ -254,10 +254,10 @@ Eq(Feed("@From X: а ты не возьмешь меня за ?")[0].Kind, Actio
 // at most three answers a minute
 // five questions from five people inside one minute -> 3 Say, 2 NeedsAnswer
 // thanks, junk and haggle produce nothing at all
-Eq(Feed("@From lowuszka: спс").Count, 0);
+Eq(Feed("@From vendrika: спс").Count, 0);
 Eq(Feed("@From K: за 2 дивана возьмешь?").Count, 0);
 // the ignore list wins over everything
-// replaying samples/seller-hansken.txt never exceeds cfg.Slots invites in a round
+// replaying samples/seller-session.txt never exceeds cfg.Slots invites in a round
 // (skip this assertion when the file is absent)
 ```
 
@@ -336,7 +336,7 @@ All five sites are hardcoded lists; missing one leaves a page that never lays ou
 
 - [ ] **Step 3: Start the watcher thread** when the switch is on: poll `LogTail.ReadNew()` every 300 ms, parse, feed the engine, turn each action into `PostChatLine` or a UI update. The thread must never touch a control except through `BeginInvoke`, and must stop with F9 and with the form.
 
-- [ ] **Step 4: Verify by running the app** - with the game closed, point the path at `samples/seller-hansken.txt`, copy the file and append the last hour of its whispers to the copy, and confirm the tab fills in, the counter stops at five and the cycle stops itself.
+- [ ] **Step 4: Verify by running the app** - with the game closed, point the path at `samples/seller-session.txt`, copy the file and append the last hour of its whispers to the copy, and confirm the tab fills in, the counter stops at five and the cycle stops itself.
 
 - [ ] **Step 5: Update `README.md`** - it still documents the retired PowerShell script; replace that with the `csc.exe` build line, `tests\run-tests.cmd`, and a note that the API key lives in config and is never committed.
 

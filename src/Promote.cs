@@ -463,7 +463,7 @@ namespace PoeChatMacro
             return string.Equals(read.Trim(), want.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
-        // "(Hansken1#7674)" -> "Hansken1#7674".
+        // "(Varnhol1#7674)" -> "Varnhol1#7674".
         public static string Bare(string account)
         {
             if (account == null) return null;
@@ -473,7 +473,7 @@ namespace PoeChatMacro
             return s.Trim();
         }
 
-        // He may type the whole account, "Hansken1#7674", or just the part in
+        // He may type the whole account, "Varnhol1#7674", or just the part in
         // front of the hash, which is what the friends list shows him.
         public static bool SameAccount(string bare, string want)
         {
