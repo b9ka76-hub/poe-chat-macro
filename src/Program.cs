@@ -809,6 +809,11 @@ namespace PoeChatMacro
         // old thread up again beside the new one: StopWatcher does not wait
         // for it, and StartWatcher raises the very flag it was told to watch.
         private volatile int watcherGen;
+        // The chat lines the overlay shows. Made in the constructor, before
+        // the UI is built: building the Invites page can start the watcher,
+        // and the watcher hands every line it reads to the feed.
+        private readonly ChatFeed feed;
+        internal ChatFeed Feed { get { return feed; } }
 
         // The engine emits Invite and StopCycle in the same batch for the fifth
         // invite. Stopping at once kills the sender before DrainInbox types
@@ -928,6 +933,7 @@ namespace PoeChatMacro
             KeyPreview = true;
             DoubleBuffered = true;
 
+            feed = new ChatFeed(ChatFeed.DefaultCapacity, PostFeed);
 
             BuildUi(cfg);
 
@@ -3087,13 +3093,12 @@ namespace PoeChatMacro
 
         private LogTail tail;
 
-        // mine is the number this thread was started with (see watcherGen).
-        // `tail` in here is the parameter, not the field: the one LogTail this
-        // thread was started with. The field belongs to whichever thread was
-        // started last, and LogTail keeps its place in the file unguarded, so
-        // a thread that re-read the field could end up reading beside its
-        // successor.
-        private void WatcherLoop(int mine, LogTail tail)
+        // mine is the number this thread was started with (see watcherGen), and
+        // own is the one LogTail it was started with. The `tail` field belongs
+        // to whichever thread was started last, and LogTail keeps its place in
+        // the file unguarded - a thread that read the field instead could end
+        // up reading beside its successor.
+        private void WatcherLoop(int mine, LogTail own)
         {
             while (watcherRunning)
             {
@@ -3101,7 +3106,7 @@ namespace PoeChatMacro
                 if (watcherGen != mine) break;
                 try
                 {
-                    LogTail t = tail;
+                    LogTail t = own;
                     if (t == null) break;
 
                     List<string> lines = t.ReadNew();
@@ -3183,6 +3188,24 @@ namespace PoeChatMacro
             if (was) UpdateStatus("Watcher off.");
         }
 
+        // Whether the log is in fact being read. Wanted is not the same as
+        // running: a path that is not there starts nothing, and says so only
+        // on the status line.
+        internal bool TailRunning { get { return watcherRunning; } }
+
+        // The feed's one road to its listeners: the UI thread, or nowhere. A
+        // change made on the watcher thread or in the classifier pool must not
+        // run a window's code there, and a form that has no handle, or has
+        // been closed, has no window to tell - the change is simply not
+        // delivered, and what the feed holds is read from the feed itself.
+        private void PostFeed(Action change)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(change); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
         // His own character, as the game log spells it; "" until it is known.
         internal string CharacterName { get { return characterName; } }
 
@@ -3191,6 +3214,13 @@ namespace PoeChatMacro
         // when it became none. awaitVerdict says the auto-invite is about to
         // classify this whisper, so its feed line has a verdict coming.
         //
+        // Only the watcher thread calls this, so only the watcher thread ever
+        // ADDS to the feed, one line at a time and in the order of the log -
+        // the overlay's window relies on that. (The classifier pool settles
+        // lines that are already there; it never adds one.) The feed fills
+        // whenever the tail runs, overlay open or not: that is the history
+        // the overlay opens onto.
+        //
         // It never throws. An exception on the watcher thread stops the tail
         // for the rest of the session, and a fault in the overlay's feed must
         // not cost the auto-invite its log.
@@ -3198,15 +3228,37 @@ namespace PoeChatMacro
         {
             try
             {
-                // Nothing is kept yet: the feed itself is the next step.
-                return 0;
+                FeedParse seen = ChatLog.ParseFeed(rawLine);
+                if (seen.Channel == FeedChannel.None) return 0;
+
+                // The game's echo of a line this program typed is the one
+                // honest witness to what the owner's character is called, so
+                // it outranks a name already held: he may have changed
+                // character. Nothing is saved from here - the name goes to
+                // disk with the next ordinary save.
+                if (!string.IsNullOrEmpty(seen.Name) && TakeEcho(seen.Channel, seen.Text, now))
+                    characterName = seen.Name;
+
+                // The game's own stamp when the line carries one - local time,
+                // as it wrote it - and otherwise the moment the line was read.
+                DateTime when = seen.HasStamp ? seen.Stamp : now.ToLocalTime();
+                FeedLine line = feed.Add(when, seen.Channel, seen.Name, seen.Tag, seen.Text, awaitVerdict);
+                feedQuiet = false;
+                return line == null ? 0 : line.Id;
             }
             catch (Exception ex)
             {
-                J(Journal.Error, "overlay feed: " + ex.Message);
+                // Once per run of failures, not once per line of chat: trade
+                // chat alone can be several lines a second.
+                if (!feedQuiet) J(Journal.Error, "overlay feed: " + ex);
+                feedQuiet = true;
                 return 0;
             }
         }
+
+        // Watcher thread only: the last line offered to the feed failed, and
+        // the journal has been told about this run of failures already.
+        private bool feedQuiet;
 
         // ---- what was typed lately -----------------------------------------
         //
@@ -3228,7 +3280,8 @@ namespace PoeChatMacro
             public DateTime At;
         }
 
-        // Its own lock: the sender's thread writes and the watcher's reads.
+        // Its own lock: the sender's thread writes, and the watcher's reads
+        // and uses up.
         private readonly object typedLock = new object();
         private readonly List<TypedLine> typed = new List<TypedLine>();
 
@@ -3260,6 +3313,67 @@ namespace PoeChatMacro
         private static bool EchoFresh(DateTime at, DateTime now)
         {
             return (now - at).TotalMilliseconds <= EchoWindowMs;
+        }
+
+        // True when (channel, text) is the echo of a line typed lately - and
+        // that line is then used up: one echo for one typed line. Without
+        // that, the same words from somebody else a moment later would pass
+        // for a second echo and take the name.
+        private bool TakeEcho(FeedChannel channel, string text, DateTime now)
+        {
+            lock (typedLock)
+            {
+                for (int i = 0; i < typed.Count; i++)
+                {
+                    if (!EchoFresh(typed[i].At, now)) continue;
+                    if (!EchoOf(typed[i].Text, channel, text)) continue;
+                    typed.RemoveAt(i);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Whether a line of chat can be the game's echo of a line that was
+        // typed. A leading channel mark sends the line to that channel and is
+        // not part of what comes back; with no mark it went to whichever
+        // channel was open in the game. A whisper and a command are never
+        // echoed into a channel at all, so "@..." and "/..." match nothing -
+        // whoever repeats them.
+        internal static bool EchoOf(string typedLine, FeedChannel channel, string text)
+        {
+            if (string.IsNullOrEmpty(typedLine)) return false;
+            char first = typedLine[0];
+            if (first == '@' || first == '/') return false;
+
+            string sent;
+            FeedChannel marked = MarkedBy(first);
+            if (marked != FeedChannel.None)
+            {
+                if (channel != marked) return false;
+                sent = typedLine.Substring(1).Trim();
+            }
+            else
+            {
+                if (channel != FeedChannel.Trade && channel != FeedChannel.Global
+                    && channel != FeedChannel.Party && channel != FeedChannel.Guild
+                    && channel != FeedChannel.Local) return false;
+                sent = typedLine.Trim();
+            }
+            return sent.Length > 0 && string.Equals(sent, text, StringComparison.Ordinal);
+        }
+
+        // The four marks ChatLog reads a channel by.
+        private static FeedChannel MarkedBy(char first)
+        {
+            switch (first)
+            {
+                case '$': return FeedChannel.Trade;
+                case '#': return FeedChannel.Global;
+                case '%': return FeedChannel.Party;
+                case '&': return FeedChannel.Guild;
+                default: return FeedChannel.None;
+            }
         }
 
         // ---- reading several buyers at once -------------------------------
@@ -3298,7 +3412,11 @@ namespace PoeChatMacro
 
             lock (poolLock)
             {
-                if (pending.Count >= PendingCap) return;   // a flood is not worth a queue
+                if (pending.Count >= PendingCap)   // a flood is not worth a queue
+                {
+                    feed.Drop(parsed.FeedId, "queue full");
+                    return;
+                }
                 pending.Add(new PendingLine { Line = parsed, At = now });
                 if (poolThreads >= ClassifyThreads) return;
                 poolThreads++;
@@ -3334,6 +3452,10 @@ namespace PoeChatMacro
                     finally
                     {
                         lock (poolLock) { Remove(classifying, item.Line.Name); }
+                        // However that went, this whisper is done with. A feed
+                        // line that got its verdict ignores this; one that did
+                        // not stops looking as if somebody were still reading.
+                        feed.Drop(item.Line.FeedId, "no verdict");
                         PostInviteRefresh();
                     }
                 }
@@ -3389,6 +3511,8 @@ namespace PoeChatMacro
                 lock (engineLock)
                 {
                     if (engine == null) return;
+                    // The overlay shows that nobody is going to read this one, and why.
+                    if (engine.IsIgnored(parsed.Name)) feed.Drop(parsed.FeedId, "ignore list");
                     // An ignored name never costs a gateway call.
                     if (engine.IsIgnored(parsed.Name)) return;
                     history = engine.ContextFor(parsed.Name, now);
@@ -3693,6 +3817,8 @@ namespace PoeChatMacro
             // the one place he reads per decision, and the columns either
             // side are pinned by their own tests.
             string what = DescribeActions(line, acts, sent, slots, queued);
+            // The overlay's copy: the action before the marker goes on, the context as a number.
+            feed.Decide(line.FeedId, read.Verdict.Label, read.Verdict.Topic, read.Gateway, read.Failed, what, read.Context);
             if (read.Context > 0) what += " [+" + read.Context + " ctx]";
 
             string rendered = decisions.Add(when, read.TookSec, read.Gateway, read.Failed,

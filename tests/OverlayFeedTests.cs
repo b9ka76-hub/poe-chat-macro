@@ -288,6 +288,13 @@ namespace PoeChatMacro
             TheCharacterNameSurvives();
             TypedLinesAreRemembered();
             FeedOfferTakesAnything();
+            EveryChannelReachesTheFeed();
+            FeedOfferKeepsWhatTheLineSays();
+            AWhisperWaitsThenGetsItsVerdict();
+            AWhisperWithNoVerdictSaysWhy();
+            TheFeedTellsItsListenersOnTheUiThreadOnly();
+            TheEchoNamesTheCharacter();
+            ABrokenFeedDoesNotStopTheWatcher();
         }
 
         // ---------------------------------------------------------------
@@ -307,11 +314,13 @@ namespace PoeChatMacro
                 SetF(f, "gameLogPath", path);
                 TestKit.Ok(!f.FeedWanted, "nobody wants the feed before the overlay opens");
                 TestKit.Ok(!(bool)F(f, "watcherRunning"), "and the log is not being read");
+                TestKit.Ok(!f.TailRunning, "which is what the form says when asked");
 
                 f.SetFeedWanted(true);
 
                 Thread tail = (Thread)F(f, "watcher");
                 TestKit.Ok(f.FeedWanted, "opening the overlay asks for the feed");
+                TestKit.Ok(f.TailRunning, "and the overlay can see that the tail did start");
                 TestKit.Eq(F(f, "inviteOn"), false, "the auto-invite is still off");
                 TestKit.Ok((bool)F(f, "watcherRunning") && tail != null && tail.IsAlive,
                     "and the log is read all the same: the watcher thread is alive");
@@ -330,6 +339,7 @@ namespace PoeChatMacro
                     "and the thread ends, because nobody else wanted the log");
                 TestKit.Ok(!(bool)F(f, "watcherRunning") && F(f, "watcher") == null,
                     "the form knows it has stopped");
+                TestKit.Ok(!f.TailRunning, "and says so");
                 TestKit.Ok(F(f, "engine") == null, "still with no engine");
             }
             finally
@@ -663,6 +673,7 @@ namespace PoeChatMacro
                 TestKit.Ok(f.FeedWanted, "the overlay still wants the feed");
                 TestKit.Ok(!(bool)F(f, "watcherRunning") && F(f, "engine") == null,
                     "and gets the same answer: nothing started, nothing built");
+                TestKit.Ok(!f.TailRunning, "which the overlay can tell: wanted is not the same as running");
                 TestKit.Eq(status.Text, "Point 'Game log' at the game's Client.txt first.",
                     "with the reason on the status line");
 
@@ -940,8 +951,680 @@ namespace PoeChatMacro
                     TestKit.Check(threw.Length == 0, names[i] + " does not throw", threw);
                     TestKit.Eq(id, 0L, names[i] + " becomes no feed line");
                 }
+                TestKit.Eq(f.Feed.Count, 0, "and the feed holds none of it");
             }
             finally { Retire(f); }
+        }
+
+        // ================================================================
+        // The feed itself: what the tail hands it, and what the auto-invite
+        // tells it afterwards.
+        // ================================================================
+
+        // One line of the client's own log, as the tail hands it over: stamp,
+        // two ids, the INFO header, the message. `second` is the SS of the stamp.
+        private static string LogLine(int second, string message)
+        {
+            return "2026/12/22 19:20:" + second.ToString("00")
+                + " 123456789 3ef23181 [INFO Client 15528] " + message;
+        }
+
+        private static DateTime StampOf(int second)
+        {
+            return new DateTime(2026, 12, 22, 19, 20, second);
+        }
+
+        // The feed line with this id - or a FAIL and null, which every caller
+        // checks: a line that is not there must fail a test, not the suite.
+        private static FeedLine Shown(MainForm f, long id, string what)
+        {
+            FeedLine line = id > 0 ? f.Feed.Find(id) : null;
+            TestKit.Ok(line != null, what);
+            return line;
+        }
+
+        // What the watcher does with a whisper once the auto-invite is on: the
+        // feed first, then the line - carrying the feed line's id - to the reader.
+        private static ChatLine Offered(MainForm f, string raw, DateTime now, out long id)
+        {
+            id = f.FeedOffer(raw, now, true);
+            ChatLine parsed = ChatLog.Parse(raw);
+            parsed.FeedId = id;
+            return parsed;
+        }
+
+        // An engine and a stand-in for the gateway, put in by hand the way the
+        // wiring suite does it. The stub's rule: "boom" is an outage, a plus is
+        // a buyer, anything else is noise.
+        private static InviteEngine PlantEngine(MainForm f, string ignored)
+        {
+            Settings cfg = (Settings)Call(f, "CaptureSettings");
+            InviteConfig ic = cfg.ToInviteConfig();
+            ic.Ignore = new List<string>();
+            if (ignored != null) ic.Ignore.Add(ignored);
+            InviteEngine e = new InviteEngine(ic, delegate(string[] h, string t)
+            {
+                return new Verdict(ChatLabel.Junk, TopicId.None);
+            });
+            SetF(f, "engineCfg", ic);
+            SetF(f, "engine", e);
+            SetF(f, "model", GatewayStub());
+            return e;
+        }
+
+        private static ModelClassifier GatewayStub()
+        {
+            return new ModelClassifier(delegate(string[] h, string t)
+            {
+                if (t.IndexOf("boom") >= 0) throw new InvalidOperationException("the gateway is down");
+                return t.IndexOf('+') >= 0 ? "BUY" : "JUNK";
+            });
+        }
+
+        // ---------------------------------------------------------------
+        // Every channel the game writes, through the REAL tail, with the
+        // auto-invite off. Parse - the engine's reading - knows a whisper to
+        // me, an arrival and a refusal; everything else it calls nothing, and
+        // until now nothing was what happened to it.
+        // ---------------------------------------------------------------
+        private static void EveryChannelReachesTheFeed()
+        {
+            TestKit.Suite("Overlay feed: every channel reaches the feed");
+            if (!RealWatcherAllowed("every channel reaches the feed")) return;
+
+            string path = TempLog();
+            MainForm f = QuietForm();
+            try
+            {
+                int heard = 0;
+                f.Feed.Changed += delegate(FeedLine line, bool added) { Interlocked.Increment(ref heard); };
+
+                SetF(f, "gameLogPath", path);
+                f.SetFeedWanted(true);
+                TestKit.Eq(F(f, "inviteOn"), false, "the auto-invite is off the whole time");
+                TestKit.Ok(WaitFor(delegate() { return TailPrimed(f); }, Patience),
+                    "the tail found the end of the log");
+                TestKit.Eq(f.Feed.Count, 0, "what was in the log before is history, not feed");
+
+                // Three lines in the middle are the client talking to itself.
+                string[] said = new string[]
+                {
+                    "@From <ABC> Buyer_One: hello, is the four floor run still open for one more",
+                    "@To Buyer_Two: yes it is, the invite is on its way to you right now",
+                    "$Seller_One: WTS Trial of the Sekhemas, four floors, pay after the run",
+                    null,
+                    "#Buyer_Three: anybody running the trial of chaos tonight, need one more",
+                    "%Buyer_Four: I am at the entrance already, waiting for the rest of you",
+                    null,
+                    null,
+                    "&<GLD> Buyer_Five: the guild stash has the maps you were asking about",
+                    "Buyer_Six: is this the right hideout for the run today or the other one",
+                    ": Buyer_Seven has joined the area."
+                };
+                string[] noise = new string[]
+                {
+                    "2026/12/22 19:20:04 123456789 3ef23181 [DEBUG Client 15528] Got Instance Details from login server",
+                    LogLine(7, "[SCENE] Set Source [Hideout]"),
+                    LogLine(8, "Tile hash: 2130706433")
+                };
+                FeedChannel[] channels = new FeedChannel[]
+                {
+                    FeedChannel.WhisperIn, FeedChannel.WhisperOut, FeedChannel.Trade, FeedChannel.Global,
+                    FeedChannel.Party, FeedChannel.Guild, FeedChannel.Local, FeedChannel.System
+                };
+                string[] names = new string[]
+                {
+                    "Buyer_One", "Buyer_Two", "Seller_One", "Buyer_Three",
+                    "Buyer_Four", "Buyer_Five", "Buyer_Six", ""
+                };
+                string[] tags = new string[] { "ABC", "", "", "", "", "GLD", "", "" };
+                string[] texts = new string[]
+                {
+                    "hello, is the four floor run still open for one more",
+                    "yes it is, the invite is on its way to you right now",
+                    "WTS Trial of the Sekhemas, four floors, pay after the run",
+                    "anybody running the trial of chaos tonight, need one more",
+                    "I am at the entrance already, waiting for the rest of you",
+                    "the guild stash has the maps you were asking about",
+                    "is this the right hideout for the run today or the other one",
+                    "Buyer_Seven has joined the area."
+                };
+
+                var written = new StringBuilder();
+                var seconds = new List<int>();
+                int nextNoise = 0;
+                for (int i = 0; i < said.Length; i++)
+                {
+                    if (said[i] == null) { written.Append(noise[nextNoise++]).Append("\r\n"); continue; }
+                    seconds.Add(i + 1);
+                    written.Append(LogLine(i + 1, said[i])).Append("\r\n");
+                }
+                Append(path, written.ToString());
+
+                // The last line written is a feed line, so eight in the feed
+                // means the loop has been through all eleven.
+                bool all = WaitFor(delegate() { return f.Feed.Count >= channels.Length; }, Patience);
+                FeedLine[] got = f.Feed.Snapshot();
+                TestKit.Ok(all, "the lines came through the tail (" + got.Length + " in the feed)");
+                TestKit.Eq(got.Length, channels.Length, "eight lines, and none of the client's own chatter");
+
+                for (int i = 0; i < got.Length && i < channels.Length; i++)
+                {
+                    string what = channels[i].ToString();
+                    TestKit.Eq(got[i].Channel, channels[i], what + ": the channel");
+                    TestKit.Eq(got[i].Name, names[i], what + ": who said it");
+                    TestKit.Eq(got[i].Tag, tags[i], what + ": the guild tag, kept apart from the name");
+                    TestKit.Eq(got[i].Text, texts[i], what + ": the whole text");
+                    TestKit.Ok(got[i].Text.Length > 24,
+                        what + ": longer than the 24 letters the decision feed shows");
+                    TestKit.Eq(got[i].Time, StampOf(seconds[i]), what + ": the game's own time for it");
+                    TestKit.Eq(got[i].State, FeedVerdict.None, what + ": no verdict asked, none awaited");
+                    TestKit.Eq(got[i].Id, (long)(i + 1), what + ": numbered in the order of the log");
+                }
+
+                TestKit.Ok(F(f, "engine") == null, "and still no engine was built");
+                TestKit.Eq(((DecisionLog)F(f, "decisions")).Count, 0, "nor a decision made");
+                TestKit.Ok(!f.IsHandleCreated && heard == 0,
+                    "a form with no handle has nobody to tell, and told nobody");
+                TestKit.Eq(f.Feed.LastFault, "", "which is not a fault");
+            }
+            finally
+            {
+                Retire(f);
+                TryDelete(path);
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // The two things FeedOffer decides for itself: what time a line gets,
+        // and which line is allowed to wait for a verdict.
+        // ---------------------------------------------------------------
+        private static void FeedOfferKeepsWhatTheLineSays()
+        {
+            TestKit.Suite("Overlay feed: FeedOffer keeps what the line says");
+
+            MainForm f = QuietForm();
+            try
+            {
+                DateTime now = new DateTime(2026, 12, 22, 16, 0, 0, DateTimeKind.Utc);
+
+                // No header, the way a paste or a test gives it: the channel
+                // mark is enough, and there is no stamp to go by.
+                long bare = f.FeedOffer("$Seller_One: a bare line with no header in front of it", now, false);
+                FeedLine pasted = Shown(f, bare, "a marked line with no header is still a feed line");
+                if (pasted != null)
+                {
+                    TestKit.Eq(pasted.Channel, FeedChannel.Trade, "in the channel its mark names");
+                    TestKit.Eq(pasted.Time, now.ToLocalTime(),
+                        "timed by the moment it was read, in local time like the game's own stamps");
+                }
+
+                long stamped = f.FeedOffer(LogLine(7, "$Seller_One: the same thing under the client's header"), now, false);
+                FeedLine logged = Shown(f, stamped, "a line with a header is a feed line too");
+                if (logged != null)
+                    TestKit.Eq(logged.Time, StampOf(7), "timed by the game's own stamp, not by when it was read");
+
+                // Asking for a verdict only means something for a whisper to me.
+                long trade = f.FeedOffer(LogLine(8, "$Seller_One: a trade line nobody is going to judge"), now, true);
+                long sent = f.FeedOffer(LogLine(9, "@To Buyer_One: nor a whisper of my own going out"), now, true);
+                long mine = f.FeedOffer(LogLine(10, "@From Buyer_One: but a whisper to me is, when asked"), now, true);
+                long unasked = f.FeedOffer(LogLine(11, "@From Buyer_Two: and is not when nobody asked"), now, false);
+                FeedLine a = Shown(f, trade, "the trade line is there");
+                FeedLine b = Shown(f, sent, "the outgoing whisper is there");
+                FeedLine c = Shown(f, mine, "the whisper to me is there");
+                FeedLine d = Shown(f, unasked, "and the other whisper to me");
+                if (a == null || b == null || c == null || d == null) return;
+                TestKit.Eq(a.State, FeedVerdict.None, "a trade line never waits for a verdict");
+                TestKit.Eq(b.State, FeedVerdict.None, "nor does a whisper going out");
+                TestKit.Eq(c.State, FeedVerdict.Pending, "a whisper to me does, when the auto-invite will read it");
+                TestKit.Eq(d.State, FeedVerdict.None, "and does not when it will not");
+                TestKit.Ok(bare < stamped && stamped < trade && trade < sent && sent < mine && mine < unasked,
+                    "the ids rise in the order the lines were offered");
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // A whisper is in the feed the moment it is read - waiting - and the
+        // same line gets its verdict when the classifier comes back, which can
+        // be twelve seconds later and after other people's.
+        // ---------------------------------------------------------------
+        private static void AWhisperWaitsThenGetsItsVerdict()
+        {
+            TestKit.Suite("Overlay feed: a whisper waits, then gets its verdict");
+
+            MainForm f = QuietForm();
+            try
+            {
+                PlantEngine(f, null);
+                DecisionLog decisions = (DecisionLog)F(f, "decisions");
+                DateTime now = DateTime.UtcNow;
+                long id;
+
+                // A buyer, read by the gateway.
+                string raw = LogLine(1, "@From Buyer_One: + can I still join the four floor run");
+                ChatLine parsed = Offered(f, raw, now, out id);
+                FeedLine before = Shown(f, id, "the whisper is in the feed before anybody has read it");
+                if (before == null) return;
+                TestKit.Eq(before.State, FeedVerdict.Pending, "waiting for its verdict");
+                TestKit.Eq(before.Channel, FeedChannel.WhisperIn, "as a whisper to me");
+                TestKit.Eq(before.Action, "", "with nothing done about it yet");
+                TestKit.Eq(before.Time, StampOf(1), "at the time the game gave it");
+                int rows = decisions.Count;
+
+                Call(f, "ProcessLine", parsed, now);
+
+                FeedLine after = Shown(f, id, "the same line is still there afterwards");
+                if (after == null) return;
+                TestKit.Eq(after.State, FeedVerdict.Decided, "decided");
+                TestKit.Eq(after.Label, ChatLabel.Buy, "a buyer");
+                TestKit.Eq(after.Gateway, true, "by the gateway");
+                TestKit.Eq(after.Failed, false, "which answered");
+                TestKit.Ok(after.Action.StartsWith("invite", StringComparison.Ordinal),
+                    "and invited, in the decision feed's own words: " + after.Action);
+                TestKit.Eq(after.Context, 0, "read on its own");
+                TestKit.Eq(after.Text, "+ can I still join the four floor run", "its text whole");
+                TestKit.Eq(before.State, FeedVerdict.Pending,
+                    "the copy somebody was already holding did not change under his hands");
+                TestKit.Eq(decisions.Count, rows + 1, "the decision feed got its usual row");
+                TestKit.Ok(decisions.Text.IndexOf("Buyer_One") >= 0 && decisions.Text.IndexOf("BUY") >= 0,
+                    "with the name and the label where they have always been");
+
+                // Somebody whose first words are not a request: nothing is done,
+                // and the words are remembered.
+                long first, second;
+                parsed = Offered(f, LogLine(2, "@From Buyer_Two: hello there, are you the one selling"),
+                    now.AddSeconds(1), out first);
+                Call(f, "ProcessLine", parsed, now.AddSeconds(1));
+                FeedLine one = Shown(f, first, "his first whisper is in the feed");
+                if (one == null) return;
+                TestKit.Eq(one.State, FeedVerdict.Decided, "decided too");
+                TestKit.Eq(one.Label, ChatLabel.Junk, "as noise");
+                TestKit.Eq(one.Action, "ignore", "and left alone");
+                TestKit.Eq(one.Context, 0, "with nothing said before it");
+
+                // Half a minute later he asks. The verdict saw both lines.
+                parsed = Offered(f, LogLine(3, "@From Buyer_Two: ok then + please"),
+                    now.AddSeconds(31), out second);
+                Call(f, "ProcessLine", parsed, now.AddSeconds(31));
+                FeedLine two = Shown(f, second, "his second whisper is in the feed");
+                if (two == null) return;
+                TestKit.Eq(two.Label, ChatLabel.Buy, "the second one is a request");
+                TestKit.Eq(two.Context, 1, "read together with the one before it");
+                TestKit.Ok(two.Action.StartsWith("invite", StringComparison.Ordinal)
+                    && two.Action.IndexOf("ctx") < 0,
+                    "the action says what was done and nothing about context: " + two.Action);
+                TestKit.Ok(decisions.Text.IndexOf("[+1 ctx]") >= 0,
+                    "the decision feed still marks it its own way");
+
+                // The gateway falls over: the word lists decide, and it shows.
+                long outage;
+                parsed = Offered(f, LogLine(4, "@From Buyer_Three: boom +"), now.AddSeconds(40), out outage);
+                Call(f, "ProcessLine", parsed, now.AddSeconds(40));
+                FeedLine three = Shown(f, outage, "a whisper read during an outage is in the feed");
+                if (three == null) return;
+                TestKit.Eq(three.State, FeedVerdict.Decided, "decided all the same");
+                TestKit.Eq(three.Gateway, false, "by the word lists");
+                TestKit.Eq(three.Failed, true, "because the gateway was asked and fell over");
+
+                // No gateway at all.
+                SetF(f, "model", null);
+                long plain;
+                parsed = Offered(f, LogLine(5, "@From Buyer_Four: +"), now.AddSeconds(50), out plain);
+                Call(f, "ProcessLine", parsed, now.AddSeconds(50));
+                FeedLine four = Shown(f, plain, "a whisper read with no gateway is in the feed");
+                if (four == null) return;
+                TestKit.Eq(four.State, FeedVerdict.Decided, "decided");
+                TestKit.Eq(four.Label, ChatLabel.Buy, "a plus is a buyer to the word lists as well");
+                TestKit.Eq(four.Gateway, false, "by the word lists");
+                TestKit.Eq(four.Failed, false, "and nothing failed: nobody was asked");
+
+                // A line with no feed line behind it - the suite's own, a
+                // whisper typed from the phone - still goes through as before.
+                rows = decisions.Count;
+                Call(f, "ProcessLine", ChatLog.Parse("@From Buyer_Five: +"), now.AddSeconds(55));
+                TestKit.Eq(decisions.Count, rows + 1, "a whisper with no feed line is decided as it always was");
+                TestKit.Eq(f.Feed.Count, 5, "and adds nothing to the feed");
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // A whisper that was promised a verdict and will not get one must not
+        // sit in the overlay looking as if the gateway were still thinking.
+        // Three ways that happens, and each says which it was.
+        // ---------------------------------------------------------------
+        private static void AWhisperWithNoVerdictSaysWhy()
+        {
+            TestKit.Suite("Overlay feed: a whisper with no verdict says why");
+
+            // He is on the ignore list.
+            MainForm f = QuietForm();
+            try
+            {
+                int calls = 0;
+                InviteEngine e = PlantEngine(f, "Buyer_Mute");
+                SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
+                {
+                    Interlocked.Increment(ref calls);
+                    return "BUY";
+                }));
+                DateTime now = DateTime.UtcNow;
+                long id;
+                ChatLine parsed = Offered(f, LogLine(1, "@From Buyer_Mute: + let me in, I have been waiting"),
+                    now, out id);
+                FeedLine before = Shown(f, id, "an ignored man's whisper is in the feed");
+                if (before != null)
+                {
+                    TestKit.Eq(before.State, FeedVerdict.Pending, "waiting, like any other");
+                    Call(f, "ProcessLine", parsed, now);
+                    FeedLine after = Shown(f, id, "and stays there");
+                    if (after != null)
+                    {
+                        TestKit.Eq(after.State, FeedVerdict.Dropped, "but is dropped, not left waiting");
+                        TestKit.Eq(after.Action, "ignore list", "and says he is on the ignore list");
+                    }
+                    TestKit.Eq(calls, 0, "it still costs no gateway call");
+                    TestKit.Eq(e.InvitesSent, 0, "and invites nobody");
+                }
+            }
+            finally { Retire(f); }
+
+            // The auto-invite was on when the line was read, and the engine
+            // was not there yet when a reader got to it.
+            f = QuietForm();
+            try
+            {
+                TestKit.Ok(F(f, "engine") == null, "no engine on this form");
+                DateTime now = DateTime.UtcNow;
+                long id;
+                ChatLine parsed = Offered(f, LogLine(2, "@From Buyer_Late: + is there still room for me"),
+                    now, out id);
+                FeedLine before = Shown(f, id, "a whisper read with no engine is in the feed");
+                if (before != null)
+                {
+                    TestKit.Eq(before.State, FeedVerdict.Pending, "waiting");
+                    Call(f, "OfferLine", parsed, now);
+                    bool settled = WaitFor(delegate()
+                    {
+                        FeedLine line = f.Feed.Find(id);
+                        return line != null && line.State != FeedVerdict.Pending;
+                    }, Patience);
+                    TestKit.Ok(settled, "the reader that took it lets go of it");
+                    FeedLine after = f.Feed.Find(id);
+                    if (after != null)
+                    {
+                        TestKit.Eq(after.State, FeedVerdict.Dropped, "dropped");
+                        TestKit.Eq(after.Action, "no verdict", "and says no verdict is coming");
+                    }
+                    TestKit.Ok(WaitFor(delegate() { return PoolIdle(f); }, Patience), "the reader has gone home");
+                }
+            }
+            finally { Retire(f); }
+
+            // More whispers are waiting than the queue will hold.
+            f = QuietForm();
+            try
+            {
+                FieldInfo capField = typeof(MainForm).GetField("PendingCap",
+                    BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                object waiting;
+                bool known = capField != null && TryF(f, "pending", out waiting) && waiting is IList;
+                TestKit.Ok(known, "the queue and its cap are where they were");
+                if (!known) return;
+
+                // Nothing reads this queue: no reader is started on this form,
+                // and the one line offered below is turned away at the door.
+                IList queue = (IList)F(f, "pending");
+                int cap = (int)capField.GetRawConstantValue();
+                for (int i = 0; i < cap; i++) queue.Add(null);
+                try
+                {
+                    DateTime now = DateTime.UtcNow;
+                    long id;
+                    ChatLine parsed = Offered(f, LogLine(3, "@From Buyer_Flood: + one of two hundred and one"),
+                        now, out id);
+                    FeedLine before = Shown(f, id, "the whisper over the cap is in the feed");
+                    if (before != null)
+                    {
+                        Call(f, "OfferLine", parsed, now);
+                        FeedLine after = f.Feed.Find(id);
+                        TestKit.Ok(after != null && after.State == FeedVerdict.Dropped,
+                            "it is dropped at once, not left waiting");
+                        TestKit.Eq(after == null ? "" : after.Action, "queue full", "and says the queue was full");
+                    }
+                    TestKit.Eq(queue.Count, cap, "the queue did not grow");
+                    object readers;
+                    TestKit.Ok(TryF(f, "poolThreads", out readers) && (int)readers == 0,
+                        "and no reader was started for it");
+                }
+                finally { queue.Clear(); }
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // The feed's listeners are windows. A change made on the watcher
+        // thread or in the classifier pool reaches them through the form's
+        // own BeginInvoke or not at all - and a form with no handle, which is
+        // every form in this suite, is "not at all". What the feed holds is
+        // read straight from it instead.
+        // ---------------------------------------------------------------
+        private static void TheFeedTellsItsListenersOnTheUiThreadOnly()
+        {
+            TestKit.Suite("Overlay feed: listeners are told on the UI thread only");
+
+            MainForm f = QuietForm();
+            try
+            {
+                int heard = 0;
+                f.Feed.Changed += delegate(FeedLine line, bool added) { Interlocked.Increment(ref heard); };
+                DateTime now = DateTime.UtcNow;
+
+                long id = f.FeedOffer(LogLine(1, "#Buyer_One: a line for the listeners to hear about"), now, false);
+                TestKit.Ok(id > 0 && f.Feed.Find(id) != null, "a line was added to the feed");
+                long whisper = f.FeedOffer(LogLine(2, "@From Buyer_Two: + and one that will be settled"), now, true);
+                TestKit.Ok(whisper > 0 && f.Feed.Drop(whisper, "nobody home"), "and another was settled");
+
+                TestKit.Ok(!f.IsHandleCreated, "the form has no handle");
+                TestKit.Eq(heard, 0, "so no listener was called, on this thread or any other");
+                TestKit.Eq(f.Feed.LastFault, "", "and that is not a fault");
+                TestKit.Eq(f.Feed.Snapshot().Length, 2, "the feed itself holds both lines all the same");
+            }
+            finally { Retire(f); }
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+            string post = Body(src, "private void PostFeed(");
+            TestKit.Ok(post != null, "PostFeed is in the source");
+            if (post != null)
+            {
+                TestKit.Ok(post.IndexOf("BeginInvoke") >= 0, "it hops to the UI thread with BeginInvoke");
+                TestKit.Ok(post.IndexOf("IsHandleCreated") >= 0,
+                    "and refuses a form with no handle, like every other hop here");
+            }
+            string code = CodeOnly(src);
+            int made = code.IndexOf("feed = new ChatFeed(ChatFeed.DefaultCapacity, PostFeed);");
+            TestKit.Ok(made >= 0, "the feed is made with that road to its listeners and no other");
+            int built = code.IndexOf("BuildUi(cfg);");
+            TestKit.Ok(made >= 0 && built > made,
+                "before the UI is built - building it can start the watcher that feeds it");
+            string loop = CodeOnly(Body(src, "private void WatcherLoop(") ?? "");
+            int offered = loop.IndexOf("parsed.FeedId = FeedOffer(");
+            int toEngine = loop.IndexOf("OfferLine(parsed");
+            TestKit.Ok(offered >= 0 && toEngine > offered,
+                "and the watcher gives the feed line's id to the line it hands the engine");
+        }
+
+        // ---------------------------------------------------------------
+        // The game writes a line sent to a channel back into its log under
+        // the sender's own character name. That echo of something this
+        // program typed is the one honest way to learn what the owner's
+        // character is called - and somebody else saying the same words must
+        // not be able to pass for it.
+        // ---------------------------------------------------------------
+        private static void TheEchoNamesTheCharacter()
+        {
+            TestKit.Suite("Overlay feed: the echo names the character");
+
+            // The rule on its own.
+            TestKit.Ok(MainForm.EchoOf("$WTS four floors", FeedChannel.Trade, "WTS four floors"),
+                "a line typed with the trade mark is echoed in trade");
+            TestKit.Ok(MainForm.EchoOf("#hello all", FeedChannel.Global, "hello all")
+                && MainForm.EchoOf("%come in", FeedChannel.Party, "come in")
+                && MainForm.EchoOf("&maps are in", FeedChannel.Guild, "maps are in"),
+                "and so for global, party and guild");
+            TestKit.Ok(MainForm.EchoOf("$  WTS four floors  ", FeedChannel.Trade, "WTS four floors"),
+                "blanks around the text do not count");
+            TestKit.Ok(!MainForm.EchoOf("$WTS four floors", FeedChannel.Global, "WTS four floors"),
+                "the same words in another channel are not its echo");
+            TestKit.Ok(!MainForm.EchoOf("$WTS four floors", FeedChannel.Trade, "wts four floors"),
+                "nor are nearly the same words");
+            TestKit.Ok(!MainForm.EchoOf("@Buyer_One hello", FeedChannel.Global, "@Buyer_One hello")
+                && !MainForm.EchoOf("@Buyer_One hello", FeedChannel.WhisperOut, "hello"),
+                "a whisper is never echoed into a channel");
+            TestKit.Ok(!MainForm.EchoOf("/trade 1", FeedChannel.Global, "/trade 1")
+                && !MainForm.EchoOf("/invite Buyer_One", FeedChannel.Local, "/invite Buyer_One"),
+                "nor is a command");
+            TestKit.Ok(!MainForm.EchoOf("$", FeedChannel.Trade, "")
+                && !MainForm.EchoOf("", FeedChannel.Trade, "") && !MainForm.EchoOf(null, FeedChannel.Trade, ""),
+                "and nothing is the echo of nothing");
+            FeedChannel[] open = new FeedChannel[]
+            {
+                FeedChannel.Trade, FeedChannel.Global, FeedChannel.Party, FeedChannel.Guild, FeedChannel.Local
+            };
+            bool anywhere = true;
+            for (int i = 0; i < open.Length; i++)
+                if (!MainForm.EchoOf(" plain words ", open[i], "plain words")) anywhere = false;
+            TestKit.Ok(anywhere, "a line typed with no mark may come back in any of the five channels");
+            TestKit.Ok(!MainForm.EchoOf("plain words", FeedChannel.WhisperIn, "plain words")
+                && !MainForm.EchoOf("plain words", FeedChannel.WhisperOut, "plain words")
+                && !MainForm.EchoOf("plain words", FeedChannel.System, "plain words"),
+                "but not as a whisper, and not as the game speaking");
+
+            // And through the form, the way the watcher meets it.
+            MainForm f = QuietForm();
+            try
+            {
+                DateTime t0 = new DateTime(2026, 12, 22, 19, 20, 0, DateTimeKind.Utc);
+                TestKit.Eq(f.CharacterName, "", "the name is not known at the start");
+
+                f.FeedOffer(LogLine(1, "$Buyer_One: WTS Trial of the Sekhemas, four floors"), t0, false);
+                TestKit.Eq(f.CharacterName, "", "somebody's line teaches nothing when nothing was typed");
+
+                f.NoteTyped("$WTS Trial of the Sekhemas, four floors", t0);
+                f.FeedOffer(LogLine(2, "$Seller_One: WTS Trial of the Sekhemas, four floors"),
+                    t0.AddMilliseconds(300), false);
+                TestKit.Eq(f.CharacterName, "Seller_One", "the echo of a typed line names the character");
+                TestKit.Eq(f.TypedLately(t0.AddMilliseconds(300)).Length, 0, "and uses that typed line up");
+
+                f.FeedOffer(LogLine(3, "$Copy_Cat: WTS Trial of the Sekhemas, four floors"),
+                    t0.AddMilliseconds(600), false);
+                TestKit.Eq(f.CharacterName, "Seller_One",
+                    "so the same words from somebody else, a moment later, change nothing");
+
+                // Too late is not an echo.
+                DateTime t1 = t0.AddMinutes(1);
+                f.NoteTyped("$still selling", t1);
+                f.FeedOffer(LogLine(4, "$Late_Comer: still selling"),
+                    t1.AddMilliseconds(MainForm.EchoWindowMs + 1), false);
+                TestKit.Eq(f.CharacterName, "Seller_One", "a match after the window has closed teaches nothing");
+
+                // The wrong channel is not an echo, and does not use the line up.
+                DateTime t2 = t0.AddMinutes(2);
+                f.NoteTyped("$only in trade", t2);
+                f.FeedOffer(LogLine(5, "#Wrong_Channel: only in trade"), t2.AddMilliseconds(100), false);
+                TestKit.Eq(f.CharacterName, "Seller_One", "trade words read in global are somebody else's");
+                f.FeedOffer(LogLine(6, "$Seller_Two: only in trade"), t2.AddMilliseconds(MainForm.EchoWindowMs), false);
+                TestKit.Eq(f.CharacterName, "Seller_Two",
+                    "the real echo still counts, at the very edge of the window - and a new name replaces the old");
+
+                // Whispers and commands never teach.
+                DateTime t3 = t0.AddMinutes(3);
+                f.NoteTyped("@Buyer_One the invite is coming", t3);
+                f.NoteTyped("/invite Buyer_One", t3);
+                f.FeedOffer(LogLine(7, "@To Buyer_One: the invite is coming"), t3.AddMilliseconds(100), false);
+                f.FeedOffer(LogLine(8, "#Trickster: @Buyer_One the invite is coming"), t3.AddMilliseconds(200), false);
+                f.FeedOffer(LogLine(9, "#Trickster: /invite Buyer_One"), t3.AddMilliseconds(300), false);
+                TestKit.Eq(f.CharacterName, "Seller_Two", "a typed whisper or command teaches nothing, whoever repeats it");
+                TestKit.Eq(f.TypedLately(t3.AddMilliseconds(300)).Length, 2, "and neither is used up");
+
+                // No mark: whatever channel is open in the game.
+                DateTime t4 = t0.AddMinutes(4);
+                string[] marks = new string[] { "$", "#", "%", "&", "" };
+                string[] who = new string[] { "In_Trade", "In_Global", "In_Party", "In_Guild", "In_Local" };
+                bool each = true;
+                for (int i = 0; i < marks.Length; i++)
+                {
+                    DateTime at = t4.AddSeconds(i);
+                    f.NoteTyped("come to my hideout " + i, at);
+                    f.FeedOffer(LogLine(10 + i, marks[i] + who[i] + ": come to my hideout " + i),
+                        at.AddMilliseconds(200), false);
+                    if (f.CharacterName != who[i]) each = false;
+                }
+                TestKit.Ok(each, "a line typed with no mark is learnt from any of the five channels");
+                TestKit.Eq(f.CharacterName, "In_Local", "the last of them being plain local chat");
+
+                DateTime t5 = t0.AddMinutes(5);
+                f.NoteTyped("come to my hideout", t5);
+                f.FeedOffer(LogLine(20, "@From Trickster: come to my hideout"), t5.AddMilliseconds(100), false);
+                f.FeedOffer(LogLine(21, ": come to my hideout"), t5.AddMilliseconds(200), false);
+                TestKit.Eq(f.CharacterName, "In_Local", "but never from a whisper or from the game itself");
+
+                // The name is a setting: it leaves with the next ordinary save.
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.CharacterName, "In_Local", "and the learnt name is what the next save writes");
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // Whatever goes wrong inside the feed, FeedOffer answers 0 and the
+        // watcher goes on: an exception on that thread would stop the tail,
+        // the auto-invite's tail too, for the rest of the session. The feed
+        // is taken away outright here, which is as wrong as it can get.
+        // ---------------------------------------------------------------
+        private static void ABrokenFeedDoesNotStopTheWatcher()
+        {
+            TestKit.Suite("Overlay feed: a broken feed does not stop the watcher");
+
+            MainForm f = QuietForm();
+            ChatFeed real = f.Feed;
+            try
+            {
+                DateTime now = DateTime.UtcNow;
+                string line = LogLine(1, "#Buyer_One: an ordinary line of global chat");
+                object quiet;
+
+                SetF(f, "feed", null);
+                long id = -1;
+                string threw = "";
+                try
+                {
+                    id = f.FeedOffer(line, now, false);
+                    f.FeedOffer(line, now, false);
+                }
+                catch (Exception ex) { threw = ex.GetType().Name + ": " + ex.Message; }
+                TestKit.Check(threw.Length == 0, "with the feed gone FeedOffer still does not throw", threw);
+                TestKit.Eq(id, 0L, "and answers that there is no feed line");
+                TestKit.Ok(TryF(f, "feedQuiet", out quiet) && (bool)quiet,
+                    "the failure was written down once and is not repeated per line");
+
+                SetF(f, "feed", real);
+                id = f.FeedOffer(line, now, false);
+                TestKit.Ok(id > 0, "with the feed back the next line goes in");
+                TestKit.Ok(TryF(f, "feedQuiet", out quiet) && !(bool)quiet,
+                    "and a later failure would be written down again");
+            }
+            finally
+            {
+                SetF(f, "feed", real);
+                Retire(f);
+            }
         }
     }
 }
