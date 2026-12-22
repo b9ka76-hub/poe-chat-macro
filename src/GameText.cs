@@ -26,6 +26,7 @@ namespace PoeOcr
         public string Reason;       // why it was refused, "" when accepted
         public double MinCharConf;  // lowest per-character probability (0 when there are no characters)
         public double GapRisk;      // largest 1 - p(blank) over the blank frames
+        public double MinStemConf;  // lowest probability among the characters I, l and | (1 when there are none)
     }
 
     public sealed class GameTextReader
@@ -56,6 +57,17 @@ namespace PoeOcr
         /// (runs/calib_r5_safe/calibration.md). Use as Read(grey, w, h, GeneralConfMin, GeneralGapMax).</summary>
         public const double GeneralConfMin = 0.70;
         public const double GeneralGapMax = 0.50;
+
+        /// <summary>The stem characters: a capital I, a lower-case l and a pipe are each one
+        /// vertical stroke and differ by one or two pixels of height (at ppem 16 an l is about
+        /// 1.3 px taller than an I). They are the reader's commonest confusion between two
+        /// letters, and two player names can differ by exactly that.</summary>
+        public const string StemCharacters = "Il|";
+        /// <summary>Floor of ReadName for the stem characters. Chosen by a rule fixed beforehand -
+        /// the lowest floor at which the strict gate accepts no I/l/| swap - on 7500 fresh synthetic
+        /// names (runs/probes/stemcal): swaps occur up to 0.983, so the floor is 0.99, and it costs
+        /// about 8 % of the correct names. A smaller sample had suggested 0.92.</summary>
+        public const double NameStemMin = 0.99;
 
         public double ConfMin { get { return confMin; } }
         public double GapMax { get { return gapMax; } }
@@ -175,9 +187,356 @@ namespace PoeOcr
         public ReadResult ReadExpected(byte[] grey, int width, int height, string expected)
         {
             if (expected == null) throw new ArgumentNullException("expected");
-            ReadResult r = Read(grey, width, height, 0.0, 1.0);
-            if (!r.Refused && r.Text != expected) return Refuse(r, "not the expected text");
-            return r;
+            CheckImage(grey, width, height);
+            Reading main = ReadOnce(grey, width, height);
+            ReadResult res = ResultOf(main);
+            if (main.Why != null) return Refuse(res, "no text: " + main.Why);
+            if (main.Text.Trim().Length == 0) return Refuse(res, "empty");
+            // A different caption is refused after this one pass: the four stability passes
+            // could only refuse it again. (Before the third release they ran first, so such a
+            // refusal could carry the reason "unstable: ..."; Refused itself never differed.)
+            if (main.Text != expected) return Refuse(res, "not the expected text");
+            string other = UnstableReading(grey, width, height, main.Text);
+            if (other != null) return Refuse(res, "unstable: " + other);
+            return res;
+        }
+
+        /// <summary>
+        /// Sentence mode: accepted when the line CONTAINS <paramref name="sentence"/> and still
+        /// contains it when the rectangle loses one edge column or row. Like ReadExpected, the
+        /// confidence thresholds are not applied - a misread cannot turn into a whole different
+        /// sentence - so pass a sentence of several words, not a fragment or a short name. For a
+        /// line that begins with something unknown (a player's name) or ends in interface
+        /// furniture (a dismiss cross). ONLY the sentence is confirmed: the rest of Text is an
+        /// unthresholded reading and may differ between the variants.
+        /// </summary>
+        public ReadResult ReadContaining(byte[] grey, int width, int height, string sentence)
+        {
+            return ReadContaining(grey, width, height, sentence, false);
+        }
+
+        /// <summary>ReadContaining with a choice of comparison: ordinal, or ordinal ignoring case
+        /// (small-caps text is returned in upper case, so a caller that knows the wording but not
+        /// the face may want the latter).</summary>
+        public ReadResult ReadContaining(byte[] grey, int width, int height, string sentence, bool ignoreCase)
+        {
+            if (sentence == null) throw new ArgumentNullException("sentence");
+            if (sentence.Trim().Length == 0) throw new ArgumentException("the sentence is empty", "sentence");
+            StringComparison how = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            CheckImage(grey, width, height);
+            Reading main = ReadOnce(grey, width, height);
+            ReadResult res = ResultOf(main);
+            if (main.Why != null) return Refuse(res, "no text: " + main.Why);
+            if (main.Text.IndexOf(sentence, how) < 0) return Refuse(res, "does not contain the expected text");
+            foreach (int[] b in EdgeVariants(width, height))
+            {
+                if (b[2] < 4 || b[3] < 6) continue;
+                Reading v = ReadOnce(Crop(grey, width, b[0], b[1], b[2], b[3]), b[2], b[3]);
+                if (v.Why != null || v.Text.IndexOf(sentence, how) < 0) return Refuse(res, "unstable: " + v.Text);
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// Band version of ReadExpected: finds the text that reads exactly as
+        /// <paramref name="expected"/> anywhere inside a rectangle that holds several lines and
+        /// possibly several columns of text (a context menu with a panel beside it), and returns
+        /// the centre of its ink, counted from the rectangle's top left corner. Candidates are
+        /// groups of glyphs standing side by side (see TextBoxes); each is cut out with the
+        /// margin the single-line reader wants and passed to ReadExpected. So a caption is
+        /// confirmed here exactly when ReadExpected confirms that cut - stability check
+        /// included, no confidence thresholds - and a candidate that reads as something else
+        /// costs one pass. Candidates are tried top to bottom, then left to right; the first
+        /// that confirms wins. False when none does.
+        /// </summary>
+        public bool FindExpected(byte[] grey, int width, int height, string expected, out int centreX, out int centreY)
+        {
+            if (expected == null) throw new ArgumentNullException("expected");
+            CheckImage(grey, width, height);
+            centreX = 0;
+            centreY = 0;
+            if (height < 6 || width < 4 || expected.Trim().Length == 0) return false;
+            foreach (int[] box in TextBoxes(grey, width, height))
+            {
+                // a candidate far too short or too long for the caption cannot be it: a character
+                // with its share of spacing is between a quarter of and 1.6 times the glyph height wide
+                double perChar = (double)box[6] / (expected.Length * box[7]);
+                if (perChar < 0.25 || perChar > 1.6) continue;
+                ReadResult r = ReadExpected(Crop(grey, width, box[0], box[1], box[2], box[3]), box[2], box[3], expected);
+                if (r.Refused) continue;
+                centreX = box[4];
+                centreY = box[5];
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>FindExpected for a caller that only needs the row.</summary>
+        public bool FindExpected(byte[] grey, int width, int height, string expected, out int centreY)
+        {
+            int centreX;
+            return FindExpected(grey, width, height, expected, out centreX, out centreY);
+        }
+
+        private const int MaxGlyphs = 20000;     // a band with more components than this is not a text band
+        private const int HatSize = 15;          // top-hat window: wider than any stroke, narrower than a plate
+
+        // Candidate rectangles of a band, top to bottom then left to right, each as
+        // { x0, y0, width, height, centreX, centreY, inkWidth, glyphHeight }.
+        // Ink here is LOCAL: a pixel brighter than everything a HatSize window can be slid under
+        // (a morphological top-hat), not Preprocess's row-wide residual - that one is right for
+        // a rectangle holding one line, and in a wide band it loses a dim caption wherever the
+        // same rows cross something bright. The cut handed to ReadExpected is normalised by
+        // Preprocess as usual, so this only decides WHERE to look.
+        // The glyphs are the connected components of the ink. Two glyphs belong to one candidate
+        // when their rows overlap by half the lower one, neither is more than 2.5 times as tall
+        // as the other, and the gap between them is no wider than 0.8 of the LOWER one's height
+        // (a word gap is 0.5-0.6 of a capital's height; the flourish at the end of a menu button
+        // stands 0.9 away from the longest caption, and measuring by the lower glyph keeps a tall
+        // ornament from pulling a caption into its group). Every measure is relative to
+        // the glyphs themselves, so the rule does not depend on the screen resolution or on what
+        // else the band holds. Not glyphs: components under five rows (dots, rules, underlines)
+        // or over 96 (plates), components more than four times as wide as high (rules, the top
+        // of a button) and components that enclose three or more others (a button's frame around
+        // its caption). The padding of 1.2 heights to each side and 0.6 above and below brings
+        // the dots and commas back into the cut.
+        internal static List<int[]> TextBoxes(byte[] grey, int w, int h)
+        {
+            // 0. polarity as Preprocess decides it (text is the stronger extreme tail), then the
+            //    top-hat; the threshold is a quarter of the brightest strokes, kept between 14 and
+            //    48 grey levels so that a white label elsewhere cannot hide a grey caption
+            int[] hist = new int[256];
+            for (int i = 0; i < grey.Length; i++) hist[grey[i]]++;
+            int med = HistRank(hist, grey.Length, 0.5);
+            bool dark = med - HistRank(hist, grey.Length, 0.01) > 1.15 * (HistRank(hist, grey.Length, 0.99) - med);
+            byte[] img = grey;
+            if (dark)
+            {
+                img = new byte[grey.Length];
+                for (int i = 0; i < img.Length; i++) img[i] = (byte)(255 - grey[i]);
+            }
+            byte[] opened = Slide(Slide(img, w, h, HatSize, false), w, h, HatSize, true);
+            byte[] r = new byte[img.Length];
+            Array.Clear(hist, 0, 256);
+            for (int i = 0; i < img.Length; i++)
+            {
+                int v = img[i] - opened[i];
+                r[i] = (byte)(v < 0 ? 0 : v);
+                hist[r[i]]++;
+            }
+            double floor = Math.Min(Math.Max(14.0, 0.25 * HistRank(hist, img.Length, 0.998)), 48.0);
+
+            // 1. connected components, 8 neighbours, two passes with union-find
+            int[] label = new int[w * h];
+            List<int> parent = new List<int>();
+            parent.Add(0);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (!(r[y * w + x] > floor)) continue;
+                    int best = 0;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int nx = k == 0 ? x - 1 : x - 2 + k, ny = k == 0 ? y : y - 1;   // W, NW, N, NE
+                        if (nx < 0 || nx >= w || ny < 0) continue;
+                        int l = label[ny * w + nx];
+                        if (l == 0) continue;
+                        l = Root(parent, l);
+                        if (best == 0) best = l;
+                        else if (l != best)
+                        {
+                            int lo = Math.Min(best, l), hi = Math.Max(best, l);
+                            parent[hi] = lo;
+                            best = lo;
+                        }
+                    }
+                    if (best == 0)
+                    {
+                        best = parent.Count;
+                        parent.Add(best);
+                    }
+                    label[y * w + x] = best;
+                }
+            Dictionary<int, int[]> comp = new Dictionary<int, int[]>();   // root -> minX, minY, maxX, maxY
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int l = label[y * w + x];
+                    if (l == 0) continue;
+                    l = Root(parent, l);
+                    int[] c;
+                    if (!comp.TryGetValue(l, out c))
+                    {
+                        comp[l] = new[] { x, y, x, y };
+                        continue;
+                    }
+                    if (x < c[0]) c[0] = x;
+                    if (x > c[2]) c[2] = x;
+                    if (y > c[3]) c[3] = y;
+                }
+            List<int[]> sized = new List<int[]>();
+            foreach (int[] c in comp.Values)
+            {
+                int gh = c[3] - c[1] + 1, gw = c[2] - c[0] + 1;
+                if (gh >= 5 && gh <= 96 && gw <= 4 * gh + 4) sized.Add(c);
+            }
+            List<int[]> boxes = new List<int[]>();
+            if (sized.Count == 0 || sized.Count > MaxGlyphs) return boxes;
+            sized.Sort((p, q) => p[0] != q[0] ? p[0].CompareTo(q[0]) : p[1].CompareTo(q[1]));
+            List<int[]> glyphs = new List<int[]>();
+            for (int i = 0; i < sized.Count; i++)
+            {
+                int[] c = sized[i];
+                int inside = 0;
+                if (c[2] - c[0] >= 12 && c[3] - c[1] >= 12)       // too small to be a frame otherwise
+                    for (int j = i + 1; j < sized.Count && sized[j][0] <= c[2] && inside < 3; j++)
+                    {
+                        int[] d = sized[j];
+                        if (d[0] > c[0] && d[2] < c[2] && d[1] > c[1] && d[3] < c[3]) inside++;
+                    }
+                if (inside < 3) glyphs.Add(c);
+            }
+            if (glyphs.Count == 0) return boxes;
+
+            // 2. glyphs side by side -> one candidate
+            int[] group = new int[glyphs.Count];
+            for (int i = 0; i < group.Length; i++) group[i] = i;
+            for (int i = 0; i < glyphs.Count; i++)
+            {
+                int[] p = glyphs[i];
+                int ph = p[3] - p[1] + 1;
+                for (int j = i + 1; j < glyphs.Count; j++)
+                {
+                    int[] q = glyphs[j];
+                    int qh = q[3] - q[1] + 1;
+                    int lower = Math.Min(ph, qh);
+                    if (q[0] - p[2] - 1 > Math.Max(6, (4 * lower + 2) / 5))
+                    {
+                        if (q[0] - p[2] - 1 > 96) break;      // sorted by left edge: nothing further can touch p
+                        continue;
+                    }
+                    if (2 * Math.Max(ph, qh) > 5 * lower) continue;        // heights differ by more than 2.5 times
+                    int overlap = Math.Min(p[3], q[3]) - Math.Max(p[1], q[1]) + 1;
+                    if (2 * overlap < lower) continue;
+                    int a = i, b = j;
+                    while (group[a] != a) a = group[a];
+                    while (group[b] != b) b = group[b];
+                    if (a != b) group[Math.Max(a, b)] = Math.Min(a, b);
+                }
+            }
+            Dictionary<int, int[]> merged = new Dictionary<int, int[]>();   // minX, minY, maxX, maxY, tallest, count
+            for (int i = 0; i < glyphs.Count; i++)
+            {
+                int g = i;
+                while (group[g] != g) g = group[g];
+                int[] c = glyphs[i], m;
+                int gh = c[3] - c[1] + 1;
+                if (!merged.TryGetValue(g, out m))
+                {
+                    merged[g] = new[] { c[0], c[1], c[2], c[3], gh, 1 };
+                    continue;
+                }
+                m[0] = Math.Min(m[0], c[0]);
+                m[1] = Math.Min(m[1], c[1]);
+                m[2] = Math.Max(m[2], c[2]);
+                m[3] = Math.Max(m[3], c[3]);
+                m[4] = Math.Max(m[4], gh);
+                m[5]++;
+            }
+            foreach (int[] m in merged.Values)
+            {
+                int gh = m[4], inkW = m[2] - m[0] + 1;
+                if (inkW < 2 * gh) continue;                  // a speck or a lone letter
+                int padX = Math.Max(8, (int)(1.2 * gh + 0.5)), padY = Math.Max(4, (int)(0.6 * gh + 0.5) + 2);
+                int x0 = Math.Max(0, m[0] - padX), x1 = Math.Min(w, m[2] + 1 + padX);
+                int y0 = Math.Max(0, m[1] - padY), y1 = Math.Min(h, m[3] + 1 + padY);
+                if (y1 - y0 < 6) continue;
+                boxes.Add(new[] { x0, y0, x1 - x0, y1 - y0, (m[0] + m[2]) / 2, (m[1] + m[3]) / 2, inkW, gh });
+            }
+            boxes.Sort((p, q) => p[5] != q[5] ? p[5].CompareTo(q[5]) : p[4].CompareTo(q[4]));
+            return boxes;
+        }
+
+        // rank(v, q) of preprocess.py - sorted[floor(q * (n - 1))] - from a histogram of bytes
+        private static int HistRank(int[] hist, int n, double q)
+        {
+            long index = (long)Math.Floor(q * (n - 1)), seen = 0;
+            for (int v = 0; v < 256; v++)
+            {
+                seen += hist[v];
+                if (seen > index) return v;
+            }
+            return 255;
+        }
+
+        // minimum (or maximum) over a size x size window, the window clipped at the borders
+        private static byte[] Slide(byte[] a, int w, int h, int size, bool max)
+        {
+            int rad = size / 2;
+            byte[] t = new byte[a.Length], o = new byte[a.Length];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int lo = Math.Max(0, x - rad), hi = Math.Min(w - 1, x + rad);
+                    byte m = a[y * w + lo];
+                    for (int k = lo + 1; k <= hi; k++)
+                    {
+                        byte v = a[y * w + k];
+                        if (max ? v > m : v < m) m = v;
+                    }
+                    t[y * w + x] = m;
+                }
+            for (int y = 0; y < h; y++)
+            {
+                int lo = Math.Max(0, y - rad), hi = Math.Min(h - 1, y + rad);
+                for (int x = 0; x < w; x++)
+                {
+                    byte m = t[lo * w + x];
+                    for (int k = lo + 1; k <= hi; k++)
+                    {
+                        byte v = t[k * w + x];
+                        if (max ? v > m : v < m) m = v;
+                    }
+                    o[y * w + x] = m;
+                }
+            }
+            return o;
+        }
+
+        private static int Root(List<int> parent, int l)
+        {
+            int root = l;
+            while (parent[root] != root) root = parent[root];
+            while (parent[l] != root)
+            {
+                int next = parent[l];
+                parent[l] = root;
+                l = next;
+            }
+            return root;
+        }
+
+        private static ReadResult ResultOf(Reading main)
+        {
+            ReadResult res = new ReadResult();
+            res.Text = main.Text;
+            res.Reason = "";
+            res.MinCharConf = main.MinConf;
+            res.GapRisk = main.Gap;
+            res.MinStemConf = main.MinStem;
+            return res;
+        }
+
+        // The four rectangles of the stability check: { x0, y0, width, height }.
+        private static int[][] EdgeVariants(int width, int height)
+        {
+            return new[]
+            {
+                new[] { 1, 0, width - 1, height },   // drop first column
+                new[] { 0, 0, width - 1, height },   // drop last column
+                new[] { 0, 1, width, height - 1 },   // drop first row
+                new[] { 0, 0, width, height - 1 },   // drop last row
+            };
         }
 
         /// <summary>Reads with explicit refusal thresholds (another profile over the same model):
@@ -185,17 +544,34 @@ namespace PoeOcr
         /// or a blank frame's non-blank probability exceeds <paramref name="maxGapRisk"/>.</summary>
         public ReadResult Read(byte[] grey, int width, int height, double minCharConf, double maxGapRisk)
         {
+            return Read(grey, width, height, minCharConf, maxGapRisk, 0.0);
+        }
+
+        /// <summary>
+        /// Name mode: the strict profile of model.bin plus NameStemMin as the floor for the
+        /// stem characters. For a name that will be ACTED on as typed - sent to chat, compared
+        /// with nothing - where I for l is a different player. It refuses more than Read does:
+        /// every name with an l or an I the model is not sure of.
+        /// </summary>
+        public ReadResult ReadName(byte[] grey, int width, int height)
+        {
+            return Read(grey, width, height, confMin, gapMax, NameStemMin);
+        }
+
+        /// <summary>Read with a third threshold: refuse when a stem character (I, l, |) of the
+        /// reading has a probability below <paramref name="minStemConf"/>. 0 switches it off,
+        /// which is what the two-threshold Read does.</summary>
+        public ReadResult Read(byte[] grey, int width, int height, double minCharConf, double maxGapRisk,
+                               double minStemConf)
+        {
             CheckImage(grey, width, height);
             Reading main = ReadOnce(grey, width, height);
-            ReadResult res = new ReadResult();
-            res.Text = main.Text;
-            res.Reason = "";
-            res.MinCharConf = main.MinConf;
-            res.GapRisk = main.Gap;
+            ReadResult res = ResultOf(main);
 
             if (main.Why != null) return Refuse(res, "no text: " + main.Why);
             if (main.Text.Trim().Length == 0) return Refuse(res, "empty");
             if (main.MinConf < minCharConf) return Refuse(res, "low confidence");
+            if (main.MinStem < minStemConf) return Refuse(res, "uncertain I or l");
             if (main.Gap > maxGapRisk) return Refuse(res, "possible missing character");
             string other = UnstableReading(grey, width, height, main.Text);
             if (other != null) return Refuse(res, "unstable: " + other);
@@ -213,14 +589,7 @@ namespace PoeOcr
         // reading that differs (or "" when the variant finds no text), null when all agree.
         private string UnstableReading(byte[] grey, int width, int height, string text)
         {
-            int[][] boxes =
-            {
-                new[] { 1, 0, width - 1, height },   // drop first column
-                new[] { 0, 0, width - 1, height },   // drop last column
-                new[] { 0, 1, width, height - 1 },   // drop first row
-                new[] { 0, 0, width, height - 1 },   // drop last row
-            };
-            foreach (int[] b in boxes)
+            foreach (int[] b in EdgeVariants(width, height))
             {
                 if (b[2] < 4 || b[3] < 6) continue;
                 Reading v = ReadOnce(Crop(grey, width, b[0], b[1], b[2], b[3]), b[2], b[3]);
@@ -244,7 +613,7 @@ namespace PoeOcr
             }
             int frames, classes;
             float[] logits = Forward(pre, w, out frames, out classes);
-            r.Text = FixScripts(Decode(logits, frames, classes, alphabet, out r.MinConf, out r.Gap));
+            r.Text = FixScripts(Decode(logits, frames, classes, alphabet, out r.MinConf, out r.Gap, out r.MinStem));
             return r;
         }
 
@@ -800,6 +1169,15 @@ namespace PoeOcr
         public static string Decode(float[] logits, int frames, int classes, string alphabet,
                                     out double minCharConf, out double gapRisk)
         {
+            double minStemConf;
+            return Decode(logits, frames, classes, alphabet, out minCharConf, out gapRisk, out minStemConf);
+        }
+
+        /// <summary>Decode that also reports the lowest confidence among the stem characters
+        /// (StemCharacters), 1 when the reading holds none.</summary>
+        public static string Decode(float[] logits, int frames, int classes, string alphabet,
+                                    out double minCharConf, out double gapRisk, out double minStemConf)
+        {
             if (logits == null) throw new ArgumentNullException("logits");
             if (alphabet == null) throw new ArgumentNullException("alphabet");
             if (frames < 0 || classes != alphabet.Length + 1 || (long)frames * classes != logits.Length)
@@ -833,8 +1211,12 @@ namespace PoeOcr
             }
             double min = confs.Count == 0 ? 0.0 : double.MaxValue;
             foreach (double c in confs) min = Math.Min(min, c);
+            double stem = 1.0;
+            for (int i = 0; i < confs.Count; i++)
+                if (StemCharacters.IndexOf(text[i]) >= 0) stem = Math.Min(stem, confs[i]);
             minCharConf = min;
             gapRisk = gap;
+            minStemConf = stem;
             return text.ToString();
         }
 
@@ -859,6 +1241,7 @@ namespace PoeOcr
             public string Why;          // non-null = preprocessing found no text
             public double MinConf;
             public double Gap;
+            public double MinStem = 1.0;
         }
 
         private sealed class ConvLayer
