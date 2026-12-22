@@ -334,8 +334,11 @@ namespace PoeChatMacro
                 return sr.ReadToEnd().Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
         }
 
-        // "Upload log": today's journal, then the day's pictures as one
-        // archive when there are any. A deliberate press, so it notifies.
+        // "Upload log": the last three days of journal as one file, then those
+        // days' pictures as one archive when there are any. Three days, not
+        // today alone: a session that ran past midnight, or a button pressed
+        // the morning after, would otherwise send a near-empty file. A
+        // deliberate press, so it notifies.
         private void UploadLog()
         {
             if (uploadBusy) return;
@@ -348,7 +351,7 @@ namespace PoeChatMacro
             }
             uploadBusy = true;
             if (btnTgUpload != null) btnTgUpload.Enabled = false;
-            SayTg("Telegram: отправляю журнал...");
+            SayTg("Telegram: отправляю журнал за три дня...");
 
             string chat = tgChat;
             string dir = DecisionLogDir;
@@ -378,26 +381,36 @@ namespace PoeChatMacro
             string copyDir = null, zip = "";
             try
             {
-                string day = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-                string file = Journal.FileFor(dir, today);
-                if (!File.Exists(file))
+                DateTime[] days = Journal.RecentDays(dir, today, Journal.UploadDays);
+                if (days.Length == 0)
                 {
-                    say = "Telegram: журнала за сегодня ещё нет.";
-                    J(Journal.Tg, TgDetail("send (log)", false, "no journal today"));
+                    say = "Telegram: журнала за последние три дня нет.";
+                    J(Journal.Tg, TgDetail("send (log)", false, "no journal in 3 days"));
+                    return say;
+                }
+                string span = Journal.DaySpan(days);
+
+                // Joined into a temp folder, read with sharing: the program
+                // keeps appending to today's, and a reader holding the live
+                // file would make it drop lines. Joining beside the journals
+                // would also risk writing over one of them.
+                copyDir = Path.Combine(Path.GetTempPath(), "poe-log-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(copyDir);
+                string error;
+                string copy = Journal.JoinDays(dir, days, copyDir, out error);
+                if (copy.Length == 0)
+                {
+                    say = "Telegram: журнал не ушёл - "
+                        + (error.Length > 0 ? error : "не удалось собрать журнал за три дня");
+                    J(Journal.Tg, TgDetail("send (log)", false,
+                        error.Length > 0 ? error : "join failed"));
                     return say;
                 }
 
-                // A copy, read with sharing: the program keeps appending, and
-                // a reader holding the live file would make it drop lines.
-                copyDir = Path.Combine(Path.GetTempPath(), "poe-log-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(copyDir);
-                string copy = Path.Combine(copyDir, Path.GetFileName(file));
-                using (var src = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var dst = new FileStream(copy, FileMode.Create, FileAccess.Write))
-                    src.CopyTo(dst);
-
-                string error;
-                if (!Tg.SendDocument(token, chat, copy, "Журнал PoE Chat Macro за " + day,
+                // The 45 MB ceiling is Tg.SendDocument's: three days can be
+                // bigger than one, and it refuses with a readable error
+                // instead of a wasted upload.
+                if (!Tg.SendDocument(token, chat, copy, "Журнал PoE Chat Macro за " + span,
                         Tg.SlowMs * 3, out error))
                 {
                     say = "Telegram: журнал не ушёл - " + error;
@@ -406,7 +419,7 @@ namespace PoeChatMacro
                 }
                 J(Journal.Tg, TgDetail("send (log)", true, ""));
 
-                zip = Journal.ZipShots(dir, today, out error);
+                zip = Journal.ZipShots(dir, days, out error);
                 if (error.Length > 0)
                 {
                     say = "Telegram: журнал ушёл, картинки нет - " + error;
@@ -415,17 +428,17 @@ namespace PoeChatMacro
                 }
                 if (zip.Length == 0)
                 {
-                    say = "Telegram: журнал отправлен (картинок за сегодня нет).";
+                    say = "Telegram: журнал за три дня отправлен (картинок за эти дни нет).";
                     return say;
                 }
-                if (!Tg.SendDocument(token, chat, zip, "Картинки за " + day, Tg.SlowMs * 3, out error))
+                if (!Tg.SendDocument(token, chat, zip, "Картинки за " + span, Tg.SlowMs * 3, out error))
                 {
                     say = "Telegram: журнал ушёл, архив с картинками - нет: " + error;
                     J(Journal.Tg, TgDetail("send (pictures)", false, error));
                     return say;
                 }
                 J(Journal.Tg, TgDetail("send (pictures)", true, ""));
-                say = "Telegram: журнал и картинки отправлены.";
+                say = "Telegram: журнал и картинки за три дня отправлены.";
             }
             catch (Exception ex)
             {

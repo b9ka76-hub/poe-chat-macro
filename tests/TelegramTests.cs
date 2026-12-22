@@ -29,6 +29,7 @@ namespace PoeChatMacro
             ParsingUpdates();
             ConflictedAndRefusals();
             PollingOverTheWire();
+            UploadSendsThreeDays();
         }
 
         // The real sockets, minus Telegram's authorization: a local listener
@@ -755,6 +756,117 @@ namespace PoeChatMacro
                 try { listener.Stop(); } catch (Exception) { }
                 try { listener.Close(); } catch (Exception) { }
             }
+        }
+
+        // ---- the button sends three days, not one -------------------------
+
+        // The owner's complaint: the journal was "session only", so a button
+        // pressed the morning after a session sent a near-empty file. The
+        // upload now carries today and the two days before it, and says the
+        // span it carries. Nothing is typed and no real chat is reached: a
+        // local listener stands in for Telegram.
+        private static void UploadSendsThreeDays()
+        {
+            TestKit.Suite("Telegram: Upload log sends three days");
+
+            string prefix = "http://127.0.0.1:8795/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var bodies = new List<string>();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    var ms = new MemoryStream();
+                    ctx.Request.InputStream.CopyTo(ms);
+                    lock (bodies)
+                        bodies.Add(ctx.Request.Url.AbsolutePath + "|"
+                            + Encoding.UTF8.GetString(ms.ToArray()));
+                    byte[] a = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":{\"message_id\":8}}");
+                    ctx.Response.ContentLength64 = a.Length;
+                    ctx.Response.OutputStream.Write(a, 0, a.Length);
+                    ctx.Response.OutputStream.Close();
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            string root = Path.Combine(Path.GetTempPath(), "poe-tg-up-" + Guid.NewGuid().ToString("N"));
+            string dir = Path.Combine(root, "logs");
+            string empty = Path.Combine(root, "empty");
+            Directory.CreateDirectory(dir);
+            Directory.CreateDirectory(empty);
+            object form = null;
+            try
+            {
+                DateTime today = new DateTime(2026, 12, 22, 20, 0, 0);
+                File.WriteAllText(Journal.FileFor(dir, today.AddDays(-2)), "позавчера\r\n");
+                File.WriteAllText(Journal.FileFor(dir, today.AddDays(-1)), "вчера\r\n");
+                File.WriteAllText(Journal.FileFor(dir, today), "сегодня\r\n");
+
+                form = Activator.CreateInstance(typeof(MainForm), true);
+                string say = (string)Call(form, "UploadSteps", "123:ABC", "424242", dir, today);
+
+                string[] sent;
+                lock (bodies) sent = bodies.ToArray();
+                TestKit.Eq(sent.Length, 1, "one document went out (no pictures were kept), said: " + say);
+                if (sent.Length == 0) return;
+                string one = sent[0];
+                TestKit.Ok(one.StartsWith("/123:ABC/sendDocument"),
+                    "to sendDocument with the token in the path, got " + one);
+
+                int a = one.IndexOf("==== 2026-12-20 ====", StringComparison.Ordinal);
+                int b = one.IndexOf("==== 2026-12-21 ====", StringComparison.Ordinal);
+                int c = one.IndexOf("==== 2026-12-22 ====", StringComparison.Ordinal);
+                TestKit.Ok(a >= 0 && b > a && c > b,
+                    "all three days are in the file, oldest first");
+                TestKit.Ok(one.IndexOf("позавчера", StringComparison.Ordinal) >= 0,
+                    "including the oldest day's lines, not only today's");
+                TestKit.Ok(one.IndexOf("Журнал PoE Chat Macro за 2026-12-20 - 2026-12-22",
+                    StringComparison.Ordinal) >= 0, "and the caption says the span it carries");
+                TestKit.Ok(say.IndexOf("за три дня", StringComparison.Ordinal) >= 0,
+                    "the status line says it was three days, got: " + say);
+
+                // A folder with no journal at all: he is told so, and nothing
+                // is sent - an empty file would read as "nothing happened".
+                lock (bodies) bodies.Clear();
+                string none = (string)Call(form, "UploadSteps", "123:ABC", "424242", empty, today);
+                TestKit.Eq(none, "Telegram: журнала за последние три дня нет.",
+                    "with nothing kept it says so");
+                int after;
+                lock (bodies) after = bodies.Count;
+                TestKit.Eq(after, 0, "and sends nothing at all");
+            }
+            finally
+            {
+                Tg.Api = was;
+                try { if (form != null) ((IDisposable)form).Dispose(); } catch (Exception) { }
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+                try { Directory.Delete(root, true); } catch (Exception) { }
+            }
+        }
+
+        private static object Call(object o, string name, params object[] args)
+        {
+            foreach (System.Reflection.MethodInfo cand in o.GetType().GetMethods(
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
+                if (cand.Name == name && cand.GetParameters().Length == args.Length)
+                    return cand.Invoke(o, args);
+            throw new Exception("no method " + name + "/" + args.Length);
         }
     }
 }
