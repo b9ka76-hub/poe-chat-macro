@@ -746,6 +746,7 @@ namespace PoeChatMacro
                 SetF(f, "inviteOn", true);
                 SetF(f, "inviteSlots", 4);
                 SetF(f, "gameLogPath", @"C:\poe\logs\Client.txt");
+                SetF(f, "characterName", "Seller_One");
                 SetF(f, "ignoreList", "Friend1\r\nFriend2");
                 SetF(f, "apiKey", "sk-test-not-a-real-key");
                 SetF(f, "apiModel", "deepseek-v4-pro-0813");
@@ -765,6 +766,7 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.InviteSlots, 4, "CaptureSettings keeps InviteSlots");
                 TestKit.Eq(snap.GameLogPath, @"C:\poe\logs\Client.txt",
                     "CaptureSettings keeps GameLogPath");
+                TestKit.Eq(snap.CharacterName, "Seller_One", "CaptureSettings keeps CharacterName");
                 TestKit.Eq(snap.IgnoreList, "Friend1\r\nFriend2",
                     "CaptureSettings keeps IgnoreList");
                 TestKit.Eq(snap.ApiKey, "sk-test-not-a-real-key",
@@ -795,6 +797,7 @@ namespace PoeChatMacro
                 TestKit.Eq(F(f, "inviteSlots"), 4, "BuildUi restores inviteSlots");
                 TestKit.Eq(F(f, "gameLogPath"), @"C:\poe\logs\Client.txt",
                     "BuildUi restores gameLogPath");
+                TestKit.Eq(F(f, "characterName"), "Seller_One", "BuildUi restores characterName");
                 TestKit.Eq(F(f, "ignoreList"), "Friend1\r\nFriend2",
                     "BuildUi restores ignoreList");
                 TestKit.Eq(F(f, "apiKey"), "sk-test-not-a-real-key",

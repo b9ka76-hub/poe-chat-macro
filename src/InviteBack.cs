@@ -93,9 +93,28 @@ namespace PoeChatMacro
             return Send(x, y, true, right, out error);
         }
 
+        // Overlay seam. Null unless somebody listens. The listener is told the
+        // point about to be moved to or clicked (done = false) and told again
+        // when Send is over (done = true), on whichever thread is sending. A
+        // refused send is told too: that is what lets a test run the pair. A
+        // listener that throws must not cost a click: it is kept as text.
+        public static volatile Action<int, int, bool, bool> SendHook;   // x, y, click, done
+        public static volatile string SendHookFault = "";
+
+        internal static void TellSend(int x, int y, bool click, bool done)
+        {
+            Action<int, int, bool, bool> hook = SendHook;
+            if (hook == null) return;
+            try { hook(x, y, click, done); }
+            catch (Exception ex) { SendHookFault = ex.GetType().Name + ": " + ex.Message; }
+        }
+
         private static bool Send(int x, int y, bool click, bool right, out string error)
         {
             error = "";
+            TellSend(x, y, click, false);
+            try
+            {
             int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
             if (sw <= 1 || sh <= 1) { error = "не видно экрана"; return false; }
             if (x < 0 || y < 0 || x >= sw || y >= sh)
@@ -130,6 +149,8 @@ namespace PoeChatMacro
                 error = ex.Message;
                 return false;
             }
+            }
+            finally { TellSend(x, y, click, true); }
         }
 
         private static INPUT At(int x, int y, int sw, int sh, uint flags)

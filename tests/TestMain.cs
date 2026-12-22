@@ -13,10 +13,12 @@ namespace PoeChatMacro
             Application.EnableVisualStyles();
 
             ChatLogTests.RunAll();
+            ChatFeedTests.RunAll();
             ClassifierTests.RunAll();
             ModelClassifierTests.RunAll();
             EngineTests.RunAll();
             WiringTests.RunAll();
+            OverlayFeedTests.RunAll();
             UpdaterTests.RunAll();
             VocabTests.RunAll();
             TelegramTests.RunAll();
@@ -24,6 +26,7 @@ namespace PoeChatMacro
             ThemeTests.RunAll();
             StencilTests.RunAll();
             InviteBackTests.RunAll();
+            SeamTests.RunAll();
             ControlsTests.RunAll();
             JournalTests.RunAll();
             QuestionsTests.RunAll();

@@ -56,6 +56,22 @@ namespace PoeChatMacro
         public static int ScreenWidth { get { return GetSystemMetrics(SM_CXSCREEN); } }
         public static int ScreenHeight { get { return GetSystemMetrics(SM_CYSCREEN); } }
 
+        // Overlay seam. Null unless somebody listens. The listener is told the
+        // rectangle about to be copied off the screen, as fitted to the screen
+        // (done = false), and told again when the copy is over (done = true),
+        // on whichever thread is grabbing. A listener that throws must not
+        // cost a grab: the throw is kept as text.
+        public static volatile Action<Rectangle, bool> GrabHook;        // rectangle, done
+        public static volatile string GrabHookFault = "";
+
+        internal static void TellGrab(int x, int y, int w, int h, bool done)
+        {
+            Action<Rectangle, bool> hook = GrabHook;
+            if (hook == null) return;
+            try { hook(new Rectangle(x, y, w, h), done); }
+            catch (Exception ex) { GrabHookFault = ex.GetType().Name + ": " + ex.Message; }
+        }
+
         // Grabs a strip of the primary screen as 8-bit grey, row-major. Only a
         // strip: the panel lives in the first hundred pixels or so, and copying
         // two megapixels every two seconds to look at ninety thousand of them
@@ -86,7 +102,12 @@ namespace PoeChatMacro
                 bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
+                    TellGrab(x, y, w, h, false);
+                    try
+                    {
                     g.CopyFromScreen(x, y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
+                    }
+                    finally { TellGrab(x, y, w, h, true); }
                 }
 
                 BitmapData data = bmp.LockBits(new Rectangle(0, 0, w, h),
