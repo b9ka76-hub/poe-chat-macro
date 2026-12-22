@@ -373,29 +373,39 @@ namespace PoeChatMacro
 
         // The whole class of it, on the source: no input may hang its handler
         // on the panel. Every "inpX.TextChanged +=" without ".Inner" is a
-        // field that silently ignores the keyboard.
+        // field that silently ignores the keyboard. MainForm is partial since
+        // the redesign (Program.cs, Shell.cs, Page.*.cs): every src file that
+        // declares it is read, not only Program.cs.
         private static void NoFieldListensToThePanel()
         {
             string model = GameEyesTests.ModelPath();
             string root = model.Length == 0 ? "" : Path.GetDirectoryName(Path.GetFullPath(model));
-            string path = root.Length == 0 ? "" : Path.Combine(Path.Combine(root, "src"), "Program.cs");
-            if (path.Length == 0 || !File.Exists(path))
+            string dir = root.Length == 0 ? "" : Path.Combine(root, "src");
+            if (dir.Length == 0 || !File.Exists(Path.Combine(dir, "Program.cs")))
             {
                 TestKit.Skip("ни одно поле не слушает панель", "не нашёл src\\Program.cs");
                 return;
             }
 
-            string[] lines = File.ReadAllLines(path);
             List<string> bad = new List<string>();
-            for (int i = 0; i < lines.Length; i++)
+            int files = 0;
+            foreach (string path in Directory.GetFiles(dir, "*.cs"))
             {
-                string t = lines[i].Trim();
-                if (t.StartsWith("//", StringComparison.Ordinal)) continue;
-                int at = t.IndexOf(".TextChanged +=", StringComparison.Ordinal);
-                if (at <= 0 || !t.StartsWith("inp", StringComparison.Ordinal)) continue;
-                if (t.IndexOf(".Inner.TextChanged +=", StringComparison.Ordinal) < 0)
-                    bad.Add((i + 1) + ": " + t.Substring(0, at));
+                string[] lines = File.ReadAllLines(path);
+                if (Array.FindIndex(lines, l => l.IndexOf("partial class MainForm", StringComparison.Ordinal) >= 0) < 0)
+                    continue;
+                files++;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string t = lines[i].Trim();
+                    if (t.StartsWith("//", StringComparison.Ordinal)) continue;
+                    int at = t.IndexOf(".TextChanged +=", StringComparison.Ordinal);
+                    if (at <= 0 || !t.StartsWith("inp", StringComparison.Ordinal)) continue;
+                    if (t.IndexOf(".Inner.TextChanged +=", StringComparison.Ordinal) < 0)
+                        bad.Add(Path.GetFileName(path) + ":" + (i + 1) + ": " + t.Substring(0, at));
+                }
             }
+            TestKit.Ok(files >= 2, "прочитаны все файлы формы, а не один Program.cs (" + files + ")");
             TestKit.Check(bad.Count == 0, "ни одно поле ввода не подписано на событие панели",
                           bad.Count == 0 ? "" : string.Join("; ", bad.ToArray()));
         }

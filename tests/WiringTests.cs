@@ -2830,8 +2830,12 @@ namespace PoeChatMacro
             return Path.GetDirectoryName(here);
         }
 
+        // MainForm is partial since the redesign and code moves between its
+        // files, so the form's source - "Program.cs" - is every src file that
+        // declares partial class MainForm (FormSrc), not that one file.
         private static string Src(string name)
         {
+            if (name == "Program.cs") return FormSrc();
             string path = Path.Combine(Path.Combine(TestsDir(), ".." + Path.DirectorySeparatorChar + "src"), name);
             return File.Exists(path) ? File.ReadAllText(path) : null;
         }
