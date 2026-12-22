@@ -1,16 +1,13 @@
-﻿// Design tokens.
+﻿// Design tokens: docs/REDESIGN.md section 4.
 //
-// LIGHT values are measured from the linked shadcn/ui Figma kit
-// (file HoZuEfLl9w9CxHItm1ELON, Button component, nodes 1872:3173 / 3166 / 3158 / 3127):
-//   primary #171717, primary-foreground #fafafa, background #ffffff, foreground #0a0a0a,
-//   border #e5e5e5 at 1px, secondary #f5f5f5, muted #f5f5f5, muted-foreground #737373,
-//   destructive #e7000b, destructive-subtle #e7000b1a,
-//   radius-lg 10px, radius-sm 6px, control height 32px, px-2.5 = 10px, gap-1 = 4px,
-//   text sm 14px / line-height 20px / weight 500, text xs 12px / line-height 16px.
+// One palette (decision D3 removed the light theme). Ground ... OnLive are the redesign tokens and
+// the only colours new code may name. The shadcn-era fields (Background, Primary, Success, ...) are
+// still read by the parked legacy builders and by the kit, so Dark() maps each of them onto a token:
+// whatever still paints through an old name already paints in the redesign's colours, and there is
+// no accent, no indigo, no green and no red left to leak.
 //
-// DARK values are NOT pulled from the file - the kit's dark variable mode was not
-// readable over this connection. They are the same neutral scale swapped end for end,
-// which is how shadcn's dark theme is built. Treated as an approximation on purpose.
+// Type (decision D5): IBM Plex Sans for text, Martian Mono for digits, both bundled in fonts\ with
+// their OFL texts and resolved by the family names the files really register under.
 
 using System;
 using System.Drawing;
@@ -25,6 +22,7 @@ namespace PoeChatMacro
 {
     internal sealed class Palette
     {
+        // ---- legacy names: each is one of the tokens below (see Dark()). New code does not use them.
         public Color Background;
         public Color Foreground;
         public Color Card;
@@ -63,56 +61,41 @@ namespace PoeChatMacro
         public Color Fault = Hex("#D2693C");      // broken, while it is broken
         public Color OnLive = Hex("#1B1611");     // text on the lit lever
 
+        // There is one palette. Light() stays because callers still ask for it by name (the settings
+        // load, ToggleTheme, the theme tests); it hands back exactly what Dark() does.
         public static Palette Light()
         {
-            return new Palette
-            {
-                Background = Hex("#ffffff"),
-                Foreground = Hex("#0a0a0a"),
-                Card = Hex("#ffffff"),
-                CardForeground = Hex("#0a0a0a"),
-                Primary = Hex("#4f46e5"),
-                PrimaryForeground = Hex("#ffffff"),
-                PrimaryHover = Hex("#4338ca"),
-                Secondary = Hex("#f5f5f5"),
-                SecondaryForeground = Hex("#0a0a0a"),
-                SecondaryHover = Hex("#ebebeb"),
-                Muted = Hex("#f5f5f5"),
-                MutedForeground = Hex("#737373"),
-                Border = Hex("#e5e5e5"),
-                Input = Hex("#ffffff"),
-                Ring = Hex("#a1a1a1"),
-                Destructive = Hex("#e7000b"),
-                DestructiveSubtle = Hex("#fdeaeb"),
-                Accent = Hex("#f5f5f5"),
-                Success = Hex("#16a34a")
-            };
+            return Dark();
         }
 
+        // The legacy names, each pointed at a token. Section 4.2: there is no accent and no
+        // "primary" fill (Primary, Accent -> Raised), hover is a stroke step (the *Hover names ->
+        // LineHi), there is no red (Destructive -> Fault, the broken-state colour; its subtle fill
+        // -> Raised), and the old green only ever said "running" or "party full" (lblState,
+        // lblParty), which is exactly what Live says.
         public static Palette Dark()
         {
-            return new Palette
-            {
-                Background = Hex("#0a0a0a"),
-                Foreground = Hex("#fafafa"),
-                Card = Hex("#141414"),
-                CardForeground = Hex("#fafafa"),
-                Primary = Hex("#6366f1"),
-                PrimaryForeground = Hex("#ffffff"),
-                PrimaryHover = Hex("#4f46e5"),
-                Secondary = Hex("#262626"),
-                SecondaryForeground = Hex("#fafafa"),
-                SecondaryHover = Hex("#333333"),
-                Muted = Hex("#1f1f1f"),
-                MutedForeground = Hex("#a1a1a1"),
-                Border = Hex("#262626"),
-                Input = Hex("#171717"),
-                Ring = Hex("#737373"),
-                Destructive = Hex("#e7000b"),
-                DestructiveSubtle = Hex("#2a1113"),
-                Accent = Hex("#262626"),
-                Success = Hex("#22c55e")
-            };
+            Palette p = new Palette();
+            p.Background = p.Ground;
+            p.Foreground = p.Ink;
+            p.Card = p.Well;
+            p.CardForeground = p.Ink;
+            p.Primary = p.Raised;
+            p.PrimaryForeground = p.Ink;
+            p.PrimaryHover = p.LineHi;
+            p.Secondary = p.Raised;
+            p.SecondaryForeground = p.Ink;
+            p.SecondaryHover = p.LineHi;
+            p.Muted = p.Well;
+            p.MutedForeground = p.Dim;
+            p.Border = p.Line;
+            p.Input = p.Well;
+            p.Ring = p.LineHi;
+            p.Destructive = p.Fault;
+            p.DestructiveSubtle = p.Raised;
+            p.Accent = p.Raised;
+            p.Success = p.Live;
+            return p;
         }
 
         private static Color Hex(string s)
@@ -137,9 +120,6 @@ namespace PoeChatMacro
 
         public static Palette P = Palette.Dark();
 
-        // Inter is what the kit specifies; JetBrains Mono reads better than Consolas
-        // for the status line. Both are OFL and ship next to the exe in fonts\.
-        //
         // TWO mechanisms draw text in this app and they see different font worlds:
         //   * GDI   - TextRenderer (Theme.DrawText, and every WinForms control's own
         //             painting). Sees only faces registered with AddFontResourceEx.
@@ -165,18 +145,44 @@ namespace PoeChatMacro
         // and the cached Fonts below hold those families for the life of the process.
         private static readonly PrivateFontCollection Bundled = new PrivateFontCollection();
 
+        // The family each bundled file registers under: its name ID 1, which is what GDI's face
+        // lookup and the collection both go by. Measured with GetTextFace and the files' own name
+        // tables (poe-redesign/font-specimen/measurements.txt), because three of them are traps:
+        //   * Plex abbreviates its weight families. "IBM Plex Sans Medium" does not exist; asked
+        //     for, it misses, and the fallback below then has GDI embolden the Regular file - a
+        //     fake weight that looks nearly right.
+        //   * MartianMono-CnBd.ttf is not a family of its own but the Bold style of "Martian Mono
+        //     Cn Rg" (style-linked). Asked for at FontStyle.Regular that name silently draws the
+        //     Regular file; the bold digits are "Martian Mono Cn Rg" + FontStyle.Bold.
+        //   * MartianMono-NrBd.ttf is "Martian Mono Nr Rg" + FontStyle.Bold the same way, and it
+        //     is the only Nr file shipped, so that family exists only in Bold.
+        private const string PlexSans = "IBM Plex Sans";
+        private const string PlexSansMedium = "IBM Plex Sans Medm";
+        private const string PlexSansSemiBold = "IBM Plex Sans SmBld";
+        private const string MartianCn = "Martian Mono Cn Rg";        // Regular, and Bold by style link
+        private const string MartianCnMedium = "Martian Mono Cn Md";
+        private const string MartianNr = "Martian Mono Nr Rg";        // Bold only
+
+        // FontDir's probe for "this folder holds our fonts". It must name a file that ships today:
+        // pointed at a file that is gone, every face silently falls back to Segoe UI.
+        private const string FontSentinel = "IBMPlexSans-Regular.ttf";
+
+        // What Register() settled on. The initial values are the no-fonts\ fallback.
         private static string body = "Segoe UI";
         private static string bodyMedium = "Segoe UI";
         private static FontStyle bodyMediumStyle = FontStyle.Bold;
         private static string bodySemi = "Segoe UI";
         private static FontStyle bodySemiStyle = FontStyle.Bold;
         private static string mono = "Consolas";
+        private static string monoMedium = "Consolas";
+        private static FontStyle monoMediumStyle = FontStyle.Bold;
+        private static string monoWide = "Consolas";                   // always asked for in Bold
 
         static Theme() { Register(); }
 
-        // Asking for a weight by FAMILY NAME ("Geist Medium") silently hands back the
-        // plain weight when that family is not installed, so emphasis just vanishes.
-        // Pick the first installed weight family; if none is there, say the weight with
+        // Asking for a weight by FAMILY NAME ("IBM Plex Sans Medm") silently hands back the
+        // plain weight when that family is not there, so emphasis just vanishes.
+        // Pick the first available weight family; if none is there, say the weight with
         // FontStyle.Bold on the family we do have. Pure and static so it is testable
         // without uninstalling fonts: `have` is the family probe.
         public static void ResolveWeight(string[] candidates, string fallback,
@@ -207,7 +213,7 @@ namespace PoeChatMacro
         {
             string beside = Path.Combine(
                 Path.GetDirectoryName(Application.ExecutablePath) ?? ".", "fonts");
-            if (File.Exists(Path.Combine(beside, "Inter-Regular.ttf"))) return beside;
+            if (File.Exists(Path.Combine(beside, FontSentinel))) return beside;
 
             if (!string.IsNullOrEmpty(self))
             {
@@ -216,7 +222,7 @@ namespace PoeChatMacro
                 if (!string.IsNullOrEmpty(root))
                 {
                     string tree = Path.Combine(root, "fonts");
-                    if (File.Exists(Path.Combine(tree, "Inter-Regular.ttf"))) return tree;
+                    if (File.Exists(Path.Combine(tree, FontSentinel))) return tree;
                 }
             }
             return beside;
@@ -240,21 +246,23 @@ namespace PoeChatMacro
             }
             catch { /* fall back to system fonts */ }
 
-            // Inter over Geist for the body: both carry full Cyrillic, but Inter's is
-            // the mature one (2821 glyphs vs 728) and its stems stay even at 9-10.5pt,
-            // where Geist's Cyrillic goes visibly uneven. The app's UI is Russian.
-            body = Have("Inter") ? "Inter" : Have("Geist") ? "Geist"
-                 : Have("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
-
-            // Only real weight families go in these lists. "Segoe UI Variable Text" is a
-            // regular weight, so using it as "medium" is the very collapse we are fixing.
+            // Every role names its family outright, so a stale file an older release left in
+            // fonts\ (Inter, Geist, JetBrains Mono) is registered but never chosen.
             Func<string, bool> have = Have;
-            ResolveWeight(new[] { "Inter Medium", "Geist Medium" }, body, have,
-                          out bodyMedium, out bodyMediumStyle);
-            ResolveWeight(new[] { "Inter SemiBold", "Geist SemiBold", "Segoe UI Variable Display Semib" },
-                          body, have, out bodySemi, out bodySemiStyle);
 
-            mono = Have("JetBrains Mono") ? "JetBrains Mono" : Have("Geist Mono") ? "Geist Mono" : "Consolas";
+            // Text. Only real weight families go in the weight lists: "Segoe UI Variable Text"
+            // is a regular weight, so using it as "medium" is the very collapse being avoided.
+            body = Have(PlexSans) ? PlexSans
+                 : Have("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+            ResolveWeight(new[] { PlexSansMedium }, body, have, out bodyMedium, out bodyMediumStyle);
+            ResolveWeight(new[] { PlexSansSemiBold, "Segoe UI Variable Display Semib" }, body, have,
+                          out bodySemi, out bodySemiStyle);
+
+            // Digits. The bold weights are styles of the Regular families (see above), so they
+            // need no names of their own: the roles ask for them with FontStyle.Bold.
+            mono = Have(MartianCn) ? MartianCn : "Consolas";
+            ResolveWeight(new[] { MartianCnMedium }, mono, have, out monoMedium, out monoMediumStyle);
+            monoWide = Have(MartianNr) ? MartianNr : mono;
         }
 
         // True if `name` will really render under BOTH mechanisms: it is either a face
@@ -295,7 +303,13 @@ namespace PoeChatMacro
             catch { return FontFamily.GenericSansSerif; }
         }
 
-        // text sm = 14px, text xs = 12px. WinForms wants points: px * 72 / 96.
+        private static Font Make(string family, float points, FontStyle style)
+        {
+            return new Font(Family(family), points, style, GraphicsUnit.Point);
+        }
+
+        // Sizes in points; TextRenderer draws -ceil(pt * 96 / 72) px: 8 -> 11, 9 -> 12, 9.5 -> 13,
+        // 10.5 -> 14, 12 -> 16 (docs/REDESIGN.md section 4.3).
         //
         // These are CACHED, created once and handed out by reference. They used to
         // return `new Font(...)` per access, and OnPaint reads them on every repaint -
@@ -305,64 +319,73 @@ namespace PoeChatMacro
         //   * the cache owns them for the life of the process and NEVER disposes them;
         //   * no control may dispose a font it got from here (WinForms' own
         //     Control.Dispose does not touch Control.Font, so assigning one is safe);
-        //   * they do not depend on the palette, so a Light/Dark switch leaves them
+        //   * they do not depend on the palette, so a palette swap leaves them
         //     untouched - a rebuilt UI gets the same live instances, never a disposed one.
         // Lazy, not static readonly: the family names are only known after Register().
         // UI thread only; a race would at worst build one extra font, never a dead one.
+
+        // ---- legacy roles: still read by the parked builders and the kit. Re-pointed at the
+        // redesign faces so whatever is still built through them already looks right.
         private static Font fontSm, fontSmMedium, fontXs, fontTitle, fontMono;
 
+        /// <summary>9 pt Plex Regular (was the 10.5 pt body).</summary>
         public static Font FontSm
         {
-            get { return fontSm ?? (fontSm = new Font(Family(body), 10.5f, FontStyle.Regular, GraphicsUnit.Point)); }
+            get { return fontSm ?? (fontSm = Make(body, 9f, FontStyle.Regular)); }
         }
+        /// <summary>9 pt Plex Medium.</summary>
         public static Font FontSmMedium
         {
-            get { return fontSmMedium ?? (fontSmMedium = new Font(Family(bodyMedium), 10.5f, bodyMediumStyle, GraphicsUnit.Point)); }
+            get { return fontSmMedium ?? (fontSmMedium = Make(bodyMedium, 9f, bodyMediumStyle)); }
         }
+        /// <summary>8 pt Plex Medium: small text is drawn in Dim or Faint, which takes Medium.</summary>
         public static Font FontXs
         {
-            get { return fontXs ?? (fontXs = new Font(Family(body), 9f, FontStyle.Regular, GraphicsUnit.Point)); }
+            get { return fontXs ?? (fontXs = Make(bodyMedium, 8f, bodyMediumStyle)); }
         }
+        /// <summary>9.5 pt Plex SemiBold.</summary>
         public static Font FontTitle
         {
-            get { return fontTitle ?? (fontTitle = new Font(Family(bodySemi), 12f, bodySemiStyle, GraphicsUnit.Point)); }
+            get { return fontTitle ?? (fontTitle = Make(bodySemi, 9.5f, bodySemiStyle)); }
         }
+        /// <summary>8 pt Martian Mono Cn Regular: the step editors and the decision text.</summary>
         public static Font FontMono
         {
-            get { return fontMono ?? (fontMono = new Font(Family(mono), 9.5f, FontStyle.Regular, GraphicsUnit.Point)); }
+            get { return fontMono ?? (fontMono = Make(mono, 8f, FontStyle.Regular)); }
         }
 
-        // ---- redesign type roles: docs/REDESIGN.md section 4.3. New code uses ONLY these.
-        // FOUNDATION: built from whatever families the resolver found; the theme agent points them at
-        // IBM Plex Sans (body) and Martian Mono (digits) and handles the Medm / SmBld / style-linked Bold names.
+        // ---- redesign type roles: docs/REDESIGN.md section 4.3, as tools/mock/Mock.cs draws them.
+        // New code uses ONLY these.
         private static Font fBody, fBodyMedium, fBodySemi, fSmall, fHead, fTab, fEditor, fState;
-        private static Font fStamp, fDigits, fDigitsSmall, fDigitsBold, fParty;
+        private static Font fStamp, fDigits, fDigitsSmall, fDigitsBold, fParty, fBadge;
         /// <summary>9 pt Regular: text in Ink.</summary>
-        public static Font FontBody { get { return fBody ?? (fBody = new Font(Family(body), 9f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        public static Font FontBody { get { return fBody ?? (fBody = Make(body, 9f, FontStyle.Regular)); } }
         /// <summary>9 pt Medium: labels, and ALL text drawn in Dim or Faint.</summary>
-        public static Font FontBodyMedium { get { return fBodyMedium ?? (fBodyMedium = new Font(Family(bodyMedium), 9f, bodyMediumStyle, GraphicsUnit.Point)); } }
+        public static Font FontBodyMedium { get { return fBodyMedium ?? (fBodyMedium = Make(bodyMedium, 9f, bodyMediumStyle)); } }
         /// <summary>9 pt SemiBold: emphasis inside body text, the active segment.</summary>
-        public static Font FontBodySemi { get { return fBodySemi ?? (fBodySemi = new Font(Family(bodySemi), 9f, bodySemiStyle, GraphicsUnit.Point)); } }
+        public static Font FontBodySemi { get { return fBodySemi ?? (fBodySemi = Make(bodySemi, 9f, bodySemiStyle)); } }
         /// <summary>8 pt Medium: the status bar, key hints, the rail's second row.</summary>
-        public static Font FontSmall { get { return fSmall ?? (fSmall = new Font(Family(bodyMedium), 8f, bodyMediumStyle, GraphicsUnit.Point)); } }
+        public static Font FontSmall { get { return fSmall ?? (fSmall = Make(bodyMedium, 8f, bodyMediumStyle)); } }
         /// <summary>9.5 pt SemiBold: section heads, the active tab, the app name.</summary>
-        public static Font FontHead { get { return fHead ?? (fHead = new Font(Family(bodySemi), 9.5f, bodySemiStyle, GraphicsUnit.Point)); } }
+        public static Font FontHead { get { return fHead ?? (fHead = Make(bodySemi, 9.5f, bodySemiStyle)); } }
         /// <summary>9.5 pt Medium: inactive tabs.</summary>
-        public static Font FontTab { get { return fTab ?? (fTab = new Font(Family(bodyMedium), 9.5f, bodyMediumStyle, GraphicsUnit.Point)); } }
+        public static Font FontTab { get { return fTab ?? (fTab = Make(bodyMedium, 9.5f, bodyMediumStyle)); } }
         /// <summary>9.5 pt Regular: the advert editor.</summary>
-        public static Font FontEditor { get { return fEditor ?? (fEditor = new Font(Family(body), 9.5f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        public static Font FontEditor { get { return fEditor ?? (fEditor = Make(body, 9.5f, FontStyle.Regular)); } }
         /// <summary>10.5 pt SemiBold: the state word in the rail.</summary>
-        public static Font FontState { get { return fState ?? (fState = new Font(Family(bodySemi), 10.5f, bodySemiStyle, GraphicsUnit.Point)); } }
-        /// <summary>8 pt mono Regular: time stamps and literal chat templates.</summary>
-        public static Font FontStamp { get { return fStamp ?? (fStamp = new Font(Family(mono), 8f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        public static Font FontState { get { return fState ?? (fState = Make(bodySemi, 10.5f, bodySemiStyle)); } }
+        /// <summary>8 pt mono (Martian Mono Cn) Regular: time stamps and literal chat templates.</summary>
+        public static Font FontStamp { get { return fStamp ?? (fStamp = Make(mono, 8f, FontStyle.Regular)); } }
         /// <summary>9 pt mono Medium: digits.</summary>
-        public static Font FontDigits { get { return fDigits ?? (fDigits = new Font(Family(mono), 9f, FontStyle.Regular, GraphicsUnit.Point)); } }
+        public static Font FontDigits { get { return fDigits ?? (fDigits = Make(monoMedium, 9f, monoMediumStyle)); } }
         /// <summary>8 pt mono Medium: small digits (the rail's second row, the status bar).</summary>
-        public static Font FontDigitsSmall { get { return fDigitsSmall ?? (fDigitsSmall = new Font(Family(mono), 8f, FontStyle.Regular, GraphicsUnit.Point)); } }
-        /// <summary>9 pt mono Bold: the questions count.</summary>
-        public static Font FontDigitsBold { get { return fDigitsBold ?? (fDigitsBold = new Font(Family(mono), 9f, FontStyle.Bold, GraphicsUnit.Point)); } }
-        /// <summary>12 pt mono wide Bold: the party fraction in the rail.</summary>
-        public static Font FontParty { get { return fParty ?? (fParty = new Font(Family(mono), 12f, FontStyle.Bold, GraphicsUnit.Point)); } }
+        public static Font FontDigitsSmall { get { return fDigitsSmall ?? (fDigitsSmall = Make(monoMedium, 8f, monoMediumStyle)); } }
+        /// <summary>9 pt mono Bold: the questions count. Bold is a style of the Regular family.</summary>
+        public static Font FontDigitsBold { get { return fDigitsBold ?? (fDigitsBold = Make(mono, 9f, FontStyle.Bold)); } }
+        /// <summary>12 pt mono wide (Martian Mono Nr) Bold: the party fraction in the rail.</summary>
+        public static Font FontParty { get { return fParty ?? (fParty = Make(monoWide, 12f, FontStyle.Bold)); } }
+        /// <summary>7.5 pt Medium: the "?" inside a help badge (Mock.cs Help()).</summary>
+        public static Font FontBadge { get { return fBadge ?? (fBadge = Make(bodyMedium, 7.5f, bodyMediumStyle)); } }
 
         public static GraphicsPath RoundRect(Rectangle r, int radius)
         {
@@ -424,13 +447,15 @@ namespace PoeChatMacro
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+        // There is one palette, so the OS-drawn chrome is always dark. `dark` is ignored on
+        // purpose: the callers that still pass a theme flag must not be able to turn it light.
         public static void ApplyWindowChrome(Form form, bool dark)
         {
             try
             {
                 int round = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(form.Handle, 33, ref round, sizeof(int));
-                int useDark = dark ? 1 : 0;
+                int useDark = 1; // DWMWA_USE_IMMERSIVE_DARK_MODE
                 DwmSetWindowAttribute(form.Handle, 20, ref useDark, sizeof(int));
             }
             catch { /* older Windows - no rounded corners, not fatal */ }

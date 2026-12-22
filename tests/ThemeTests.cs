@@ -30,6 +30,7 @@ namespace PoeChatMacro
             TheLiveWeightsAreNeverSilentlyRegular();
             EveryRoleRunsOnABundledFace();
             GdiAndGdiPlusAgreeOnTheFace();
+            EveryRoleDrawsItsOwnFile();
             CyrillicComesFromTheFaceItself();
             MediumIsActuallyHeavierThanBody();
             MonospaceIsIndependentOfMultiline();
@@ -143,11 +144,18 @@ namespace PoeChatMacro
 
         // Either the family IS a weight ("Geist Medium") or the style says the weight
         // out loud. A different family at regular weight is the silent collapse.
+        // "Medm" and "SmBld" are weight words too: IBM Plex names its weight families with
+        // abbreviations - the bundled files register as "IBM Plex Sans Medm" and "IBM Plex
+        // Sans SmBld" (their own name ID 1; GetTextFace reports the same) - and neither name
+        // contains "Medium", "Semib" or "Bold". Without them the real Plex weights would be
+        // reported as the collapse this rule exists to catch.
         private static bool Distinct(Font weight, Font body)
         {
             string name = weight.FontFamily.Name;
             bool weightFamily = name.IndexOf("Medium", StringComparison.OrdinalIgnoreCase) >= 0
+                             || name.IndexOf("Medm", StringComparison.OrdinalIgnoreCase) >= 0
                              || name.IndexOf("Semib", StringComparison.OrdinalIgnoreCase) >= 0
+                             || name.IndexOf("SmBld", StringComparison.OrdinalIgnoreCase) >= 0
                              || name.IndexOf("Bold", StringComparison.OrdinalIgnoreCase) >= 0;
             return weightFamily || (weight.Style & FontStyle.Bold) == FontStyle.Bold;
         }
@@ -221,37 +229,65 @@ namespace PoeChatMacro
         // for both the medium and the semibold weight. These four tests fail on that
         // code: they pin the family per role, check GDI and GDI+ agree, and check the
         // Russian captions come out of the face itself rather than a substitute.
+        // A fifth, EveryRoleDrawsItsOwnFile, guards the traps of the faces shipped now:
+        // abbreviated weight names and Bold files that are a style of the Regular family.
 
-        // The roles, and the family each one must land on. Expected names, not "not
+        // The roles, the family each one must land on, and the file GDI must really draw
+        // for it: Face is that file's full name (name ID 4, OUTLINETEXTMETRIC's
+        // otmpFaceName) and Weight its OS/2 weight class. Expected names, not "not
         // Segoe UI": a fallback that happened to be pretty would still be a bug.
-        private static readonly string[,] Roles = {
-            { "body   FontSm",       "Inter"           },
-            { "medium FontSmMedium", "Inter Medium"    },
-            { "small  FontXs",       "Inter"           },
-            { "title  FontTitle",    "Inter SemiBold"  },
-            { "mono   FontMono",     "JetBrains Mono"  },
-        };
-
-        private static Font RoleFont(int i)
+        //
+        // Family and Face differ only for the style-linked bolds: MartianMono-CnBd.ttf and
+        // MartianMono-NrBd.ttf register as the Bold STYLE of "Martian Mono Cn Rg" and
+        // "Martian Mono Nr Rg", so the family name alone cannot tell the Bold file from the
+        // Regular one, or from a bold GDI synthesised out of the Regular one.
+        private sealed class Role
         {
-            switch (i)
+            public readonly string What, Family, Face;
+            public readonly int Weight;
+            public readonly Func<Font> Get;
+
+            public Role(string what, string family, string face, int weight, Func<Font> get)
             {
-                case 0: return Theme.FontSm;
-                case 1: return Theme.FontSmMedium;
-                case 2: return Theme.FontXs;
-                case 3: return Theme.FontTitle;
-                default: return Theme.FontMono;
+                What = what; Family = family; Face = face; Weight = weight; Get = get;
             }
         }
+
+        private const string Plex = "IBM Plex Sans", PlexMedm = "IBM Plex Sans Medm", PlexSmBld = "IBM Plex Sans SmBld";
+        private const string CnRg = "Martian Mono Cn Rg", CnMd = "Martian Mono Cn Md", NrRg = "Martian Mono Nr Rg";
+
+        private static readonly Role[] Roles = {
+            // the legacy roles, re-pointed at the redesign faces
+            new Role("body   FontSm",          Plex,      Plex,      400, delegate { return Theme.FontSm; }),
+            new Role("medium FontSmMedium",    PlexMedm,  PlexMedm,  500, delegate { return Theme.FontSmMedium; }),
+            new Role("small  FontXs",          PlexMedm,  PlexMedm,  500, delegate { return Theme.FontXs; }),
+            new Role("title  FontTitle",       PlexSmBld, PlexSmBld, 600, delegate { return Theme.FontTitle; }),
+            new Role("mono   FontMono",        CnRg,      CnRg,      400, delegate { return Theme.FontMono; }),
+            // the redesign roles, docs/REDESIGN.md section 4.3
+            new Role("body   FontBody",        Plex,      Plex,      400, delegate { return Theme.FontBody; }),
+            new Role("medium FontBodyMedium",  PlexMedm,  PlexMedm,  500, delegate { return Theme.FontBodyMedium; }),
+            new Role("semi   FontBodySemi",    PlexSmBld, PlexSmBld, 600, delegate { return Theme.FontBodySemi; }),
+            new Role("small  FontSmall",       PlexMedm,  PlexMedm,  500, delegate { return Theme.FontSmall; }),
+            new Role("head   FontHead",        PlexSmBld, PlexSmBld, 600, delegate { return Theme.FontHead; }),
+            new Role("tab    FontTab",         PlexMedm,  PlexMedm,  500, delegate { return Theme.FontTab; }),
+            new Role("editor FontEditor",      Plex,      Plex,      400, delegate { return Theme.FontEditor; }),
+            new Role("state  FontState",       PlexSmBld, PlexSmBld, 600, delegate { return Theme.FontState; }),
+            new Role("badge  FontBadge",       PlexMedm,  PlexMedm,  500, delegate { return Theme.FontBadge; }),
+            new Role("stamp  FontStamp",       CnRg,      CnRg,      400, delegate { return Theme.FontStamp; }),
+            new Role("digits FontDigits",      CnMd,      CnMd,      500, delegate { return Theme.FontDigits; }),
+            new Role("digits FontDigitsSmall", CnMd,      CnMd,      500, delegate { return Theme.FontDigitsSmall; }),
+            new Role("digits FontDigitsBold",  CnRg, "Martian Mono Cn Bd", 700, delegate { return Theme.FontDigitsBold; }),
+            new Role("party  FontParty",       NrRg, "Martian Mono Nr Bd", 700, delegate { return Theme.FontParty; }),
+        };
 
         // None of these families is installed on a normal machine, so landing on one
         // proves the bundled files were loaded and the probe reported the truth.
         private static void EveryRoleRunsOnABundledFace()
         {
-            for (int i = 0; i < Roles.GetLength(0); i++)
+            for (int i = 0; i < Roles.Length; i++)
             {
-                string what = Roles[i, 0], want = Roles[i, 1];
-                Font f = RoleFont(i);
+                string what = Roles[i].What, want = Roles[i].Family;
+                Font f = Roles[i].Get();
                 TestKit.Check(f.FontFamily.Name == want,
                     what + " resolves to " + want, f.FontFamily.Name);
                 TestKit.Ok(Theme.IsBundled(f.FontFamily.Name),
@@ -266,13 +302,32 @@ namespace PoeChatMacro
         // WinForms control. Ask GDI, through a DC, which face it really selected.
         private static void GdiAndGdiPlusAgreeOnTheFace()
         {
-            for (int i = 0; i < Roles.GetLength(0); i++)
+            for (int i = 0; i < Roles.Length; i++)
             {
-                Font f = RoleFont(i);
+                Font f = Roles[i].Get();
                 string gdi = GdiFaceOf(f);
                 TestKit.Check(string.Equals(gdi, f.FontFamily.Name, StringComparison.OrdinalIgnoreCase),
-                    Roles[i, 0] + ": GDI selects the same face GDI+ reports",
+                    Roles[i].What + ": GDI selects the same face GDI+ reports",
                     "GDI=" + gdi + " GDI+=" + f.FontFamily.Name);
+            }
+        }
+
+        // GetTextFace reports the FAMILY, and GDI never fails a weight: asked for one no file
+        // of the family has, it emboldens the nearest file instead. So ask GDI which FILE it
+        // selected and at what weight. A synthesised bold shows as the Regular file's face at
+        // weight 700; a style-linked Bold asked for at FontStyle.Regular shows as the Regular
+        // file at 400; a weight family missed by name shows as the body file.
+        private static void EveryRoleDrawsItsOwnFile()
+        {
+            for (int i = 0; i < Roles.Length; i++)
+            {
+                Role r = Roles[i];
+                Font f = r.Get();
+                string face = GdiFileFaceOf(f);
+                int weight = GdiWeightOf(f);
+                TestKit.Check(face == r.Face && weight == r.Weight,
+                    r.What + " draws the " + r.Face + " file at weight " + r.Weight,
+                    "GDI face=" + face + " weight=" + weight);
             }
         }
 
@@ -290,9 +345,9 @@ namespace PoeChatMacro
                 "Дублировать",
             };
 
-            for (int i = 0; i < Roles.GetLength(0); i++)
+            for (int i = 0; i < Roles.Length; i++)
             {
-                Font f = RoleFont(i);
+                Font f = Roles[i].Get();
                 int missing = 0;
                 string worst = "";
                 foreach (string s in captions)
@@ -302,7 +357,7 @@ namespace PoeChatMacro
                     missing += m;
                 }
                 TestKit.Check(missing == 0,
-                    Roles[i, 0] + " draws the Russian captions from its own glyphs",
+                    Roles[i].What + " draws the Russian captions from its own glyphs",
                     missing == 0 ? f.FontFamily.Name : missing + " substituted in \"" + worst + "\"");
             }
         }
@@ -335,6 +390,49 @@ namespace PoeChatMacro
         private static extern int GetGlyphIndicesW(IntPtr hdc, string text, int count,
                                                    [Out] ushort[] indices, uint flags);
         private const uint GGI_MARK_NONEXISTING_GLYPHS = 1;
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool GetTextMetricsW(IntPtr hdc, out TEXTMETRICW tm);
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint GetOutlineTextMetricsW(IntPtr hdc, uint size, IntPtr otm);
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct TEXTMETRICW
+        {
+            public int tmHeight, tmAscent, tmDescent, tmInternalLeading, tmExternalLeading,
+                       tmAveCharWidth, tmMaxCharWidth, tmWeight, tmOverhang,
+                       tmDigitizedAspectX, tmDigitizedAspectY;
+            public ushort tmFirstChar, tmLastChar, tmDefaultChar, tmBreakChar;
+            public byte tmItalic, tmUnderlined, tmStruckOut, tmPitchAndFamily, tmCharSet;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PANOSE { public byte a, b, c, d, e, f, g, h, i, j; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int l, t, r, b; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int x, y; }
+
+        // The four name fields hold byte offsets from the start of the buffer, not pointers.
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct OUTLINETEXTMETRICW
+        {
+            public uint otmSize;
+            public TEXTMETRICW otmTextMetrics;
+            public byte otmFiller;
+            public PANOSE otmPanoseNumber;
+            public uint otmfsSelection, otmfsType;
+            public int otmsCharSlopeRise, otmsCharSlopeRun, otmItalicAngle;
+            public uint otmEMSquare;
+            public int otmAscent, otmDescent;
+            public uint otmLineGap, otmsCapEmHeight, otmsXHeight;
+            public RECT otmrcFontBox;
+            public int otmMacAscent, otmMacDescent;
+            public uint otmMacLineGap, otmusMinimumPPEM;
+            public POINT otmptSubscriptSize, otmptSubscriptOffset, otmptSuperscriptSize, otmptSuperscriptOffset;
+            public uint otmsStrikeoutSize;
+            public int otmsStrikeoutPosition, otmsUnderscoreSize, otmsUnderscorePosition;
+            public IntPtr otmpFamilyName, otmpFaceName, otmpStyleName, otmpFullName;
+        }
 
         // Runs `probe` with `font` selected into a real device context, the way GDI
         // sees it when TextRenderer draws.
@@ -363,6 +461,37 @@ namespace PoeChatMacro
                 var sb = new System.Text.StringBuilder(64);
                 GetTextFaceW(hdc, sb.Capacity, sb);
                 return sb.ToString();
+            });
+        }
+
+        // The selected FILE's own full name. Unlike GetTextFace it names the Bold file of a
+        // style-linked family ("Martian Mono Cn Bd"), not the family ("Martian Mono Cn Rg").
+        private static string GdiFileFaceOf(Font font)
+        {
+            return WithGdiFont(font, delegate(IntPtr hdc)
+            {
+                uint size = GetOutlineTextMetricsW(hdc, 0, IntPtr.Zero);
+                if (size == 0 || size > 65536) return "";
+                IntPtr buf = Marshal.AllocHGlobal((int)size);
+                try
+                {
+                    if (GetOutlineTextMetricsW(hdc, size, buf) == 0) return "";
+                    var otm = (OUTLINETEXTMETRICW)Marshal.PtrToStructure(buf, typeof(OUTLINETEXTMETRICW));
+                    long off = otm.otmpFaceName.ToInt64();
+                    if (off <= 0 || off >= size) return "";
+                    return Marshal.PtrToStringUni(new IntPtr(buf.ToInt64() + off)) ?? "";
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            });
+        }
+
+        // The weight GDI selected: the file's own weight class, or 700 for a synthesised bold.
+        private static int GdiWeightOf(Font font)
+        {
+            return WithGdiFont(font, delegate(IntPtr hdc)
+            {
+                TEXTMETRICW tm;
+                return GetTextMetricsW(hdc, out tm) ? tm.tmWeight : -1;
             });
         }
 
