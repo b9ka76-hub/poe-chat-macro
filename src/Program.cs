@@ -246,6 +246,9 @@ namespace PoeChatMacro
         // the first tick records today and waits for the day to finish.
         // TgSummaryDay is the last day the check ran, as yyyy-MM-dd.
         [DataMember] public bool TgDaily;
+        // The owner's questions on his phone. Off at its zero value, so an
+        // old profile reads it as off and nothing leaves the PC until he asks.
+        [DataMember] public bool TgQuestions;
         [DataMember] public string TgSummaryDay = "";
 
         // Counting the party off the screen. Everything zero or false means
@@ -708,6 +711,8 @@ namespace PoeChatMacro
         private ShadCheck chkTgDaily;
         private ShadButton btnTgUpload;
         private bool tgDaily;
+        private bool tgQuestions;
+        private ShadCheck chkTgQuestions;
         private string tgSummaryDay = "";
         private volatile bool uploadBusy;
         private volatile bool summaryBusy;
@@ -886,7 +891,7 @@ namespace PoeChatMacro
             clockTimer.Interval = 500;   // half a second, so a whole second never looks skipped
             clockTimer.Tick += delegate { RefreshDecisionPane(); TgPushRound(false); };
 
-            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); StopWatcher(null); StopMacro(); };
+            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); StopWatcher(null); StopMacro(); lock (pollGate) { pollerRun = false; } };
         }
 
         // Shown, not constructed: the suite builds forms it never shows, and
@@ -1802,8 +1807,8 @@ namespace PoeChatMacro
 
             Ui.HelpAfter(pg, chkTg, Ui.CheckTextStart, 480,
                 "Пишет тебе в Telegram одну строку, когда пати собралась: "
-                + "\"Пати собрана за 1:12\". Больше ничего и никогда - ни "
-                + "вопросов, ни ников.\r\n\r\n"
+                + "\"Пати собрана за 1:12\". Ников в нём нет. Вопросы "
+                + "покупателей - отдельная галочка ниже.\r\n\r\n"
                 + "Как настроить, один раз:\r\n"
                 + "1) в Telegram найди @BotFather, /newbot, он выдаст токен "
                 + "вида 8123456789:AAH...;\r\n"
@@ -1883,6 +1888,38 @@ namespace PoeChatMacro
                 + "В сообщении только числа: ни ников, ни текста сообщений. "
                 + "Работает, когда включена галочка про Telegram выше и "
                 + "запущен авто-инвайт.");
+
+            // Questions on the phone. Same shape as the row above: the token
+            // scale, caption English, description and bubble Russian.
+            chkTgQuestions = new ShadCheck
+            {
+                Text = "Questions to Telegram",
+                Checked = tgQuestions
+            };
+            chkTgQuestions.CheckedChanged += delegate
+            {
+                tgQuestions = chkTgQuestions.Checked;
+                if (tgQuestions) EnsureTgPoller(); else StopTgPoller();
+            };
+            Ui.SettingRow(pg, chkTgQuestions,
+                "Вопрос покупателя приходит в чат бота с тремя кнопками.",
+                w, ref y);
+            Ui.HelpAfter(pg, chkTgQuestions, Ui.CheckTextStart, 480,
+                "Когда покупатель написал вопрос, на который у программы нет "
+                + "готового ответа, бот присылает его текст в твой чат и три "
+                + "кнопки:\r\n"
+                + "- Ответить и позвать: напиши ответ в чат бота, программа "
+                + "шепнёт его игроку и сразу позовёт в пати;\r\n"
+                + "- Позвать: позвать без ответа;\r\n"
+                + "- Игнор: ничего не делать.\r\n\r\n"
+                + "После нажатия вопрос удаляется (и твой ответ тоже), остаётся "
+                + "одна строка \"Ответил и позвал ...\", она исчезает через "
+                + "минуту. Если не вышло (пати уже полная, нет окна игры) - "
+                + "строка остаётся, пока сам не уберёшь. Без нажатия вопрос "
+                + "удаляется через 5 минут.\r\n\r\n"
+                + "Работает только пока макрос запущен и включена галочка про "
+                + "Telegram выше. Пока идёт раунд, бот постоянно слушает чат, "
+                + "поэтому \"Find my chat\" в это время не работает.");
 
             btnTgUpload = new ShadButton
             {
@@ -4717,6 +4754,9 @@ namespace PoeChatMacro
                     J(Journal.Say, a.Name + ": " + a.Text);
                     PostChatLine("@" + a.Name + " " + a.Text);
                     break;
+                case ActionKind.NeedsAnswer:
+                    AskOnPhone(a);
+                    break;
                 case ActionKind.ResumeCycle:
                     PostResume(a.Text);
                     break;
@@ -5205,6 +5245,524 @@ namespace PoeChatMacro
             return say;
         }
 
+
+        // ---- the owner's questions, on his phone ------------------------------
+        //
+        // A question the macro has no answer for goes to the bot chat with three
+        // buttons. One background thread (the poller) is the only caller of
+        // getUpdates; it hands every press and every typed line to
+        // HandleTgUpdate, which is also what the suite calls. Nothing here
+        // touches a control or the clipboard: the whisper and the invite go
+        // through the inbox (a lock and a queue), and the status line through
+        // SayTg (BeginInvoke). Every entry point is wrapped, because a poller
+        // that dies is a feature that silently stops.
+
+        private readonly Questions questions = new Questions();
+        private readonly object pollGate = new object();
+        private Thread poller;                    // under pollGate
+        private volatile bool pollerRun;
+        private long tgOffset;                    // the poller thread only
+        private bool tgDrained;                   // the poller thread only
+        private sealed class TgLine { public int Id; public DateTime At; }
+        private readonly List<TgLine> tgLines = new List<TgLine>();   // under its own lock
+        // The suite's seam: "" = the macro could type, else why it could not.
+        private Func<string> tgTypeProbe;
+
+        private const int QuestionMaxChars = 300;
+        private const int DoneLineSeconds = 60;
+        private const int PollMs = 15000;
+        private const int ConflictBackoffMs = 30000;
+        private const int ErrorBackoffMs = 10000;
+
+        // Questions go out only while the switch is on, the bot is set up and a
+        // round is on - the same gate the party counter uses.
+        private bool QuestionsLive()
+        {
+            return tgQuestions && TgReady() && RoundLive();
+        }
+
+        private void AskOnPhone(InviteAction a)
+        {
+            try
+            {
+                if (!QuestionsLive()) return;
+                string text = (a.Text ?? "").Trim();
+                if (text.Length == 0) return;
+                if (text.Length > QuestionMaxChars) text = text.Substring(0, QuestionMaxChars) + "...";
+
+                string token = tgToken, chat = tgChat;
+                string id = questions.Add(a.Name, text, DateTime.UtcNow);
+                EnsureTgPoller();
+
+                // The send is a network call: not on the watcher's path.
+                var t = new Thread(delegate()
+                {
+                    try
+                    {
+                        string keyboard = Tg.Keyboard(
+                            Questions.CallbackFor(id, Questions.ActAnswer),
+                            Questions.CallbackFor(id, Questions.ActInvite),
+                            Questions.CallbackFor(id, Questions.ActIgnore));
+                        int messageId;
+                        string error;
+                        if (Tg.SendWithKeyboard(token, chat, text, keyboard, Tg.TimeoutMs,
+                                out messageId, out error))
+                        {
+                            questions.SetMessageId(id, messageId);
+                            J(Journal.Tg, TgDetail("send (question)", true, ""));
+                            // Pressed or swept while it was still in the air:
+                            // nobody knew its id, so take it away now.
+                            if (questions.Find(id) == null) DeleteQuiet(messageId, "question (handled in flight)");
+                        }
+                        else
+                        {
+                            questions.Remove(id);
+                            J(Journal.Tg, TgDetail("send (question)", false, error));
+                            SayTg("Telegram: вопрос не ушёл - " + error);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        questions.Remove(id);
+                        J(Journal.Error, "question send: " + ex.Message);
+                    }
+                });
+                t.IsBackground = true;
+                t.Start();
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "question: " + ex.Message);
+            }
+        }
+
+        private void EnsureTgPoller()
+        {
+            try
+            {
+                bool live = QuestionsLive();
+                lock (pollGate)
+                {
+                    if (!live) return;
+                    if (poller != null) { pollerRun = true; return; }
+                    if (tgChatBusy) return;       // "Find my chat" is on getUpdates
+                    pollerRun = true;
+                    poller = new Thread(PollerLoop);
+                    poller.IsBackground = true;
+                    poller.Name = "tg-poller";
+                    poller.Start();
+                }
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "poller start: " + ex.Message);
+            }
+        }
+
+        // The round ended or the switch went off: stop listening and take the
+        // unanswered questions off his phone. The deletes are network, so they
+        // run on a thread of their own, not on the click that asked.
+        private void StopTgPoller()
+        {
+            try
+            {
+                lock (pollGate) { pollerRun = false; }
+                if (!HasPhoneLeftovers()) return;
+                var t = new Thread(delegate() { TgDropAll("round ended"); });
+                t.IsBackground = true;
+                t.Start();
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "poller stop: " + ex.Message);
+            }
+        }
+
+        private bool HasPhoneLeftovers()
+        {
+            if (questions.Expired(DateTime.MaxValue).Length > 0) return true;
+            lock (tgLines) { return tgLines.Count > 0; }
+        }
+
+        private void TgDropAll(string why)
+        {
+            try
+            {
+                Questions.Pending[] all = questions.Expired(DateTime.MaxValue);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    if (!questions.Remove(all[i].Id)) continue;
+                    DeleteQuiet(all[i].MessageId, "question (" + why + ")");
+                }
+                List<int> ids = new List<int>();
+                lock (tgLines)
+                {
+                    for (int i = 0; i < tgLines.Count; i++) ids.Add(tgLines[i].Id);
+                    tgLines.Clear();
+                }
+                for (int i = 0; i < ids.Count; i++) DeleteQuiet(ids[i], "done line (" + why + ")");
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "tg drop: " + ex.Message);
+            }
+        }
+
+        private void PollerLoop()
+        {
+            J(Journal.Tg, "poller: start");
+            try
+            {
+                while (true)
+                {
+                    bool live = QuestionsLive();
+                    lock (pollGate)
+                    {
+                        if (!pollerRun || !live)
+                        {
+                            pollerRun = false;
+                            poller = null;
+                            break;
+                        }
+                    }
+                    PollOnce();
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (pollGate) { pollerRun = false; poller = null; }
+                J(Journal.Error, "poller died: " + ex);
+            }
+            J(Journal.Tg, "poller: stop");
+            TgDropAll("poller stopped");
+        }
+
+        private void PollOnce()
+        {
+            string token = tgToken;
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            int got = 0;
+            try
+            {
+                // The first poll of this run only drains what piled up while
+                // nothing listened (Telegram keeps updates 24 h): a stale press
+                // or an old typed line must not act on a new run.
+                bool first = !tgDrained;
+                string raw, error;
+                if (!Tg.Poll(token, tgOffset, first ? 3000 : PollMs, out raw, out error))
+                {
+                    J(Journal.Tg, TgDetail("poll", false, error));
+                    bool conflict = Tg.Conflicted(error);
+                    if (conflict) SayTg("Telegram: кто-то ещё читает этого бота (Conflict) - вопросы не придут, пока он не уйдёт.");
+                    TgSweep(DateTime.UtcNow);
+                    PollSleep(conflict ? ConflictBackoffMs : ErrorBackoffMs);
+                    return;
+                }
+
+                long next;
+                TgUpdate[] ups = Tg.ParseUpdates(raw, tgOffset, out next);
+                got = ups.Length;
+                if (first)
+                {
+                    tgDrained = true;
+                    tgOffset = next;
+                    J(Journal.Tg, "poller: dropped " + ups.Length + " update(s) from before this run");
+                }
+                else
+                {
+                    for (int i = 0; i < ups.Length; i++)
+                    {
+                        try
+                        {
+                            int replyId = ups[i].CallbackId.Length > 0 ? 0 : MessageIdOf(raw, ups[i].UpdateId);
+                            HandleTgUpdate(ups[i], replyId);
+                        }
+                        catch (Exception ex)
+                        {
+                            J(Journal.Error, "update: " + ex.Message);
+                        }
+                    }
+                    // Only now: an update below the offset never comes again.
+                    tgOffset = next;
+                }
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "poll: " + ex.Message);
+                PollSleep(ErrorBackoffMs);
+            }
+
+            TgSweep(DateTime.UtcNow);
+            // Telegram holds an empty poll for its timeout; an answer that came
+            // back at once with nothing in it must not become a hot loop.
+            if (got == 0 && sw.ElapsedMilliseconds < 1000) PollSleep(1000);
+        }
+
+        private void PollSleep(int ms)
+        {
+            for (int slept = 0; slept < ms && pollerRun; slept += 100) Thread.Sleep(100);
+        }
+
+        // The message_id of the update's own message. TgUpdate does not carry
+        // it, and the typed reply has to be deleted. Read from the same raw
+        // answer, inside this update's own slice only.
+        internal static int MessageIdOf(string raw, long updateId)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(raw)) return 0;
+                string key = "\"update_id\":" + updateId.ToString(CultureInfo.InvariantCulture);
+                int at = raw.IndexOf(key, StringComparison.Ordinal);
+                while (at >= 0)
+                {
+                    int after = at + key.Length;
+                    if (after >= raw.Length || raw[after] < '0' || raw[after] > '9') break;
+                    at = raw.IndexOf(key, after, StringComparison.Ordinal);
+                }
+                if (at < 0) return 0;
+                int end = raw.IndexOf("\"update_id\":", at + key.Length, StringComparison.Ordinal);
+                if (end < 0) end = raw.Length;
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(
+                    raw.Substring(at, end - at), "\"message_id\":(\\d+)");
+                int id;
+                if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out id)) return id;
+            }
+            catch (Exception) { }
+            return 0;
+        }
+
+        // One press or one typed line. Runs on the poller thread (or the
+        // suite's), never throws to its caller's caller.
+        internal void HandleTgUpdate(TgUpdate u, int replyId)
+        {
+            string token = tgToken, chat = tgChat;
+            bool press = !string.IsNullOrEmpty(u.CallbackId);
+            try
+            {
+                // A bot answers anybody who finds it; only his own chat counts.
+                if (!string.Equals(u.ChatId ?? "", (chat ?? "").Trim(), StringComparison.Ordinal))
+                {
+                    J(Journal.Tg, (press ? "press" : "text") + " from another chat ignored");
+                    return;
+                }
+                if (press) OnPress(u, token, chat);
+                else OnReply(u.Text, replyId, token, chat);
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "tg update: " + ex.Message);
+            }
+        }
+
+        private void OnPress(TgUpdate u, string token, string chat)
+        {
+            string id;
+            char act;
+            bool ours = Questions.ParseCallback(u.Data, out id, out act);
+            Questions.Pending p = ours ? questions.Find(id) : null;
+
+            // First, always: otherwise the phone spins on the button for ever.
+            string error;
+            string toast = p == null ? "Этот вопрос уже не актуален." : "";
+            if (!Tg.AnswerCallback(token, u.CallbackId, toast, Tg.TimeoutMs, out error))
+                J(Journal.Tg, TgDetail("answer press", false, error));
+
+            if (p == null)
+            {
+                J(Journal.Tg, "press dropped: no such question (old or already handled)");
+                return;
+            }
+
+            if (act == Questions.ActAnswer)
+            {
+                if (p.Waiting) return;           // the same press, delivered again
+                questions.BeginWaiting(id, DateTime.UtcNow);
+                J(Journal.Tg, "press: answer and invite, waiting for his text");
+                string waiting = p.Text + "\r\n\r\nЖду ответ: напиши его сюда, у тебя 5 минут.";
+                if (!Tg.Edit(token, chat, p.MessageId, waiting, Tg.TimeoutMs, out error) && !Tg.Unchanged(error))
+                    J(Journal.Tg, TgDetail("edit (waiting line)", false, error));
+                // The text edit takes the keyboard with it; say so explicitly.
+                if (!Tg.EditMarkup(token, chat, p.MessageId, "", Tg.TimeoutMs, out error) && !Tg.Unchanged(error))
+                    J(Journal.Tg, TgDetail("edit (buttons off)", false, error));
+                return;
+            }
+
+            // Invite or ignore end the question. Whoever removes it first owns
+            // the press: a second delivery finds it gone and does nothing.
+            if (!questions.Remove(id)) return;
+            DeleteQuiet(p.MessageId, "question (pressed)");
+
+            if (act == Questions.ActIgnore)
+            {
+                J(Journal.Tg, "press: ignore");
+                return;
+            }
+
+            J(Journal.Tg, "press: invite");
+            string why = InviteFromPhone(p.Name, null);
+            if (why.Length == 0) PhoneLine("Позвал " + p.Name, true, token, chat);
+            else PhoneLine("Не позвал " + p.Name + ": " + why + ".", false, token, chat);
+        }
+
+        private void OnReply(string raw, int replyId, string token, string chat)
+        {
+            string text = (raw ?? "").Trim();
+            if (text.Length == 0 || text[0] == '/')
+            {
+                J(Journal.Tg, "text ignored (empty or a command)");
+                return;
+            }
+            Questions.Pending p = questions.WaitingOne();
+            if (p == null)
+            {
+                J(Journal.Tg, "text ignored: no question is waiting");
+                return;
+            }
+            if (!questions.Remove(p.Id)) return;     // a double delivery
+
+            J(Journal.Tg, "answer typed");
+            string why = InviteFromPhone(p.Name, text);
+            DeleteQuiet(p.MessageId, "question (answered)");
+            if (why.Length == 0)
+            {
+                DeleteQuiet(replyId, "his reply");
+                PhoneLine("Ответил и позвал " + p.Name, true, token, chat);
+            }
+            else
+            {
+                // His reply stays: it is the only copy of what he wrote.
+                PhoneLine("Не ответил и не позвал " + p.Name + ": " + why + ". Ответ не ушёл.", false, token, chat);
+            }
+        }
+
+        // Why the macro cannot type right now, or "".
+        private string TgTypingBlocked()
+        {
+            Func<string> seam = tgTypeProbe;
+            if (seam != null) return seam();
+            if (!workerRunning) return "цикл макроса остановлен, набирать нечем";
+            if (!ScreenGrab.LooksLike(ScreenGrab.ForegroundTitle(), WindowTitleWanted()))
+                return "окно игры не найдено или не в фокусе";
+            return "";
+        }
+
+        // The whisper (if any) and then the invite, through the ordinary path:
+        // the slot count, the ignore list and the full party all still apply,
+        // and are checked at this moment, not when the question was sent.
+        // "" = done; otherwise the reason, in words. Nothing is queued on a no.
+        private string InviteFromPhone(string name, string answer)
+        {
+            lock (engineLock)
+            {
+                if (engine == null) return "программа ещё не готова";
+                if (engine.IsIgnored(name)) return "он в списке игнора";
+                if (engine.PartyFull || (!engine.Config.OnlyGameFull && engine.InvitesSent >= engine.Config.Slots))
+                    return "пати уже полная";
+            }
+            string blocked = TgTypingBlocked();
+            if (blocked.Length > 0) return blocked;
+
+            List<InviteAction> acts;
+            lock (engineLock)
+            {
+                if (engine == null) return "программа ещё не готова";
+                ChatLine line = new ChatLine();
+                line.Kind = ChatKind.Whisper;
+                line.Name = name;
+                line.Text = "+";
+                acts = engine.FeedClassified(line, DateTime.UtcNow, new Verdict(ChatLabel.Buy, TopicId.None));
+            }
+
+            bool invited = false;
+            for (int i = 0; i < acts.Count; i++)
+                if (acts[i].Kind == ActionKind.Invite && string.Equals(acts[i].Name, name, StringComparison.OrdinalIgnoreCase))
+                    invited = true;
+            if (!invited)
+            {
+                // The engine said no (full in the meantime, or he is already
+                // invited). The other actions still apply - a stop is a stop.
+                for (int i = 0; i < acts.Count; i++)
+                    if (acts[i].Kind != ActionKind.NeedsAnswer) ApplyInviteAction(acts[i]);
+                return "пати уже полная или он уже приглашён";
+            }
+
+            // The player hears the answer first, then gets the invite.
+            if (!string.IsNullOrEmpty(answer))
+                ApplyInviteAction(new InviteAction(ActionKind.Say, name, answer));
+            for (int i = 0; i < acts.Count; i++)
+                if (acts[i].Kind != ActionKind.NeedsAnswer) ApplyInviteAction(acts[i]);
+            PostInviteRefresh();
+            return "";
+        }
+
+        // One line in the bot chat about what just happened. A done line is
+        // silent and deletes itself after a minute; a failure is loud and stays.
+        private void PhoneLine(string text, bool temporary, string token, string chat)
+        {
+            int id;
+            string error;
+            if (Tg.Send(token, chat, text, Tg.TimeoutMs, temporary, out id, out error))
+            {
+                J(Journal.Tg, TgDetail(temporary ? "send (done line)" : "send (failure line)", true, ""));
+                if (temporary)
+                    lock (tgLines)
+                    {
+                        TgLine l = new TgLine();
+                        l.Id = id;
+                        l.At = DateTime.UtcNow;
+                        tgLines.Add(l);
+                    }
+            }
+            else
+            {
+                J(Journal.Tg, TgDetail("send (line)", false, error));
+                SayTg("Telegram: " + text + " (в чат не ушло - " + error + ")");
+            }
+        }
+
+        private void DeleteQuiet(int messageId, string what)
+        {
+            if (messageId <= 0) return;
+            string error;
+            if (Tg.Delete(tgToken, tgChat, messageId, Tg.TimeoutMs, out error))
+                J(Journal.Tg, TgDetail("delete (" + what + ")", true, ""));
+            else
+                J(Journal.Tg, TgDetail("delete (" + what + ")", false, error));
+        }
+
+        // Expired questions and finished done-lines come off the phone. The
+        // record goes first, and goes whatever Telegram says: a message too old
+        // to delete must not keep a record alive for ever.
+        internal void TgSweep(DateTime nowUtc)
+        {
+            try
+            {
+                Questions.Pending[] gone = questions.Expired(nowUtc);
+                for (int i = 0; i < gone.Length; i++)
+                {
+                    if (!questions.Remove(gone[i].Id)) continue;    // a press got there first
+                    DeleteQuiet(gone[i].MessageId, "question (expired)");
+                }
+
+                List<int> due = new List<int>();
+                lock (tgLines)
+                {
+                    for (int i = tgLines.Count - 1; i >= 0; i--)
+                    {
+                        if ((nowUtc - tgLines[i].At).TotalSeconds < DoneLineSeconds) continue;
+                        due.Add(tgLines[i].Id);
+                        tgLines.RemoveAt(i);
+                    }
+                }
+                for (int i = 0; i < due.Count; i++) DeleteQuiet(due[i], "done line");
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "tg sweep: " + ex.Message);
+            }
+        }
+
         private void EndUpload(string text)
         {
             try
@@ -5262,12 +5820,23 @@ namespace PoeChatMacro
                 SayTg("Telegram: сначала вставь токен бота.");
                 return;
             }
-            if (tgChatBusy)
+            // The poller is the only caller of getUpdates while it runs, and
+            // this button is the other one: two of them kill each other with
+            // "Conflict" and a press can be eaten. So the button waits.
+            lock (pollGate)
             {
-                SayTg("Telegram: уже ищу, подожди.");
-                return;
+                if (poller != null)
+                {
+                    SayTg("Telegram: идёт раунд с вопросами, бот сейчас слушает чат - найти чат можно после остановки макроса.");
+                    return;
+                }
+                if (tgChatBusy)
+                {
+                    SayTg("Telegram: уже ищу, подожди.");
+                    return;
+                }
+                tgChatBusy = true;
             }
-            tgChatBusy = true;
 
             SayTg("Telegram: ищу чат...");
             var t = new Thread(delegate()
@@ -5950,6 +6519,7 @@ namespace PoeChatMacro
                          && string.Equals(tgChat ?? "", cfg.TgChat ?? "", StringComparison.Ordinal);
             tgOn = cfg.TgOn;
             tgDaily = cfg.TgDaily;
+            tgQuestions = cfg.TgQuestions;
             tgSummaryDay = cfg.TgSummaryDay == null ? "" : cfg.TgSummaryDay;
             tgToken = cfg.TgToken;
             tgChat = cfg.TgChat;
@@ -6083,6 +6653,7 @@ namespace PoeChatMacro
             // for the whole round.
             screenSeen = -1;
             roundOpen = true;
+            EnsureTgPoller();
             DrainEngine();
             if (clockTimer != null) clockTimer.Start();
             TgNewRound();
@@ -6115,6 +6686,7 @@ namespace PoeChatMacro
             // the cycle stops by itself at the fifth invite, and that is the
             // moment the party is still filling and most needs watching.
             roundOpen = false;
+            StopTgPoller();
             StopMacro();
         }
 
@@ -6271,6 +6843,7 @@ namespace PoeChatMacro
                 InviteOnlyGameFull = onlyGameFull,
                 TgOn = tgOn,
                 TgDaily = tgDaily,
+                TgQuestions = tgQuestions,
                 TgSummaryDay = tgSummaryDay ?? "",
                 TgToken = inpTgToken != null ? inpTgToken.Text : tgToken,
                 TgChat = tgChat,

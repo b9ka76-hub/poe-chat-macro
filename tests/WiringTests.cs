@@ -94,6 +94,410 @@ namespace PoeChatMacro
             NothingClipsAtAnyWidth();
             JournalShapesSurviveTheSummary();
             PicturesAreCappedAndTheCapSaysSo();
+            QuestionsOldProfileAndCheckbox();
+            QuestionsAPressInvitesOnce();
+            QuestionsAFullPartyInvitesNobody();
+            QuestionsTheSweep();
+            QuestionsTheTypedAnswer();
+            QuestionsAreSentWithButtons();
+        }
+
+
+        // ---------------------------------------------------------------
+        // Task 3 of questions-to-telegram: the poller's handlers, driven
+        // synchronously against a local fake Telegram. HandleTgUpdate and
+        // TgSweep are exactly what the poller thread calls.
+        // ---------------------------------------------------------------
+        private sealed class FakeTg
+        {
+            public HttpListener L;
+            public readonly List<string> Seen = new List<string>();
+            public string FailDeleteOf = "";
+            private int _next = 500;
+
+            public static FakeTg Start(string prefix)
+            {
+                FakeTg t = new FakeTg();
+                t.L = new HttpListener();
+                t.L.Prefixes.Add(prefix);
+                t.L.Start();
+                Thread serve = new Thread(delegate()
+                {
+                    while (true)
+                    {
+                        HttpListenerContext ctx;
+                        try { ctx = t.L.GetContext(); }
+                        catch (Exception) { return; }
+                        string one;
+                        using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                            one = ctx.Request.Url.AbsolutePath + "|" + r.ReadToEnd();
+                        string reply;
+                        if (one.IndexOf("/deleteMessage") >= 0 && t.FailDeleteOf.Length > 0
+                            && one.IndexOf("message_id=" + t.FailDeleteOf) >= 0)
+                            reply = "{\"ok\":false,\"description\":\"Bad Request: message can't be deleted\"}";
+                        else
+                            reply = "{\"ok\":true,\"result\":{\"message_id\":" + (++t._next) + "}}";
+                        lock (t.Seen) t.Seen.Add(one);
+                        byte[] data = Encoding.UTF8.GetBytes(reply);
+                        try
+                        {
+                            ctx.Response.ContentLength64 = data.Length;
+                            ctx.Response.OutputStream.Write(data, 0, data.Length);
+                            ctx.Response.OutputStream.Close();
+                        }
+                        catch (Exception) { }
+                    }
+                });
+                serve.IsBackground = true;
+                serve.Start();
+                return t;
+            }
+
+            public void Stop()
+            {
+                try { L.Stop(); } catch (Exception) { }
+                try { L.Close(); } catch (Exception) { }
+            }
+
+            public int Count(string path, string contains)
+            {
+                int n = 0;
+                lock (Seen)
+                    for (int i = 0; i < Seen.Count; i++)
+                        if (Seen[i].StartsWith("/123:ABC/" + path) && Seen[i].IndexOf(contains) >= 0) n++;
+                return n;
+            }
+
+            public bool WaitFor(string path, string contains)
+            {
+                for (int i = 0; i < 80; i++)
+                {
+                    if (Count(path, contains) > 0) return true;
+                    Thread.Sleep(100);
+                }
+                return false;
+            }
+        }
+
+        private static Form QuestionForm(int slots, FakeTg fake, out InviteEngine e)
+        {
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            SetF(f, "tgOn", true);
+            SetF(f, "tgQuestions", true);
+            SetF(f, "tgToken", "123:ABC");
+            SetF(f, "tgChat", "424242");
+            SetF(f, "tgTypeProbe", new Func<string>(delegate { return ""; }));
+            Vocabulary v = Vocabulary.Default();
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = slots;
+            cfg.Voc = v;
+            e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            e.NewRound(DateTime.UtcNow);
+            SetF(f, "engine", e);
+            return f;
+        }
+
+        private static TgUpdate Press(string id, char act)
+        {
+            TgUpdate u = new TgUpdate();
+            u.UpdateId = 1; u.CallbackId = "cb" + id + act; u.Data = Questions.CallbackFor(id, act);
+            u.Text = ""; u.ChatId = "424242";
+            return u;
+        }
+
+        private static TgUpdate Typed(string text)
+        {
+            TgUpdate u = new TgUpdate();
+            u.UpdateId = 2; u.CallbackId = ""; u.Data = ""; u.Text = text; u.ChatId = "424242";
+            return u;
+        }
+
+        private static int Lines(Form f)
+        {
+            return ((ICollection)F(f, "tgLines")).Count;
+        }
+
+        private static void QuestionsOldProfileAndCheckbox()
+        {
+            TestKit.Suite("Questions: the switch");
+            Settings s = new Settings();
+            TestKit.Eq(s.TgQuestions, false, "TgQuestions is off at its zero value, so an old profile reads it as off");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ShadCheck box = (ShadCheck)F(f, "chkTgQuestions");
+                TestKit.Ok(box != null && !box.Checked, "the checkbox exists and is off");
+                TestKit.Eq(box.Text, "Questions to Telegram", "its caption is English, as the control rule says");
+                Panel adv = (Panel)F(f, "pageAdvanced");
+                TestKit.Ok(adv.Controls.Contains(box), "it sits on the Advanced page, in the TELEGRAM section");
+                Click(box);
+                TestKit.Ok((bool)F(f, "tgQuestions"), "clicking it turns the feature on");
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.TgQuestions, true, "CaptureSettings keeps it");
+                Call(f, "BuildUi", snap);
+                TestKit.Eq(F(f, "tgQuestions"), true, "and BuildUi restores it");
+            }
+            finally { f.Dispose(); }
+        }
+
+        private static void QuestionsAPressInvitesOnce()
+        {
+            TestKit.Suite("Questions: a press that arrives twice invites once");
+            FakeTg fake;
+            try { fake = FakeTg.Start("http://127.0.0.1:8790/"); }
+            catch (Exception ex) { TestKit.Ok(false, "no local listener: " + ex.Message); return; }
+            string was = Tg.Api;
+            Tg.Api = "http://127.0.0.1:8790/";
+            InviteEngine e;
+            Form f = QuestionForm(5, fake, out e);
+            try
+            {
+                Questions q = (Questions)F(f, "questions");
+                string id = q.Add("Bob", "за 3 дива сделаешь?", DateTime.UtcNow);
+                q.SetMessageId(id, 41);
+
+                Call(f, "HandleTgUpdate", Press(id, Questions.ActInvite), 0);
+                Call(f, "HandleTgUpdate", Press(id, Questions.ActInvite), 0);
+
+                TestKit.Eq(Call(f, "InboxCount"), 1, "one /invite is queued, not two");
+                TestKit.Eq(e.InvitesSent, 1, "the engine spent one slot");
+                TestKit.Eq(fake.Count("answerCallbackQuery", "callback_query_id"), 2,
+                    "both deliveries were acknowledged, so no phone spins");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=41"), 1, "the question is deleted once");
+                TestKit.Ok(q.Find(id) == null, "and the record is gone");
+                TestKit.Eq(fake.Count("sendMessage", Uri.EscapeDataString("Позвал Bob")), 1,
+                    "one short line says what happened");
+                TestKit.Eq(Lines(f), 1, "and that line is queued to delete itself");
+
+                // A press for a question this run never asked (a button left
+                // from yesterday) is acknowledged and dropped, never routed.
+                int before = e.InvitesSent;
+                Call(f, "HandleTgUpdate", Press("zz9", Questions.ActInvite), 0);
+                TestKit.Eq(e.InvitesSent, before, "a stale press invites nobody");
+                TestKit.Eq(Call(f, "InboxCount"), 1, "and queues nothing");
+                TestKit.Eq(fake.Count("answerCallbackQuery", "callback_query_id"), 3,
+                    "but it is still acknowledged");
+
+                // Another chat's press is not his.
+                string id2 = q.Add("Eve", "x?", DateTime.UtcNow);
+                TgUpdate foreign = Press(id2, Questions.ActInvite);
+                foreign.ChatId = "999";
+                Call(f, "HandleTgUpdate", foreign, 0);
+                TestKit.Ok(q.Find(id2) != null && e.InvitesSent == before,
+                    "a press from a stranger's chat does nothing");
+
+                // Ignore: deleted, no line, no invite.
+                string id3 = q.Add("Zed", "?", DateTime.UtcNow);
+                q.SetMessageId(id3, 43);
+                Call(f, "HandleTgUpdate", Press(id3, Questions.ActIgnore), 0);
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=43"), 1, "Игнор deletes the message");
+                TestKit.Eq(e.InvitesSent, before, "and invites nobody");
+            }
+            finally { Tg.Api = was; f.Dispose(); fake.Stop(); }
+        }
+
+        private static void QuestionsAFullPartyInvitesNobody()
+        {
+            TestKit.Suite("Questions: a full party");
+            FakeTg fake;
+            try { fake = FakeTg.Start("http://127.0.0.1:8791/"); }
+            catch (Exception ex) { TestKit.Ok(false, "no local listener: " + ex.Message); return; }
+            string was = Tg.Api;
+            Tg.Api = "http://127.0.0.1:8791/";
+            InviteEngine e;
+            Form f = QuestionForm(1, fake, out e);
+            try
+            {
+                // One slot, spent by somebody else while the question sat there.
+                e.Feed(ChatLog.Parse("@From A: +"), DateTime.UtcNow);
+                TestKit.Eq(e.InvitesSent, 1, "the party's only slot is taken");
+
+                Questions q = (Questions)F(f, "questions");
+                string id = q.Add("Bob", "?", DateTime.UtcNow);
+                q.SetMessageId(id, 51);
+                Call(f, "HandleTgUpdate", Press(id, Questions.ActInvite), 0);
+
+                TestKit.Eq(e.InvitesSent, 1, "nobody is invited into a full party");
+                TestKit.Eq(Call(f, "InboxCount"), 0, "nothing is queued for the game");
+                TestKit.Eq(fake.Count("sendMessage", Uri.EscapeDataString("пати уже полная")), 1,
+                    "he is told «пати уже полная»");
+                TestKit.Eq(Lines(f), 0, "and that failure line does not delete itself");
+
+                // The same, through the typed answer: nothing whispered either,
+                // and his own reply is left in the chat.
+                string id2 = q.Add("Cy", "?", DateTime.UtcNow);
+                q.SetMessageId(id2, 52);
+                Call(f, "HandleTgUpdate", Press(id2, Questions.ActAnswer), 0);
+                Call(f, "HandleTgUpdate", Typed("да, заходи"), 77);
+                TestKit.Eq(Call(f, "InboxCount"), 0, "a full party takes no whisper either");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=77"), 0,
+                    "his typed reply stays when it could not be used");
+                TestKit.Eq(Lines(f), 0, "and again the failure stays");
+
+                // No game window: the same promise, in words.
+                SetF(f, "tgTypeProbe", new Func<string>(delegate { return "окно игры не найдено"; }));
+                e.NewRound(DateTime.UtcNow);
+                string id3 = q.Add("Di", "?", DateTime.UtcNow);
+                Call(f, "HandleTgUpdate", Press(id3, Questions.ActInvite), 0);
+                TestKit.Eq(Call(f, "InboxCount"), 0, "with no game window nothing is queued");
+                TestKit.Eq(e.InvitesSent, 0, "and no slot is spent");
+                TestKit.Eq(fake.Count("sendMessage", Uri.EscapeDataString("окно игры не найдено")), 1,
+                    "he is told why");
+                TestKit.Eq(Lines(f), 0, "and that line stays too");
+            }
+            finally { Tg.Api = was; f.Dispose(); fake.Stop(); }
+        }
+
+        private static void QuestionsTheSweep()
+        {
+            TestKit.Suite("Questions: the sweep");
+            FakeTg fake;
+            try { fake = FakeTg.Start("http://127.0.0.1:8792/"); }
+            catch (Exception ex) { TestKit.Ok(false, "no local listener: " + ex.Message); return; }
+            string was = Tg.Api;
+            Tg.Api = "http://127.0.0.1:8792/";
+            InviteEngine e;
+            Form f = QuestionForm(5, fake, out e);
+            try
+            {
+                fake.FailDeleteOf = "63";
+                DateTime now = DateTime.UtcNow;
+                Questions q = (Questions)F(f, "questions");
+                string old = q.Add("Old", "?", now.AddSeconds(-301));
+                q.SetMessageId(old, 61);
+                string waiting = q.Add("Typing", "?", now.AddSeconds(-301));
+                q.SetMessageId(waiting, 62);
+                q.BeginWaiting(waiting, now.AddSeconds(-10));
+                string stuck = q.Add("Stuck", "?", now.AddSeconds(-400));
+                q.SetMessageId(stuck, 63);
+                string fresh = q.Add("Fresh", "?", now.AddSeconds(-5));
+                q.SetMessageId(fresh, 64);
+
+                Call(f, "TgSweep", now);
+
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=61"), 1, "the five-minute-old question is deleted");
+                TestKit.Ok(q.Find(old) == null, "and forgotten");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=62"), 0, "a waiting one, pressed 10 s ago, is left alone");
+                TestKit.Ok(q.Find(waiting) != null, "and kept");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=63"), 1, "a delete that Telegram refuses was still tried");
+                TestKit.Ok(q.Find(stuck) == null, "and the record goes anyway, or it would be immortal");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=64"), 0, "a fresh question is untouched");
+
+                // The self-deleting line goes after 60 s, not before.
+                Call(f, "HandleTgUpdate", Press(fresh, Questions.ActInvite), 0);
+                TestKit.Eq(Lines(f), 1, "a done line is waiting to go");
+                Call(f, "TgSweep", now.AddSeconds(30));
+                TestKit.Eq(Lines(f), 1, "it stays at 30 s");
+                Call(f, "TgSweep", now.AddSeconds(61));
+                TestKit.Eq(Lines(f), 0, "it is gone after a minute");
+                TestKit.Ok(fake.Count("deleteMessage", "message_id=5") >= 1, "and was deleted in the chat");
+            }
+            finally { Tg.Api = was; f.Dispose(); fake.Stop(); }
+        }
+
+        private static void QuestionsTheTypedAnswer()
+        {
+            TestKit.Suite("Questions: the typed answer");
+            FakeTg fake;
+            try { fake = FakeTg.Start("http://127.0.0.1:8793/"); }
+            catch (Exception ex) { TestKit.Ok(false, "no local listener: " + ex.Message); return; }
+            string was = Tg.Api;
+            Tg.Api = "http://127.0.0.1:8793/";
+            InviteEngine e;
+            Form f = QuestionForm(5, fake, out e);
+            try
+            {
+                Questions q = (Questions)F(f, "questions");
+
+                // Nothing waiting: ignored, never routed to some other question.
+                string other = q.Add("Other", "?", DateTime.UtcNow);
+                q.SetMessageId(other, 70);
+                Call(f, "HandleTgUpdate", Typed("привет"), 90);
+                TestKit.Eq(Call(f, "InboxCount"), 0, "a reply with nothing waiting queues nothing");
+                TestKit.Ok(q.Find(other) != null, "and does not touch a question that is not waiting");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=90"), 0, "and his message is left alone");
+
+                // Press «Ответить и позвать»: buttons give way to a waiting line.
+                Call(f, "HandleTgUpdate", Press(other, Questions.ActAnswer), 0);
+                TestKit.Eq(fake.Count("editMessageText", "message_id=70"), 1, "the question becomes a waiting line");
+                TestKit.Ok(q.Find(other).Waiting, "and the five minutes restart from the press");
+                TestKit.Eq(Call(f, "InboxCount"), 0, "nothing is typed yet");
+
+                // A second press of the same button changes nothing.
+                Call(f, "HandleTgUpdate", Press(other, Questions.ActAnswer), 0);
+                TestKit.Eq(fake.Count("editMessageText", "message_id=70"), 1, "a repeated press edits nothing again");
+
+                // He types the answer.
+                Call(f, "HandleTgUpdate", Typed("да, с любого уровня"), 91);
+                TestKit.Eq(Call(f, "InboxCount"), 2, "a whisper and an invite are queued");
+                TestKit.Eq(e.InvitesSent, 1, "one slot is spent");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=70"), 1, "the bot deletes its question");
+                TestKit.Eq(fake.Count("deleteMessage", "message_id=91"), 1, "and his typed reply");
+                TestKit.Eq(fake.Count("sendMessage", Uri.EscapeDataString("Ответил и позвал Other")), 1,
+                    "and posts one line");
+                TestKit.Eq(Lines(f), 1, "that deletes itself");
+                TestKit.Ok(q.Find(other) == null, "the question is closed");
+
+                // The same message arriving a second time finds nothing waiting.
+                Call(f, "HandleTgUpdate", Typed("да, с любого уровня"), 91);
+                TestKit.Eq(Call(f, "InboxCount"), 2, "a double-delivered reply answers nobody twice");
+
+                // Order in the inbox: the whisper first, then the invite.
+                object c = Call(f, "Snapshot");
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+                ((ShadCheck)F(f, "chkFocus")).Checked = false;
+                c = Call(f, "Snapshot");
+                Call(f, "DrainInbox", c);
+                TestKit.Eq(string.Join("|", sent.ToArray()), "@Other да, с любого уровня|/invite Other",
+                    "the player is told, then invited");
+            }
+            finally { Tg.Api = was; f.Dispose(); fake.Stop(); }
+        }
+
+        private static void QuestionsAreSentWithButtons()
+        {
+            TestKit.Suite("Questions: sending");
+            FakeTg fake;
+            try { fake = FakeTg.Start("http://127.0.0.1:8794/"); }
+            catch (Exception ex) { TestKit.Ok(false, "no local listener: " + ex.Message); return; }
+            string was = Tg.Api;
+            Tg.Api = "http://127.0.0.1:8794/";
+            InviteEngine e;
+            Form f = QuestionForm(5, fake, out e);
+            try
+            {
+                SetF(f, "tgQuestions", false);
+                SetF(f, "roundOpen", true);
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.NeedsAnswer, "Bob", "за 3 дива?"));
+                Thread.Sleep(300);
+                TestKit.Eq(fake.Count("sendMessage", ""), 0, "with the switch off nothing leaves the PC");
+
+                SetF(f, "tgQuestions", true);
+                SetF(f, "roundOpen", false);
+                e.StopRound(DateTime.UtcNow);   // the clock is part of the gate too
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.NeedsAnswer, "Bob", "за 3 дива?"));
+                Thread.Sleep(300);
+                TestKit.Eq(fake.Count("sendMessage", ""), 0, "with the macro not running nothing leaves either");
+
+                SetF(f, "roundOpen", true);
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.NeedsAnswer, "Bob", "за 3 дива?"));
+                TestKit.Ok(fake.WaitFor("sendMessage", Uri.EscapeDataString("за 3 дива?")),
+                    "switched on and running, the question is sent");
+                TestKit.Ok(fake.Count("sendMessage", "reply_markup") == 1
+                    && fake.Count("sendMessage", Uri.EscapeDataString("Ответить и позвать")) == 1,
+                    "with its three buttons");
+                TestKit.Eq(fake.Count("sendMessage", "Bob"), 0, "and without the nickname");
+                TestKit.Eq(((Questions)F(f, "questions")).Expired(DateTime.MaxValue).Length, 1,
+                    "one question is pending");
+            }
+            finally
+            {
+                try { Call(f, "StopTgPoller"); } catch (Exception) { }
+                Tg.Api = was; f.Dispose(); fake.Stop();
+            }
         }
 
         // ---------------------------------------------------------------
