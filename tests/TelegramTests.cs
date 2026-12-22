@@ -285,6 +285,14 @@ namespace PoeChatMacro
             TestKit.Ok(m.IndexOf("ШАГ 1") >= 0 && m.IndexOf("ШАГ 4") >= 0,
                 "the steps are numbered, in order");
             TestKit.Ok(m.Length > 400, "and it is a memo, not a hint");
+            TestKit.Ok(m.IndexOf("журнал") >= 0 || m.IndexOf("Журнал") >= 0,
+                "it says there is a journal and where it lives");
+            TestKit.Ok(m.IndexOf("Upload log") >= 0, "it names the upload button as drawn");
+            TestKit.Ok(m.IndexOf("Daily summary") >= 0, "it names the summary switch as drawn");
+            TestKit.Ok(m.IndexOf("без звука") >= 0, "it says the summary arrives silently");
+            TestKit.Ok(m.IndexOf("ники") >= 0 || m.IndexOf("ников") >= 0,
+                "it warns the file holds other players' nicknames");
+            TestKit.Ok(m.IndexOf("ШАГ 6") >= 0, "the journal is a numbered step too");
         }
 
         private static void Refusals()

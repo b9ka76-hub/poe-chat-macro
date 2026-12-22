@@ -241,6 +241,12 @@ namespace PoeChatMacro
         // three.
         [DataMember] public int TgStatusId;
         [DataMember] public int TgFullId;
+        // The day's numbers, once a day, silently. Off and empty is the zero
+        // value an old profile deserialises to, and it is also "never sent":
+        // the first tick records today and waits for the day to finish.
+        // TgSummaryDay is the last day the check ran, as yyyy-MM-dd.
+        [DataMember] public bool TgDaily;
+        [DataMember] public string TgSummaryDay = "";
 
         // Counting the party off the screen. Everything zero or false means
         // "not set up", which is what an old profile deserialises to and what
@@ -273,6 +279,7 @@ namespace PoeChatMacro
             if (IgnoreList == null) IgnoreList = "";
             if (TgToken == null) TgToken = "";
             if (TgChat == null) TgChat = "";
+            if (TgSummaryDay == null) TgSummaryDay = "";
             if (SocialKey == null) SocialKey = "";
             if (StencilNotice == null) StencilNotice = "";
             if (ApiKey == null) ApiKey = "";
@@ -698,6 +705,13 @@ namespace PoeChatMacro
         private ShadInput inpSocialKey;
         private Label lblScreen;
         private ShadCheck chkTg;
+        private ShadCheck chkTgDaily;
+        private ShadButton btnTgUpload;
+        private bool tgDaily;
+        private string tgSummaryDay = "";
+        private volatile bool uploadBusy;
+        private volatile bool summaryBusy;
+        private DateTime summaryTried = DateTime.MinValue;
         private ShadInput inpTgToken;
         private Label lblTg;
         private ShadSelect selModel, selTopic;
@@ -1840,6 +1854,53 @@ namespace PoeChatMacro
 
             y += 38;
 
+            // The journal's two controls. This page is still label-left, so
+            // these two rows use the token scale (FRONTEND.md section 2:
+            // a setting with a description, a button row) and nothing legacy:
+            // checkbox and button at PageX, description at the caption's x.
+            chkTgDaily = new ShadCheck
+            {
+                Text = "Daily summary in Telegram",
+                Checked = tgDaily
+            };
+            chkTgDaily.CheckedChanged += delegate { tgDaily = chkTgDaily.Checked; };
+            int dailyY = y;
+            Ui.SettingRow(pg, chkTgDaily,
+                "Вчерашние цифры одним сообщением, без звука. Только числа.",
+                w, ref y);
+            Ui.HelpAfter(pg, chkTgDaily, Ui.CheckTextStart, 480,
+                "Раз в сутки бот присылает одно сообщение с цифрами за "
+                + "прошлый день: сколько личных сообщений прочитано, кого "
+                + "позвали, сколько пати собрано и за какое время, сколько "
+                + "ошибок. Приходит без звука - это вчерашние цифры, будить "
+                + "ими не нужно.\r\n\r\n"
+                + "В сообщении только числа: ни ников, ни текста сообщений. "
+                + "Работает, когда включена галочка про Telegram выше и "
+                + "запущен авто-инвайт.");
+
+            btnTgUpload = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Upload log",
+                Size = new Size(Ui.ButtonW("Upload log"), Theme.ControlHeight)
+            };
+            btnTgUpload.Click += delegate { UploadLog(); };
+            int uploadY = y;
+            Ui.ButtonRow(pg, w, ref y, btnTgUpload);
+            var uploadHelp = new HelpBadge
+            {
+                Location = new Point(btnTgUpload.Right + Ui.Gap8,
+                    uploadY + (Theme.ControlHeight - 18) / 2),
+                BubbleWidth = 480,
+                Help = "Отправляет в чат бота сегодняшний журнал (с шапкой) и, "
+                    + "если есть, архив с картинками калибровок за сегодня.\r\n\r\n"
+                    + "ВНИМАНИЕ: в журнале ники других игроков и их сообщения. "
+                    + "Файл уходит только в твой собственный чат с ботом - "
+                    + "дальше его пересылаешь сам, кому решишь. Токен бота и "
+                    + "ключ gateway в журнал не попадают."
+            };
+            pg.Controls.Add(uploadHelp);
+
             lblTg = Ui.Text(TgStatus(), AdvPadX, y, w, true);
             pg.Controls.Add(lblTg);
 
@@ -2850,6 +2911,7 @@ namespace PoeChatMacro
                     if (lines.Count > 0) PostInviteRefresh();
                     PollPanel(DateTime.UtcNow);
                     PollInvites(DateTime.UtcNow);
+                    PollDaySummary(DateTime.Now);
                 }
                 catch (Exception ex)
                 {
@@ -4927,6 +4989,231 @@ namespace PoeChatMacro
             TgPushRound(true);
         }
 
+        // ---- the day's numbers, and the log on demand ---------------------
+        //
+        // Both are Telegram work, so both run on a thread of their own and
+        // tell the window through BeginInvoke. Neither touches a control or
+        // the clipboard from here, and neither can throw into the watcher.
+
+        private const int SummaryRetryMs = 600000;   // a failed send is tried again in 10 min
+
+        // Called on every watcher tick, so the common case is two field reads
+        // and one string compare. A file is read only when DueDay names a day.
+        private void PollDaySummary(DateTime now)
+        {
+            try
+            {
+                if (!tgOn || !tgDaily || summaryBusy) return;
+                string stored = tgSummaryDay;
+                if (string.IsNullOrEmpty(stored))
+                {
+                    // Never sent: a day already half over would make a
+                    // misleading first message. Remember today, wait for it.
+                    RememberSummaryDay(now);
+                    return;
+                }
+                string due = Journal.DueDay(stored, now);
+                if (due.Length == 0) return;
+                if ((now - summaryTried).TotalMilliseconds < SummaryRetryMs) return;
+                if (!TgReady()) return;
+                summaryTried = now;
+                summaryBusy = true;
+
+                string token = tgToken, chat = tgChat;
+                string dir = DecisionLogDir;
+                DateTime day = DateTime.ParseExact(due, "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture);
+                var t = new Thread(delegate() { SummaryWorker(token, chat, dir, day, now); });
+                t.IsBackground = true;
+                t.Start();
+            }
+            catch (Exception ex)
+            {
+                summaryBusy = false;
+                J(Journal.Error, "day summary: " + ex.Message);
+            }
+        }
+
+        private void SummaryWorker(string token, string chat, string dir, DateTime day, DateTime now)
+        {
+            try
+            {
+                string file = Journal.FileFor(dir, day);
+                string text;
+                if (File.Exists(file))
+                    text = "Сводка за " + day.ToString("yyyy-MM-dd",
+                        System.Globalization.CultureInfo.InvariantCulture) + "\r\n"
+                        + Journal.Summarize(ReadShared(file));
+                else
+                    text = "";
+
+                if (text.Length > 0)
+                {
+                    string error;
+                    int id;
+                    // Silent: it is yesterday's numbers and must not wake him.
+                    if (!Tg.Send(token, chat, text, Tg.SlowMs, true, out id, out error))
+                    {
+                        J(Journal.Tg, TgDetail("send (day summary)", false, error));
+                        return;
+                    }
+                    J(Journal.Tg, TgDetail("send (day summary)", true, ""));
+                }
+                // No journal for that day is a day with nothing to say; the
+                // check still moves on or it would look again every ten minutes.
+                RememberSummaryDay(now);
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "day summary: " + ex.Message);
+            }
+            finally { summaryBusy = false; }
+        }
+
+        private void RememberSummaryDay(DateTime now)
+        {
+            string today = now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    tgSummaryDay = today;
+                    SaveQuietly();
+                });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        // The journal is being appended to while we read it: share the file.
+        private static string[] ReadShared(string path)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var sr = new StreamReader(fs, new System.Text.UTF8Encoding(false)))
+                return sr.ReadToEnd().Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        // "Upload log": today's journal, then the day's pictures as one
+        // archive when there are any. A deliberate press, so it notifies.
+        private void UploadLog()
+        {
+            if (uploadBusy) return;
+            string token = inpTgToken != null ? inpTgToken.Text : tgToken;
+            if (token.Trim().Length == 0) { SayTg("Telegram: сначала вставь токен бота."); return; }
+            if (tgChat.Trim().Length == 0)
+            {
+                SayTg("Telegram: чат не найден - напиши боту и нажми \"Find my chat\".");
+                return;
+            }
+            uploadBusy = true;
+            if (btnTgUpload != null) btnTgUpload.Enabled = false;
+            SayTg("Telegram: отправляю журнал...");
+
+            string chat = tgChat;
+            string dir = DecisionLogDir;
+            DateTime today = DateTime.Now;
+            var t = new Thread(delegate() { UploadWorker(token, chat, dir, today); });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void UploadWorker(string token, string chat, string dir, DateTime today)
+        {
+            string say;
+            try { say = UploadSteps(token, chat, dir, today); }
+            catch (Exception ex)
+            {
+                say = "Telegram: журнал не ушёл - " + ex.Message;
+                J(Journal.Error, "upload log: " + ex.Message);
+            }
+            EndUpload(say);
+        }
+
+        // Returns what to tell him; every path ends in one, so the button is
+        // always given back.
+        private string UploadSteps(string token, string chat, string dir, DateTime today)
+        {
+            string say;
+            string copyDir = null, zip = "";
+            try
+            {
+                string day = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                string file = Journal.FileFor(dir, today);
+                if (!File.Exists(file))
+                {
+                    say = "Telegram: журнала за сегодня ещё нет.";
+                    J(Journal.Tg, TgDetail("send (log)", false, "no journal today"));
+                    return say;
+                }
+
+                // A copy, read with sharing: the program keeps appending, and
+                // a reader holding the live file would make it drop lines.
+                copyDir = Path.Combine(Path.GetTempPath(), "poe-log-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(copyDir);
+                string copy = Path.Combine(copyDir, Path.GetFileName(file));
+                using (var src = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var dst = new FileStream(copy, FileMode.Create, FileAccess.Write))
+                    src.CopyTo(dst);
+
+                string error;
+                if (!Tg.SendDocument(token, chat, copy, "Журнал PoE Chat Macro за " + day,
+                        Tg.SlowMs * 3, out error))
+                {
+                    say = "Telegram: журнал не ушёл - " + error;
+                    J(Journal.Tg, TgDetail("send (log)", false, error));
+                    return say;
+                }
+                J(Journal.Tg, TgDetail("send (log)", true, ""));
+
+                zip = Journal.ZipShots(dir, today, out error);
+                if (error.Length > 0)
+                {
+                    say = "Telegram: журнал ушёл, картинки нет - " + error;
+                    J(Journal.Tg, TgDetail("zip (pictures)", false, error));
+                    return say;
+                }
+                if (zip.Length == 0)
+                {
+                    say = "Telegram: журнал отправлен (картинок за сегодня нет).";
+                    return say;
+                }
+                if (!Tg.SendDocument(token, chat, zip, "Картинки за " + day, Tg.SlowMs * 3, out error))
+                {
+                    say = "Telegram: журнал ушёл, архив с картинками - нет: " + error;
+                    J(Journal.Tg, TgDetail("send (pictures)", false, error));
+                    return say;
+                }
+                J(Journal.Tg, TgDetail("send (pictures)", true, ""));
+                say = "Telegram: журнал и картинки отправлены.";
+            }
+            catch (Exception ex)
+            {
+                say = "Telegram: журнал не ушёл - " + ex.Message;
+                J(Journal.Error, "upload log: " + ex.Message);
+            }
+            finally
+            {
+                try { if (zip != null && zip.Length > 0 && File.Exists(zip)) File.Delete(zip); } catch (Exception) { }
+                try { if (copyDir != null && Directory.Exists(copyDir)) Directory.Delete(copyDir, true); } catch (Exception) { }
+            }
+            return say;
+        }
+
+        private void EndUpload(string text)
+        {
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    uploadBusy = false;
+                    if (btnTgUpload != null && !btnTgUpload.IsDisposed) btnTgUpload.Enabled = true;
+                    SayTg(text);
+                });
+            }
+            catch (ObjectDisposedException) { uploadBusy = false; }
+            catch (InvalidOperationException) { uploadBusy = false; }
+        }
+
         private string TgStatus()
         {
             if (tgToken.Trim().Length == 0) return "Telegram: токен не заполнен.";
@@ -5639,6 +5926,8 @@ namespace PoeChatMacro
             bool sameChat = string.Equals(tgToken ?? "", cfg.TgToken ?? "", StringComparison.Ordinal)
                          && string.Equals(tgChat ?? "", cfg.TgChat ?? "", StringComparison.Ordinal);
             tgOn = cfg.TgOn;
+            tgDaily = cfg.TgDaily;
+            tgSummaryDay = cfg.TgSummaryDay == null ? "" : cfg.TgSummaryDay;
             tgToken = cfg.TgToken;
             tgChat = cfg.TgChat;
             if (!sameChat || (tgStatusId == 0 && tgFullId == 0))
@@ -5958,6 +6247,8 @@ namespace PoeChatMacro
                 InviteSlots = inviteSlots,
                 InviteOnlyGameFull = onlyGameFull,
                 TgOn = tgOn,
+                TgDaily = tgDaily,
+                TgSummaryDay = tgSummaryDay ?? "",
                 TgToken = inpTgToken != null ? inpTgToken.Text : tgToken,
                 TgChat = tgChat,
                 TgStatusId = tgStatusId,

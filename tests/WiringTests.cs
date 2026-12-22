@@ -495,6 +495,10 @@ namespace PoeChatMacro
                 "old profile gets the default model");
             TestKit.Eq(loaded.AskPriceDiv, Classifier.OwnerPriceDiv,
                 "old profile gets the 3 div asking price");
+            TestKit.Eq(loaded.TgDaily, false, "old profile: the daily summary is off");
+            TestKit.Eq(loaded.TgSummaryDay, "", "old profile: no day sent, never null");
+            TestKit.Eq(Journal.DueDay(loaded.TgSummaryDay, new DateTime(2026, 12, 22)), "",
+                "and that is not owed anything");
             TestKit.Eq(loaded.Message, "old profile", "old profile's own values survive");
 
             // A profile with no vocabulary at all gets the shipped one.
@@ -1794,6 +1798,13 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.TgOn, true, "CaptureSettings keeps TgOn");
                 TestKit.Eq(snap.TgToken, "8123456789:AAH-test", "CaptureSettings keeps the token");
                 TestKit.Eq(snap.TgChat, "777", "CaptureSettings keeps the chat");
+                SetF(f, "tgDaily", true);
+                SetF(f, "tgSummaryDay", "2026-12-21");
+                Settings snap2 = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap2.TgDaily, true, "CaptureSettings keeps the daily switch");
+                TestKit.Eq(snap2.TgSummaryDay, "2026-12-21", "and the day it last ran");
+                SetF(f, "tgDaily", false);
+                SetF(f, "tgSummaryDay", "");
 
                 Call(f, "BuildUi", snap);
                 TestKit.Eq(F(f, "tgOn"), true, "BuildUi restores tgOn");
