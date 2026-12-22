@@ -62,7 +62,10 @@ namespace PoeChatMacro
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            TopMost = true;
+            // Top-most only through WS_EX_TOPMOST in CreateParams. The TopMost
+            // property would hand the window the focus on every Show:
+            // Form.SetVisibleCore calls SetFocus on a TopMost form, which
+            // activates it whatever ShowWithoutActivation and WS_EX_NOACTIVATE say.
             MaximizeBox = false;
             MinimizeBox = false;
             ControlBox = false;
