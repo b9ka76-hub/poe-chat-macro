@@ -4425,6 +4425,7 @@ namespace PoeChatMacro
             public int MaxTrade, TradeStart, CycleDelay, JitterMs, OpenDelay, PreSend, CharDelay, CounterStep;
             public bool UseClipboard, ClearFirst, CloseAfter, OnlyFocused, Rotate;
             public string WindowTitle, Tag, Cmd, Lang, Msg;
+            public double Price;
         }
 
         // Called from the worker; hops to the UI thread to read the controls.
@@ -4458,7 +4459,8 @@ namespace PoeChatMacro
                 Tag = inpTag.Text.Trim(),
                 Cmd = presets[activePreset].Command.Trim(),
                 Lang = presets[activePreset].Language.Trim(),
-                Msg = CurrentMessage().Replace("\r\n", " ").Replace("\n", " ").Trim()
+                Msg = CurrentMessage().Replace("\r\n", " ").Replace("\n", " ").Trim(),
+                Price = askPriceDiv
             };
         }
 
@@ -4491,6 +4493,58 @@ namespace PoeChatMacro
             catch (InvalidOperationException) { }
         }
 
+        // The price written in the advert, in divines, or -1 when it names no
+        // price at all. Deliberately the same shapes the classifier accepts
+        // from a buyer ("4d", "4 div", "4 дива"), so the advert and the haggle
+        // check read a price the same way.
+        internal static double AdvertPrice(string advert)
+        {
+            if (string.IsNullOrEmpty(advert)) return -1.0;
+            string low = advert.ToLowerInvariant();
+            int i = 0;
+            while (i < low.Length)
+            {
+                if (!char.IsDigit(low[i])) { i++; continue; }
+                int start = i;
+                while (i < low.Length && char.IsDigit(low[i])) i++;
+                double n;
+                if (!double.TryParse(low.Substring(start, i - start),
+                        NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                    continue;
+                while (i < low.Length && low[i] == ' ') i++;
+                int w = i;
+                while (i < low.Length && char.IsLetter(low[i])) i++;
+                string unit = low.Substring(w, i - w);
+                if (unit == "d" || unit == "\u0434" || unit.StartsWith("\u0434\u0438\u0432") || unit.StartsWith("div"))
+                    return n;
+            }
+            return -1.0;
+        }
+
+        // Says so when the advert and the Asking price field name different
+        // numbers. Silence here is what let the program treat a div less than
+        // he charges as the full price, every round, with nothing to see.
+        internal static string PriceWarning(string advert, double asking)
+        {
+            if (advert != null && advert.Contains("{price}")) return "";
+            double adv = AdvertPrice(advert);
+            if (adv < 0.0 || asking <= 0.0) return "";
+            if (Math.Abs(adv - asking) < 0.001) return "";
+            return "\u0412 \u043e\u0431\u044a\u044f\u0432\u043b\u0435\u043d\u0438\u0438 \u0446\u0435\u043d\u0430 " + PriceText(adv)
+                 + ", \u0430 \u0432 \u043f\u043e\u043b\u0435 Asking price - " + PriceText(asking)
+                 + ". \u0422\u043e\u0440\u0433 \u0441\u0447\u0438\u0442\u0430\u0435\u0442\u0441\u044f \u043e\u0442 " + PriceText(asking)
+                 + " - \u043f\u043e\u0441\u0442\u0430\u0432\u044c {price} \u0432 \u043e\u0431\u044a\u044f\u0432\u043b\u0435\u043d\u0438\u0435 \u0438\u043b\u0438 \u043f\u043e\u043f\u0440\u0430\u0432\u044c \u043f\u043e\u043b\u0435.";
+        }
+
+        // "4", not "4.0", and "3.5" when he really does charge halves.
+        internal static string PriceText(double div)
+        {
+            if (div <= 0.0) return "";
+            if (Math.Abs(div - Math.Round(div)) < 0.001)
+                return ((int)Math.Round(div)).ToString(CultureInfo.InvariantCulture);
+            return div.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
         private int Jitter(RunCfg c)
         {
             return c.JitterMs <= 0 ? 0 : rng.Next(0, c.JitterMs + 1);
@@ -4503,6 +4557,12 @@ namespace PoeChatMacro
             t = t.Replace("{lang}", c.Lang);
             t = t.Replace("{tag}", c.Tag);
             t = t.Replace("{msg}", c.Msg);
+            // After {msg} on purpose: the price is usually typed inside the
+            // advert, not in the step. The point is that the number he charges
+            // lives in ONE place - the Asking price field - so the advert and
+            // the haggle check can no longer drift apart, which is how the
+            // program came to treat 3 div as full price while he charged 4.
+            t = t.Replace("{price}", PriceText(c.Price));
             t = t.Replace("{t}", tradeNum.ToString(CultureInfo.InvariantCulture));
             t = t.Replace("{n}", counter.ToString(CultureInfo.InvariantCulture));
             t = t.Replace("{max}", c.MaxTrade.ToString(CultureInfo.InvariantCulture));
@@ -6670,6 +6730,14 @@ namespace PoeChatMacro
             stopReason = "";
             lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
             J(Journal.Cycle, "start");
+            string priceSays = PriceWarning(CurrentMessage(), askPriceDiv);
+            if (priceSays.Length > 0)
+            {
+                Post(priceSays);
+                J(Journal.App, "price mismatch: advert "
+                    + PriceText(AdvertPrice(CurrentMessage()))
+                    + " vs asking " + PriceText(askPriceDiv));
+            }
             // Without this the second round never hears from the screen at
             // all: the poll reports only when the count CHANGES, so starting
             // a round with the same five people still in the party reads 5,

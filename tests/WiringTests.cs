@@ -48,6 +48,7 @@ namespace PoeChatMacro
         public static void RunAll()
         {
             TestKit.Suite("Wiring");
+            PriceIsOneNumber();
             CaptureRoundTrip();
             ProfileJson();
             OldProfileDefaults();
@@ -3633,5 +3634,32 @@ namespace PoeChatMacro
             }
             finally { f.Dispose(); }
         }
+        // The price lives in one place or it drifts. Written after the owner
+        // said on 2026-12-22 that he charges 4, while the program's field
+        // still said 3 and the haggle check believed it.
+        public static void PriceIsOneNumber()
+        {
+            TestKit.Suite("Price: the advert and the field cannot drift apart");
+
+            TestKit.Eq(MainForm.PriceText(4.0), "4", "a whole price prints whole");
+            TestKit.Eq(MainForm.PriceText(3.5), "3.5", "and a half price keeps its half");
+
+            TestKit.Eq(MainForm.AdvertPrice("$WTS Sekhemas 4 floor / 8 points / 4div"), 4.0,
+                "the advert's price is read the way a buyer's is");
+            TestKit.Eq(MainForm.AdvertPrice("\u0438\u0441\u043f\u044b\u0442\u0430\u043d\u0438\u044f 4 \u044d\u0442\u0430\u0436 / 6 \u0434\u0438\u0432\u0430"), 6.0,
+                "a floor number is not a price: only a number with a div unit counts");
+            TestKit.Eq(MainForm.AdvertPrice("\u0438\u0441\u043f\u044b\u0442\u0430\u043d\u0438\u044f 4 \u044d\u0442\u0430\u0436, 8 \u043e\u0447\u043a\u043e\u0432"), -1.0,
+                "an advert with no price at all says so");
+
+            TestKit.Eq(MainForm.PriceWarning("Sekhemas 4div", 4.0), "",
+                "agreeing numbers say nothing");
+            TestKit.Ok(MainForm.PriceWarning("Sekhemas 3div", 4.0).Length > 0,
+                "disagreeing numbers are reported - this is the silent bug he hit");
+            TestKit.Eq(MainForm.PriceWarning("Sekhemas {price}div", 4.0), "",
+                "and a placeholder cannot disagree with itself");
+            TestKit.Eq(MainForm.PriceWarning("Sekhemas 4 floor", 4.0), "",
+                "no price in the advert, nothing to compare");
+        }
+
     }
 }
