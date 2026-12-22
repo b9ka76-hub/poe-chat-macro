@@ -870,8 +870,15 @@ namespace PoeChatMacro
 
     // ------------------------------------------------------------------ tabs
 
+    // Text tabs in the chrome row (docs/REDESIGN.md section 5.1, Mock.cs Chrome()): the active one SemiBold Ink with a
+    // 2 px Ink underline on the bottom edge, the rest Medium Dim, hover Ink. No box, no fill: the strip sits on the
+    // title bar. Each tab is as wide as its caption in the ACTIVE face, so switching never moves a neighbour.
+    // The screenshot harness and the tests reach the private field `items` and TabRect(int) by name: keep both.
     internal sealed class ShadTabs : Control
     {
+        /// <summary>Space between two captions.</summary>
+        public const int Gap = 22;
+
         private readonly string[] items;
         private int selected;
         private int hoverIndex = -1;
@@ -892,62 +899,102 @@ namespace PoeChatMacro
 
         public ShadTabs(params string[] tabs)
         {
-            items = tabs;
+            items = tabs ?? new string[0];
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                      | ControlStyles.UserPaint | ControlStyles.ResizeRedraw
                      | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
-            Font = Theme.FontSmMedium;
-            Height = Theme.ControlHeight + 4;
-            Cursor = Cursors.Hand;
+            Font = Theme.FontHead;
+            Height = Kit.ChromeH;
         }
 
-        private Rectangle TabRect(int i)
+        /// <summary>The strip's natural width: every caption measured in the active face, Gap apart.</summary>
+        public int PreferredWidth
         {
-            int inner = Width - 8;
-            int w = inner / items.Length;
-            return new Rectangle(4 + i * w, 4, w, Height - 8);
+            get
+            {
+                int w = 0;
+                for (int i = 0; i < items.Length; i++) w += (i > 0 ? Gap : 0) + CaptionW(items[i]);
+                return w;
+            }
+        }
+
+        private static int CaptionW(string caption) { return Kit.TextW(caption, Theme.FontHead); }
+
+        /// <summary>Tab index's caption box, full height: what a click hits and what the underline spans.</summary>
+        private Rectangle TabRect(int index)
+        {
+            int x = 0;
+            for (int i = 0; i < items.Length; i++)
+            {
+                int w = CaptionW(items[i]);
+                if (i == index) return new Rectangle(x, 0, w, Height);
+                x += w + Gap;
+            }
+            return Rectangle.Empty;
+        }
+
+        private int HitTest(Point at)
+        {
+            for (int i = 0; i < items.Length; i++)
+                if (TabRect(i).Contains(at)) return i;
+            return -1;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            int idx = -1;
-            for (int i = 0; i < items.Length; i++)
-                if (TabRect(i).Contains(e.Location)) idx = i;
+            int idx = HitTest(e.Location);
+            Cursor = idx >= 0 ? Cursors.Hand : Cursors.Default;
             if (idx != hoverIndex) { hoverIndex = idx; Invalidate(); }
             base.OnMouseMove(e);
         }
 
         protected override void OnMouseLeave(EventArgs e) { hoverIndex = -1; Invalidate(); base.OnMouseLeave(e); }
 
+        // Between and beside the captions the strip is still the title row, and the title row drags the window.
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || HitTest(e.Location) >= 0) return;
+            Form f = FindForm();
+            if (f != null && f.IsHandleCreated) NativeDrag.Begin(f.Handle);
+        }
+
         protected override void OnMouseClick(MouseEventArgs e)
         {
-            for (int i = 0; i < items.Length; i++)
-                if (TabRect(i).Contains(e.Location)) SelectedIndex = i;
+            int idx = HitTest(e.Location);
+            if (idx >= 0) SelectedIndex = idx;
             base.OnMouseClick(e);
+        }
+
+        // WinForms transparency shows the PARENT, never a sibling. The strip is a direct child of the form drawn
+        // over the title bar (another child of the form), so where it overlaps the bar it paints what the bar
+        // paints there: Ground. Anywhere else it stays transparent to its parent.
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (OverTitleBar()) e.Graphics.Clear(Theme.P.Ground);
+            else base.OnPaintBackground(e);
+        }
+
+        private bool OverTitleBar()
+        {
+            if (Parent == null) return false;
+            foreach (Control c in Parent.Controls)
+                if (c is ShadTitleBar && c.Visible && c.Bounds.Contains(Bounds)) return true;
+            return false;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
+            Graphics g = e.Graphics;
             Palette p = Theme.P;
-            Theme.FillRound(e.Graphics, new Rectangle(0, 0, Width, Height), Theme.RadiusLg, p.Muted);
-
+            int bl = BandPaint.Base(g, 0, Height, Theme.FontHead);   // the title's baseline (both 9.5 pt)
             for (int i = 0; i < items.Length; i++)
             {
                 Rectangle r = TabRect(i);
-                Color fore;
-                if (i == selected)
-                {
-                    Theme.FillRound(e.Graphics, r, Theme.RadiusMd, p.Card);
-                    Theme.DrawRound(e.Graphics, r, Theme.RadiusMd, p.Border, Theme.BorderWidth);
-                    fore = p.Foreground;
-                }
-                else
-                {
-                    fore = i == hoverIndex ? p.Foreground : p.MutedForeground;
-                }
-                Theme.DrawText(e.Graphics, items[i], Font, r, fore, true);
+                bool on = i == selected;
+                BandPaint.T(g, items[i], on ? Theme.FontHead : Theme.FontTab, on || i == hoverIndex ? p.Ink : p.Dim, r.X, bl);
+                if (on) BandPaint.Fill(g, r.X, Height - 2, r.Width, 2, p.Ink);
             }
         }
     }
@@ -1327,11 +1374,62 @@ namespace PoeChatMacro
 
     // ----------------------------------------------------------- title bar
 
+    // The chrome row (docs/REDESIGN.md section 5.1, Mock.cs Chrome()): 36 px, the app name at x 16 in 9.5 pt
+    // SemiBold Dim, no accent dot. Right: three 28 px cells - a FREE one (CollapseCell: the shell puts btnLock
+    // there), minimise, close - whose glyphs are 1.3 px Dim strokes, Ink on hover. The tabs are a separate
+    // control (a direct child of the form) drawn over this bar. Dragging the bar moves the window.
     internal sealed class ShadTitleBar : Control
     {
-        private readonly ShadButton close = new ShadButton();
-        private readonly ShadButton min = new ShadButton();
+        /// <summary>One window-button cell: 28 x 28, the glyph drawn as strokes - the body face has no usable "x".</summary>
+        private sealed class WindowButton : Control
+        {
+            private readonly bool isClose;
+            private bool hover;
+
+            public WindowButton(bool close)
+            {
+                isClose = close;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                         | ControlStyles.UserPaint | ControlStyles.ResizeRedraw
+                         | ControlStyles.SupportsTransparentBackColor, true);
+                SetStyle(ControlStyles.Selectable, false);
+                BackColor = Color.Transparent;
+                Size = new Size(Cell, Cell);
+                TabStop = false;
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                Color c = hover ? Theme.P.Ink : Theme.P.Dim;
+                float cx = Width / 2f, cy = Height / 2f;
+                if (isClose)
+                {
+                    BandPaint.Stroke(g, cx - 4, cy - 4, cx + 4, cy + 4, c, 1.3f);
+                    BandPaint.Stroke(g, cx - 4, cy + 4, cx + 4, cy - 4, c, 1.3f);
+                }
+                else
+                {
+                    BandPaint.Stroke(g, cx - 4.5f, cy + 0.5f, cx + 4.5f, cy + 0.5f, c, 1.3f);
+                }
+            }
+        }
+
+        /// <summary>A window-button cell's side.</summary>
+        public const int Cell = 28;
+        /// <summary>From the last cell to the window's right edge.</summary>
+        public const int EdgeR = 8;
+
+        private readonly WindowButton close = new WindowButton(true);
+        private readonly WindowButton min = new WindowButton(false);
         private readonly Form owner;
+        private string note = "";
+
+        /// <summary>Right-aligned just left of the window buttons in 8 pt Fault; "" shows nothing. The shell sets
+        /// "" when elevated and the no-admin warning otherwise. A field: the screenshot harness writes it.</summary>
         public string Subtitle = "";
 
         public ShadTitleBar(Form form)
@@ -1339,60 +1437,87 @@ namespace PoeChatMacro
             owner = form;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                      | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            Height = 44;
-            Font = Theme.FontTitle;
+            Height = Kit.ChromeH;
+            Font = Theme.FontHead;
 
-            min.Variant = ShadVariant.Ghost;
-            min.Text = "–";
-            min.Size = new Size(32, 28);
-            min.Radius = Theme.RadiusSm;
-            min.Click += delegate { owner.WindowState = FormWindowState.Minimized; };
+            min.Click += delegate { if (owner != null) owner.WindowState = FormWindowState.Minimized; };
             Controls.Add(min);
-
-            close.Variant = ShadVariant.Ghost;
-            close.Text = "✕";
-            close.Size = new Size(32, 28);
-            close.Radius = Theme.RadiusSm;
-            close.Click += delegate { owner.Close(); };
+            close.Click += delegate { if (owner != null) owner.Close(); };
             Controls.Add(close);
 
             MouseDown += OnDragStart;
         }
 
+        /// <summary>The free cell left of minimise, in this bar's coordinates: where the shell puts the collapse
+        /// button (btnLock). Its chevron centre is x Width - 78.</summary>
+        public Rectangle CollapseCell
+        {
+            get { return new Rectangle(Width - EdgeR - 3 * Cell, (Height - Cell) / 2, Cell, Cell); }
+        }
+
+        /// <summary>Where the tab strip starts, in this bar's coordinates: 24 px after the app name (section 5.1).
+        /// The shell places the ShadTabs here, sized to its PreferredWidth.</summary>
+        public int TabsLeft
+        {
+            get { return Kit.PadX + Kit.TextW(Text, Theme.FontHead) + 24; }
+        }
+
+        /// <summary>The collapsed window's line where the tabs were (section 7: the last typed line, 8 pt mono Faint).
+        /// The shell sets it while collapsed - the tabs are hidden then - and clears it on expand.</summary>
+        public string Note
+        {
+            get { return note; }
+            set { value = value ?? ""; if (value == note) return; note = value; Invalidate(); }
+        }
+
         private void OnDragStart(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left) return;
+            if (e.Button != MouseButtons.Left || owner == null) return;
             NativeDrag.Begin(owner.Handle);
         }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            close.Location = new Point(Width - 42, (Height - close.Height) / 2);
-            min.Location = new Point(Width - 80, (Height - min.Height) / 2);
+            int top = (Height - Cell) / 2;
+            close.Location = new Point(Width - EdgeR - Cell, top);
+            min.Location = new Point(Width - EdgeR - 2 * Cell, top);
+        }
+
+        // The right edge of a visible tab strip lying on this bar, in bar coordinates; 0 when there is none.
+        private int TabsRight()
+        {
+            if (Parent == null) return 0;
+            int r = 0;
+            foreach (Control c in Parent.Controls)
+                if (c is ShadTabs && c.Visible && c.Bounds.IntersectsWith(Bounds)) r = Math.Max(r, c.Right - Left);
+            return r;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
+            Graphics g = e.Graphics;
             Palette p = Theme.P;
-            e.Graphics.Clear(p.Background);
+            g.Clear(p.Ground);
 
-            var dot = new Rectangle(16, (Height - 8) / 2, 8, 8);
-            using (var b = new SolidBrush(p.Primary)) e.Graphics.FillEllipse(b, dot);
+            int x = Kit.PadX;
+            BandPaint.T(g, Text, Theme.FontHead, p.Dim, x, BandPaint.Base(g, 0, Height, Theme.FontHead));
+            int after = TabsLeft;                          // where the tabs (or the collapsed note) start
+            int limit = CollapseCell.Left - 8;             // nothing runs into the window buttons
 
-            var titleRect = new Rectangle(34, 0, Width - 140, Height);
-            Theme.DrawText(e.Graphics, Text, Font, titleRect, p.Foreground, false);
-
-            if (Subtitle.Length > 0)
+            int subLeft = limit;
+            if (Subtitle != null && Subtitle.Length > 0)
             {
-                int offset = 34 + TextRenderer.MeasureText(Text, Font).Width + 10;
-                var sub = new Rectangle(offset, 0, Math.Max(10, Width - offset - 92), Height);
-                Theme.DrawText(e.Graphics, Subtitle, Theme.FontXs, sub, p.MutedForeground, false);
+                int from = Math.Max(after, TabsRight() + 16);   // never under the tab strip
+                string s = BandPaint.Fit(g, BandPaint.OneLine(Subtitle), Theme.FontSmall, limit - from);
+                int sw = BandPaint.TR(g, s, Theme.FontSmall, p.Fault, limit, BandPaint.Base(g, 0, Height, Theme.FontSmall));
+                if (sw > 0) subLeft = limit - sw - 16;
             }
-
-            using (var pen = new Pen(p.Border, 1))
-                e.Graphics.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+            if (note.Length > 0)
+            {
+                string s = BandPaint.Fit(g, BandPaint.OneLine(note), Theme.FontStamp, subLeft - after);
+                BandPaint.T(g, s, Theme.FontStamp, p.Faint, after, BandPaint.Base(g, 0, Height, Theme.FontStamp));
+            }
         }
     }
 
@@ -1404,8 +1529,10 @@ namespace PoeChatMacro
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
+        /// <summary>Hands the press to Windows as a press on the caption: the window follows the mouse.</summary>
         public static void Begin(IntPtr handle)
         {
+            if (handle == IntPtr.Zero) return;
             ReleaseCapture();
             SendMessage(handle, 0xA1 /* WM_NCLBUTTONDOWN */, 2 /* HTCAPTION */, 0);
         }
