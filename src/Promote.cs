@@ -492,7 +492,7 @@ namespace PoeChatMacro
             if (reasons.Count < 4) reasons.Add(head);
         }
 
-        private static string Head(string note)
+        public static string Head(string note)
         {
             if (string.IsNullOrEmpty(note)) return "";
             int at = note.IndexOf(" (", StringComparison.Ordinal);

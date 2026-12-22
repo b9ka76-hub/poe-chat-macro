@@ -78,6 +78,7 @@ namespace PoeChatMacro
             ProfileIdsDoNotClobberLiveOnes();
             AFailedEditIsTriedAgain();
             ScreenSettingsSurvive();
+            ScreenButtonsWaitForTheGame();
             PartyCounterOnBasic();
             BasicIsBuiltToTheScale();
             TenBuyersAtOnce();
@@ -657,6 +658,64 @@ namespace PoeChatMacro
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -
         // assigning Checked does not - so the suite clicks it the way a hand
         // does, through the protected handler.
+        // ---------------------------------------------------------------
+        // a66cd00. Three buttons have to look at the SCREEN: Calibrate,
+        // Calibrate invites, Hand over the party. Clicking a button makes this
+        // window the foreground one, so each of them must go through
+        // AfterSwitchToGame - wait for the game to come forward - and must
+        // NOT run its work on the spot: run on the spot, Calibrate measures
+        // whatever window is in front (it once measured an editor) or, with
+        // its guard, can never pass at all.
+        //
+        // The wiring lives in the body of BuildAdvanced, which is exactly what
+        // a redesign rewrites. Wire a button straight to its handler again and
+        // this goes red: the work would have run, or refused, immediately.
+        // ---------------------------------------------------------------
+        private static ShadButton FindButton(Control root, string caption)
+        {
+            foreach (Control c in root.Controls)
+            {
+                ShadButton b = c as ShadButton;
+                if (b != null && b.Text == caption) return b;
+                ShadButton deeper = FindButton(c, caption);
+                if (deeper != null) return deeper;
+            }
+            return null;
+        }
+
+        private static void ScreenButtonsWaitForTheGame()
+        {
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+                // A window that cannot exist: whatever is really in front of
+                // the person running the suite, it is not "the game".
+                SetF(f, "wantedTitle", "no-such-window-7f3a91");
+
+                string[] captions = { "Calibrate", "Calibrate invites", "Hand over the party" };
+                string[] says = { "калибровка:", "калибровка приглашений:", "передача лидерства:" };
+                for (int i = 0; i < captions.Length; i++)
+                {
+                    ShadButton b = FindButton(f, captions[i]);
+                    TestKit.Ok(b != null, "the \"" + captions[i] + "\" button exists");
+                    if (b == null) continue;
+
+                    SetF(f, "screenNote", "");
+                    Call(b, "OnClick", EventArgs.Empty);
+                    string note = (string)F(f, "screenNote");
+                    TestKit.Check(note.StartsWith(says[i], StringComparison.Ordinal)
+                                  && note.IndexOf("переключись", StringComparison.Ordinal) >= 0,
+                                  "\"" + captions[i] + "\" waits for the game instead of running at once", note);
+                }
+
+                TestKit.Eq(F(f, "calPresses"), 0, "Calibrate did not measure the window that was in front");
+                TestKit.Eq(F(f, "invCalPresses"), 0, "Calibrate invites did not memorise it either");
+                TestKit.Eq(F(f, "promoteBusy"), false, "and the handover did not start");
+            }
+            finally { if (f != null) f.Dispose(); }
+        }
+
         private static void Click(ShadCheck box)
         {
             MethodInfo mi = typeof(ShadCheck).GetMethod("OnClick",

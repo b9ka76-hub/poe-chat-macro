@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
@@ -42,6 +44,8 @@ namespace PoeChatMacro
             TheRightMenuIsAimedAt();
 
             AnOldProfileReadsAsOff();
+            TheRunnerFieldReachesTheSetting();
+            NoFieldListensToThePanel();
             TheButtonWaitsForTheGame();
             OnBothRealFrames();
         }
@@ -320,6 +324,80 @@ namespace PoeChatMacro
                 TestKit.Ok(!old.PromoteOffsetKnown, "старый профиль: сдвиг меню не выучен");
                 TestKit.Eq(old.PromoteDy, 0, "и ноль в нём не означает выученный ноль");
             }
+        }
+
+        // ---- a field that is typed into has to reach its setting ---------
+        //
+        // ShadInput is a Panel around a real TextBox (Inner). Typing raises
+        // Inner.TextChanged; the panel's own TextChanged never fires, because
+        // its Text property is overridden to pass straight through. 1.14.0
+        // shipped inpRunner hung on the PANEL's event: the account the owner
+        // typed never reached runnerNick, was never saved, and the handover
+        // could only ever answer "no runner". The earlier tests missed it by
+        // setting the field through reflection instead of typing.
+        private static object Field(object o, string name)
+        {
+            FieldInfo fi = o.GetType().GetField(name,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            return fi == null ? null : fi.GetValue(o);
+        }
+
+        private static void TheRunnerFieldReachesTheSetting()
+        {
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+
+                ShadInput runner = Field(f, "inpRunner") as ShadInput;
+                TestKit.Ok(runner != null, "поле бегуна существует");
+                if (runner == null) return;
+                runner.Inner.Text = "Runner#1234";                 // what typing does
+                TestKit.Eq(Field(f, "runnerNick"), "Runner#1234",
+                           "набранный аккаунт бегуна доходит до настройки");
+
+                MethodInfo capture = f.GetType().GetMethod("CaptureSettings",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                Settings snap = (Settings)capture.Invoke(f, null);
+                TestKit.Eq(snap.RunnerNick, "Runner#1234", "и сохраняется в профиль");
+
+                ShadInput key = Field(f, "inpSocialKey") as ShadInput;
+                TestKit.Ok(key != null, "поле клавиши соц. панели существует");
+                if (key == null) return;
+                key.Inner.Text = "o";
+                TestKit.Eq(Field(f, "socialKey"), "o",
+                           "набранная клавиша соц. панели тоже доходит до настройки");
+            }
+            finally { if (f != null) f.Dispose(); }
+        }
+
+        // The whole class of it, on the source: no input may hang its handler
+        // on the panel. Every "inpX.TextChanged +=" without ".Inner" is a
+        // field that silently ignores the keyboard.
+        private static void NoFieldListensToThePanel()
+        {
+            string model = GameEyesTests.ModelPath();
+            string root = model.Length == 0 ? "" : Path.GetDirectoryName(Path.GetFullPath(model));
+            string path = root.Length == 0 ? "" : Path.Combine(Path.Combine(root, "src"), "Program.cs");
+            if (path.Length == 0 || !File.Exists(path))
+            {
+                TestKit.Skip("ни одно поле не слушает панель", "не нашёл src\\Program.cs");
+                return;
+            }
+
+            string[] lines = File.ReadAllLines(path);
+            List<string> bad = new List<string>();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.StartsWith("//", StringComparison.Ordinal)) continue;
+                int at = t.IndexOf(".TextChanged +=", StringComparison.Ordinal);
+                if (at <= 0 || !t.StartsWith("inp", StringComparison.Ordinal)) continue;
+                if (t.IndexOf(".Inner.TextChanged +=", StringComparison.Ordinal) < 0)
+                    bad.Add((i + 1) + ": " + t.Substring(0, at));
+            }
+            TestKit.Check(bad.Count == 0, "ни одно поле ввода не подписано на событие панели",
+                          bad.Count == 0 ? "" : string.Join("; ", bad.ToArray()));
         }
 
         private static void TheButtonWaitsForTheGame()
