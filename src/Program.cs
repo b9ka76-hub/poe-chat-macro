@@ -6021,6 +6021,24 @@ namespace PoeChatMacro
             calPresses++;
             string tag = " #" + calPresses;
 
+            // The game, and nothing else. GreyStrip takes the top-left corner
+            // of the SCREEN, so with another window in front it measures that
+            // window - and on 2026-12-22 it did: a press that reported "row
+            // 264, pitch 57, 3 in the party" had measured Visual Studio Code,
+            // and SetPanel then saved that geometry for the round to count
+            // people by. PollPanel has always checked this; calibration, which
+            // is the one that writes the setting down, never did.
+            if (!StillTheGame())
+            {
+                string wrong = "окно игры не впереди - переключись в "
+                    + WindowTitleWanted() + " и нажми ещё раз" + tag;
+                SayScreen(wrong);
+                LogGameSaid("screen", "calibrate" + tag + " refused: not the game");
+                J(Journal.Calib, "press" + tag + " refused: foreground is \""
+                    + ScreenGrab.ForegroundTitle() + "\", not the game");
+                return;
+            }
+
             int w, h;
             string error;
             byte[] grey = ScreenGrab.GreyStrip(0, 0, ScreenBandW, ScreenBandH,
