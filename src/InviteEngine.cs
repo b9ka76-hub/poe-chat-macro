@@ -135,6 +135,19 @@ namespace PoeChatMacro
             if (age < 0.0) return true;
             return age <= ScreenTrustSeconds;
         }
+
+        // What {party} in a cycle step or the advert types: how many the
+        // party panel shows out of the slots, "3/5", and nothing at all while
+        // the screen is not fresh. Never Arrived: it only counts people the
+        // program invited and saw walk in, and it only grows - nobody leaving
+        // ever takes it down - so it cannot say who is in the party now.
+        public string PartyText(DateTime now)
+        {
+            if (!ScreenFresh(now)) return "";
+            return Seen.ToString(CultureInfo.InvariantCulture) + "/"
+                + _cfg.Slots.ToString(CultureInfo.InvariantCulture);
+        }
+
         public readonly List<string> Queue = new List<string>();
 
         // The record is bounded: an evening of a full party must not turn

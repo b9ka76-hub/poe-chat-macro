@@ -31,6 +31,7 @@ namespace PoeChatMacro
             TheScreenDecides();
             TheScreenOutranksArrivals();
             TheScreenGoingQuietHandsTheJobBack();
+            PartyTextIsTheScreen();
         }
 
         private static Vocabulary Fresh()
@@ -629,6 +630,68 @@ namespace PoeChatMacro
                     t0.AddSeconds(310 + i)), ActionKind.PartyFilled);
             TestKit.Eq(filledAgain, 1,
                 "so the counter ends the new round on its own");
+        }
+
+        // {party} in a cycle step or the advert types how many people the
+        // party panel shows out of the slots - "3/5" - and only while the
+        // screen is the witness (ScreenFresh). Without a fresh reading it
+        // types nothing at all. Never the arrivals: that count only grows -
+        // it never sees anybody leave - so it cannot say who is in the party
+        // now, and a wrong number in the chat is worse than none.
+        private static void PartyTextIsTheScreen()
+        {
+            TestKit.Suite("{party} types what the screen shows");
+
+            Vocabulary v = Vocabulary.Default();
+            DateTime t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+            InviteEngine e = Engine(v, 5);
+            e.NewRound(t0);
+            TestKit.Eq(e.PartyText(t0), "", "before any reading {party} types nothing");
+
+            e.SeeParty(3, t0.AddSeconds(2));
+            TestKit.Eq(e.PartyText(t0.AddSeconds(2)), "3/5",
+                "a fresh reading types what the panel shows out of the slots");
+            TestKit.Eq(e.PartyText(t0.AddSeconds(17)), "3/5",
+                "and still does at exactly fifteen seconds old");
+            TestKit.Eq(e.PartyText(t0.AddSeconds(18)), "",
+                "a second later the screen has gone quiet and it types nothing");
+            // An unreadable frame is not a reading: it types no count and
+            // does not bring the old one back.
+            e.SeeParty(-1, t0.AddSeconds(19));
+            TestKit.Eq(e.PartyText(t0.AddSeconds(19)), "",
+                "an unreadable frame leaves it empty");
+
+            e.SeeParty(5, t0.AddSeconds(20));
+            TestKit.Eq(e.PartyText(t0.AddSeconds(20)), "5/5", "a full panel types 5/5");
+
+            e.NewRound(t0.AddSeconds(30));
+            TestKit.Eq(e.PartyText(t0.AddSeconds(30)), "",
+                "a new round forgets the reading, so it is empty again");
+
+            // The slots are read when the text is typed: the owner's setting
+            // reaches a running engine the way SyncEngineConfig hands it
+            // over, by changing the one config object in place.
+            e.Config.Slots = 4;
+            e.SeeParty(3, t0.AddSeconds(31));
+            TestKit.Eq(e.PartyText(t0.AddSeconds(31)), "3/4",
+                "the slot count is the owner's setting, not a fixed five");
+
+            // Five invited buyers walked in and the screen never spoke.
+            InviteEngine blind = Engine(v, 5);
+            blind.NewRound(t0);
+            string[] who = new string[] { "A", "B", "C", "D", "E" };
+            for (int i = 0; i < who.Length; i++)
+                blind.Feed(ChatLog.Parse("@From " + who[i] + ": +"), t0.AddSeconds(3 + i));
+            for (int i = 0; i < who.Length; i++)
+                blind.Feed(ChatLog.Parse(": " + who[i] + " has joined the area."),
+                    t0.AddSeconds(10 + i));
+            TestKit.Eq(blind.Arrived, 5, "five invited buyers walked in with no screen reading");
+            TestKit.Eq(blind.PartyText(t0.AddSeconds(15)), "",
+                "and {party} still types nothing - never the arrivals count");
+            blind.SeeParty(-1, t0.AddSeconds(16));
+            TestKit.Eq(blind.PartyText(t0.AddSeconds(16)), "",
+                "nor after an unreadable frame");
         }
 
         private static InviteEngine Engine(Vocabulary v, int slots)
