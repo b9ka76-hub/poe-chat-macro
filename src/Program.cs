@@ -1915,8 +1915,9 @@ namespace PoeChatMacro
                 + "После нажатия вопрос удаляется (и твой ответ тоже), остаётся "
                 + "одна строка \"Ответил и позвал ...\", она исчезает через "
                 + "минуту. Если не вышло (пати уже полная, нет окна игры) - "
-                + "строка остаётся, пока сам не уберёшь. Без нажатия вопрос "
-                + "удаляется через 5 минут.\r\n\r\n"
+                + "строка про неудачу придёт с уведомлением и тоже исчезнет "
+                + "через минуту. Без нажатия вопрос удаляется через 5 минут."
+                + "\r\n\r\n"
                 + "Работает только пока макрос запущен и включена галочка про "
                 + "Telegram выше. Пока идёт раунд, бот постоянно слушает чат, "
                 + "поэтому \"Find my chat\" в это время не работает.");
@@ -5698,21 +5699,26 @@ namespace PoeChatMacro
 
         // One line in the bot chat about what just happened. A done line is
         // silent and deletes itself after a minute; a failure is loud and stays.
-        private void PhoneLine(string text, bool temporary, string token, string chat)
+        // Two separate things, and they used to be one flag. "silent" is
+        // whether his phone buzzes: a success should not, a failure should.
+        // "fades" is whether the line is taken away a minute later - and the
+        // owner asked on 2026-12-22 for the failures to go too, after a
+        // handful of them piled up in his chat. His chat stays empty either
+        // way; the journal keeps the record.
+        private void PhoneLine(string text, bool ok, string token, string chat)
         {
             int id;
             string error;
-            if (Tg.Send(token, chat, text, Tg.TimeoutMs, temporary, out id, out error))
+            if (Tg.Send(token, chat, text, Tg.TimeoutMs, ok, out id, out error))
             {
-                J(Journal.Tg, TgDetail(temporary ? "send (done line)" : "send (failure line)", true, ""));
-                if (temporary)
-                    lock (tgLines)
-                    {
-                        TgLine l = new TgLine();
-                        l.Id = id;
-                        l.At = DateTime.UtcNow;
-                        tgLines.Add(l);
-                    }
+                J(Journal.Tg, TgDetail(ok ? "send (done line)" : "send (failure line)", true, ""));
+                lock (tgLines)
+                {
+                    TgLine l = new TgLine();
+                    l.Id = id;
+                    l.At = DateTime.UtcNow;
+                    tgLines.Add(l);
+                }
             }
             else
             {

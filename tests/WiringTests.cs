@@ -323,7 +323,7 @@ namespace PoeChatMacro
                 TestKit.Eq(Call(f, "InboxCount"), 0, "nothing is queued for the game");
                 TestKit.Eq(fake.Count("sendMessage", Uri.EscapeDataString("пати уже полная")), 1,
                     "he is told «пати уже полная»");
-                TestKit.Eq(Lines(f), 0, "and that failure line does not delete itself");
+                TestKit.Eq(Lines(f), 1, "and that failure line fades like the rest - his call, 2026-12-22");
 
                 // The same, through the typed answer: nothing whispered either,
                 // and his own reply is left in the chat.
@@ -334,7 +334,7 @@ namespace PoeChatMacro
                 TestKit.Eq(Call(f, "InboxCount"), 0, "a full party takes no whisper either");
                 TestKit.Eq(fake.Count("deleteMessage", "message_id=77"), 0,
                     "his typed reply stays when it could not be used");
-                TestKit.Eq(Lines(f), 0, "and again the failure stays");
+                TestKit.Eq(Lines(f), 2, "and this one is queued to fade too");
 
                 // No game window: the same promise, in words.
                 SetF(f, "tgTypeProbe", new Func<string>(delegate { return "окно игры не найдено"; }));
@@ -345,7 +345,7 @@ namespace PoeChatMacro
                 TestKit.Eq(e.InvitesSent, 0, "and no slot is spent");
                 TestKit.Eq(fake.Count("sendMessage", Uri.EscapeDataString("окно игры не найдено")), 1,
                     "he is told why");
-                TestKit.Eq(Lines(f), 0, "and that line stays too");
+                TestKit.Eq(Lines(f), 3, "and so is this one: the chat empties itself, the journal keeps the record");
             }
             finally { Tg.Api = was; f.Dispose(); fake.Stop(); }
         }
