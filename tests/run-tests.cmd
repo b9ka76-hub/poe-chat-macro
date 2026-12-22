@@ -21,6 +21,8 @@ rem The overlay's own sources go on a line of their own: the long list above
 rem is edited from two branches at once.
 set NEW=%NEW% "%~dp0..\src\ChatFeed.cs"
 set NEW=%NEW% "%~dp0..\src\Taught.cs"
+rem payment collection (docs/superpowers/specs/2026-12-23-payment-collection-design.md)
+set NEW=%NEW% "%~dp0..\src\Debtors.cs"
 set NEW=%NEW% "%~dp0..\src\OverlayModel.cs"
 set NEW=%NEW% "%~dp0..\src\OverlayWindow.cs" "%~dp0..\src\OverlayShield.cs"
 
@@ -43,6 +45,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs" "%~dp0TelegramTests.cs" "%~dp0PartyPanelTests.cs" ^
   "%~dp0ThemeTests.cs" "%~dp0StencilTests.cs" "%~dp0InviteBackTests.cs" ^
   "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs" ^
+  "%~dp0DebtorsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
   "%~dp0FeedTests.cs" ^
   "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"

@@ -32,6 +32,7 @@ namespace PoeChatMacro
             SeamTests.RunAll();
             ControlsTests.RunAll();
             JournalTests.RunAll();
+            DebtorsTests.RunAll();
             QuestionsTests.RunAll();
             GameEyesTests.RunAll();
             PromoteTests.RunAll();
