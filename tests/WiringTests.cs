@@ -50,6 +50,7 @@ namespace PoeChatMacro
         {
             TestKit.Suite("Wiring");
             PriceIsOneNumber();
+            PartyPlaceholderTypesTheScreenCount();
             CaptureRoundTrip();
             ProfileJson();
             OldProfileDefaults();
@@ -4362,6 +4363,81 @@ namespace PoeChatMacro
                 string.Join("; ", lit.ToArray()));
             TestKit.Walked(all.Count, 60, when + ": the window he sees");
         }
+        // {party} types the party panel's own count, "3/5", while the screen
+        // is still the party's witness, and nothing at all when it is not -
+        // an empty placeholder must leave no literal and no stray space.
+        // Never the arrivals counter: it only grows, so it would advertise
+        // people who have since walked out.
+        private static void PartyPlaceholderTypesTheScreenCount()
+        {
+            TestKit.Suite("{party}: the screen's count, or nothing");
+
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+
+                // Belt and braces, exactly as the inbox suite does it: even if
+                // the sendSink seam failed, the sender waits for a window that
+                // does not exist, so nothing is ever typed into the game.
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = false;
+                ((ShadInput)F(f, "inpSteps")).Inner.Text = "/trade {t} {party}|0";
+
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+
+                Vocabulary v = Vocabulary.Default();
+                InviteConfig cfg = new InviteConfig();
+                cfg.Slots = 5;
+                cfg.Voc = v;
+                InviteEngine e = new InviteEngine(cfg,
+                    delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+                e.NewRound(DateTime.UtcNow);
+                SetF(f, "engine", e);
+
+                // A fresh reading of three on screen out of five slots.
+                e.SeeParty(3, DateTime.UtcNow);
+
+                object c = Call(f, "Snapshot");
+                TestKit.Ok(c != null, "Snapshot built a run config");
+
+                Call(f, "OneStep", c);
+                TestKit.Eq(sent.Count, 1, "the step went out");
+                TestKit.Eq(sent[0], "/trade 1 3/5",
+                    "the line he types carries the screen's count");
+
+                // The advert too: {party} is expanded after {msg}, so a
+                // placeholder inside the message is not left as a literal.
+                MessagePreset[] presets = (MessagePreset[])F(f, "presets");
+                presets[(int)F(f, "activePreset")].Text = "WTS carry {party}";
+                object withAdvert = Call(f, "Snapshot");
+                TestKit.Eq(Call(f, "Expand", "{msg}", withAdvert), "WTS carry 3/5",
+                    "a {party} inside the advert is expanded as well");
+
+                // A reading older than the trust window: the screen has gone
+                // quiet, so the placeholder says nothing - and leaves nothing.
+                e.SeeParty(3, DateTime.UtcNow.AddSeconds(-20));
+                TestKit.Eq(Call(f, "Expand", "/trade {party} ru", c), "/trade ru",
+                    "a stale reading types no number, no literal and no double space");
+
+                // Arrivals alone are not a party count.
+                e.NewRound(DateTime.UtcNow);
+                e.Arrived = 4;
+                TestKit.Eq(Call(f, "Expand", "{party}", c), "",
+                    "the arrivals counter never speaks for {party}");
+
+                // And with no engine at all nothing is typed either.
+                SetF(f, "engine", null);
+                TestKit.Eq(Call(f, "Expand", "{party}", c), "",
+                    "no engine, no number");
+            }
+            finally
+            {
+                if (f != null) f.Dispose();
+            }
+        }
+
         // The price lives in one place or it drifts. Written after the owner
         // said on 2026-12-22 that he charges 4, while the program's field
         // still said 3 and the haggle check believed it.

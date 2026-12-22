@@ -305,12 +305,30 @@ namespace PoeChatMacro
             // the haggle check can no longer drift apart, which is how the
             // program came to treat 3 div as full price while he charged 4.
             t = t.Replace("{price}", PriceText(c.Price));
+            // Also after {msg}, so a {party} written inside the advert is
+            // expanded too. The empty case leaves nothing behind: the
+            // double-space collapse and the Trim below clean the gap up.
+            if (t.IndexOf("{party}", StringComparison.Ordinal) >= 0)
+                t = t.Replace("{party}", PartyNow());
             t = t.Replace("{t}", tradeNum.ToString(CultureInfo.InvariantCulture));
             t = t.Replace("{n}", counter.ToString(CultureInfo.InvariantCulture));
             t = t.Replace("{max}", c.MaxTrade.ToString(CultureInfo.InvariantCulture));
             // An empty {lang} would otherwise leave "/trade 1 " with a trailing space.
             while (t.Contains("  ")) t = t.Replace("  ", " ");
             return t.Trim();
+        }
+
+        // "<seen>/<slots>" while the party panel is still being read, "" when
+        // it is not. UtcNow, because the panel poll stamps its readings with
+        // UtcNow. Expand runs both on the sender thread and on the UI thread
+        // (the Messages preview), so the engine read is taken under the same
+        // lock as its neighbours - and the lock is never held across typing.
+        private string PartyNow()
+        {
+            lock (engineLock)
+            {
+                return engine == null ? "" : engine.PartyText(DateTime.UtcNow);
+            }
         }
 
         private void SendChatLine(string text, RunCfg c)
