@@ -92,6 +92,151 @@ namespace PoeChatMacro
             AMissedStepStopsAndSaysSo();
             ScrollingPagesMeasureTheirOwnContent();
             NothingClipsAtAnyWidth();
+            JournalShapesSurviveTheSummary();
+            PicturesAreCappedAndTheCapSaysSo();
+        }
+
+        // ---------------------------------------------------------------
+        // Task 4 of the journal plan. The call sites write details that
+        // Journal.Summarize PARSES; a site that writes another shape makes its
+        // count read zero with no error anywhere. So the shapes are built by
+        // the same helpers the call sites use, and read back by the real
+        // summary here.
+        private static string Summed(string kind, string detail)
+        {
+            return Journal.Summarize(new string[] { Journal.Line(DateTime.Now, kind, detail) });
+        }
+
+        private static void JournalShapesSurviveTheSummary()
+        {
+            TestKit.Suite("Journal call sites: details the summary can read");
+
+            string gw = Summed(Journal.Decide, MainForm.DecideDetail("QUESTION:PRICE", "gw", false, 1.26, "answer ru"));
+            TestKit.Ok(gw.IndexOf("QUESTION:PRICE: 1") >= 0, "a verdict is counted by its label: " + gw);
+            TestKit.Ok(gw.IndexOf("шлюз: 1") >= 0, "a gateway answer counts as gateway: " + gw);
+            TestKit.Ok(gw.IndexOf("ср. 1.3 с") >= 0, "and its seconds are averaged: " + gw);
+
+            string wl = Summed(Journal.Decide, MainForm.DecideDetail("JUNK", "wl", false, -1.0, "ignore"));
+            TestKit.Ok(wl.IndexOf("словарь: 1") >= 0, "a word-list answer counts as the word list: " + wl);
+            TestKit.Ok(wl.IndexOf("шлюз: 0") >= 0, "and not as the gateway: " + wl);
+
+            string none = MainForm.DecideDetail("JUNK", "gw", false, -1.0, "ignore");
+            TestKit.Ok(none.IndexOf("sec=-1") >= 0, "nothing measured is sec=-1: " + none);
+            TestKit.Ok(Summed(Journal.Decide, none).IndexOf("(ср.") < 0,
+                "and -1 is left out of the average");
+
+            string game = Summed(Journal.Decide, MainForm.DecideDetail("GAME", "-", false, -1.0, "stop"));
+            TestKit.Ok(game.IndexOf("шлюз: 0, словарь: 0") >= 0,
+                "a decision the game made is neither source: " + game);
+
+            string filled = Summed(Journal.Party, MainForm.PartyFilledDetail("42"));
+            TestKit.Ok(filled.IndexOf("Групп собрано: 1 (ср. 42 с)") >= 0, "a filled party: " + filled);
+            string unknown = MainForm.PartyFilledDetail("");
+            TestKit.Ok(Summed(Journal.Party, unknown).IndexOf("Групп собрано: 1") >= 0,
+                "a party filled with no span is still a filled party: " + unknown);
+
+            string agree = Summed(Journal.Screen, MainForm.ScreenDetail(120, 56, 3, 3, 2.0, true));
+            TestKit.Ok(agree.IndexOf("расходился с приходами: 0") >= 0, "agreeing is not counted: " + agree);
+            string differ = MainForm.ScreenDetail(120, 56, 4, 2, 2.0, true);
+            TestKit.Ok(Summed(Journal.Screen, differ).IndexOf("расходился с приходами: 1") >= 0,
+                "disagreeing is counted: " + differ);
+            TestKit.Ok(differ.IndexOf("row=120") >= 0 && differ.IndexOf("pitch=56") >= 0
+                && differ.IndexOf("count=4") >= 0 && differ.IndexOf("arrived=2") >= 0
+                && differ.IndexOf("fresh=yes") >= 0,
+                "and the reading carries row, pitch, count, arrivals and freshness: " + differ);
+
+            string ok = Summed(Journal.Tg, MainForm.TgDetail("edit", true, ""));
+            TestKit.Ok(ok.IndexOf("Сбоев телеграма: 0") >= 0, "a send that went through is not a failure: " + ok);
+            string bad = MainForm.TgDetail("send", false, "timeout");
+            TestKit.Ok(Summed(Journal.Tg, bad).IndexOf("Сбоев телеграма: 1") >= 0,
+                "a send that did not is: " + bad);
+            TestKit.Ok(MainForm.TgDetail("delete", true, "").IndexOf("fail") < 0,
+                "no success line contains the word fail");
+
+            TestKit.Ok(Summed(Journal.Invite, MainForm.InviteDetail(true, "Bob")).IndexOf("Приглашений отправлено: 1, отказов: 0") >= 0,
+                "an invite sent starts with sent");
+            TestKit.Ok(Summed(Journal.Invite, MainForm.InviteDetail(false, "party full")).IndexOf("Приглашений отправлено: 0, отказов: 1") >= 0,
+                "an invite refused starts with refused");
+        }
+
+        private static byte[] Strip(int w, int h)
+        {
+            byte[] g = new byte[w * h];
+            for (int i = 0; i < g.Length; i++) g[i] = (byte)(i % 251);
+            return g;
+        }
+
+        private static void PicturesAreCappedAndTheCapSaysSo()
+        {
+            TestKit.Suite("Pictures: twenty a day, and the refusal is journaled");
+
+            string dir = Path.Combine(Path.GetTempPath(), "poe-shots-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                ShotBudget budget = new ShotBudget();
+                DateTime day = new DateTime(2026, 12, 22, 20, 0, 0);
+                byte[] grey = Strip(160, 90);
+
+                int kept = 0, refused = 0;
+                for (int i = 0; i < 25; i++)
+                {
+                    bool k = MainForm.KeepShotTo(dir, budget, day.AddSeconds(i), "reading disagrees", grey, 160, 90);
+                    if (k) kept++; else refused++;
+                    if (i == 19) TestKit.Eq(kept, 20, "the first twenty are kept");
+                    if (i == 20) TestKit.Ok(!k, "the twenty-first is refused");
+                }
+                TestKit.Eq(kept, 20, "twenty kept in all");
+                TestKit.Eq(refused, 5, "five refused");
+
+                string[] files = Directory.GetFiles(Journal.ShotDir(dir), "shot-2026-12-22-*.png");
+                TestKit.Eq(files.Length, 20, "twenty pictures on disk, named the way ZipShots matches them");
+                TestKit.Ok(new FileInfo(files[0]).Length > 100, "and they are real PNGs, not empty files");
+
+                string[] lines = File.ReadAllLines(Journal.FileFor(dir, day));
+                int shotLines = 0, capLines = 0;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (lines[i].IndexOf(" SHOT    | ") >= 0) shotLines++;
+                    if (lines[i].IndexOf("cap") >= 0 && lines[i].IndexOf("20") >= 0) capLines++;
+                }
+                TestKit.Eq(shotLines, 20, "one SHOT line per kept picture");
+                TestKit.Eq(capLines, 5, "and a line each time the cap bit - never a silent refusal");
+                TestKit.Ok(Journal.Summarize(lines).IndexOf("снимков: 20") >= 0,
+                    "a refusal is not counted as a picture in the summary");
+
+                string err;
+                string zip = Journal.ZipShots(dir, day, out err);
+                TestKit.Ok(zip.Length > 0, "ZipShots finds what KeepShotTo wrote: " + err);
+
+                // The next day starts again from zero.
+                DateTime next = day.AddDays(1);
+                TestKit.Ok(MainForm.KeepShotTo(dir, budget, next, "calibrate", grey, 160, 90),
+                    "the counter resets on a new day");
+                TestKit.Eq(Directory.GetFiles(Journal.ShotDir(dir), "shot-2026-12-23-*.png").Length, 1,
+                    "and the new day's picture carries the new day");
+            }
+            finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
+
+            // A picture that cannot be written is not kept and does not use up
+            // the day's allowance, and nothing is thrown at the watcher.
+            string blocker = Path.Combine(Path.GetTempPath(), "poe-shots-file-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(blocker, "x");
+            try
+            {
+                ShotBudget b = new ShotBudget();
+                DateTime d = new DateTime(2026, 12, 22, 21, 0, 0);
+                bool threw = false, got = true;
+                try { got = MainForm.KeepShotTo(blocker, b, d, "calibrate", Strip(4, 4), 4, 4); }
+                catch (Exception) { threw = true; }
+                TestKit.Ok(!threw, "a folder that cannot be made does not throw");
+                TestKit.Ok(!got, "and says the picture was not kept");
+
+                bool threw2 = false, got2 = true;
+                try { got2 = MainForm.KeepShotTo(blocker, b, d, "calibrate", null, 0, 0); }
+                catch (Exception) { threw2 = true; }
+                TestKit.Ok(!threw2 && !got2, "a missing capture is refused, not thrown");
+            }
+            finally { try { File.Delete(blocker); } catch (Exception) { } }
         }
 
         // Clicking a ShadCheck is the only thing that raises CheckedChanged -

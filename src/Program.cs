@@ -643,6 +643,10 @@ namespace PoeChatMacro
         private volatile bool roundOpen;
         private string screenNote = "";
         private DateTime lastGrab = DateTime.MinValue;
+        // Watcher thread only: when the last readable frame was read, and
+        // whether the last frame was one the journal already said was bad.
+        private DateTime lastReadAt = DateTime.MinValue;
+        private bool screenQuiet;
         // The whole panel fits in the first 160 columns and the first 900 rows
         // at 1080p; grabbing from the screen's own origin keeps the calibrated
         // numbers in screen coordinates, so they mean the same thing wherever
@@ -868,7 +872,15 @@ namespace PoeChatMacro
             clockTimer.Interval = 500;   // half a second, so a whole second never looks skipped
             clockTimer.Tick += delegate { RefreshDecisionPane(); TgPushRound(false); };
 
-            FormClosing += delegate { StopWatcher(null); StopMacro(); };
+            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); StopWatcher(null); StopMacro(); };
+        }
+
+        // Shown, not constructed: the suite builds forms it never shows, and
+        // they must not write "start" lines into a journal.
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            J(Journal.App, "start version=" + Updater.Version);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -2842,6 +2854,7 @@ namespace PoeChatMacro
                 catch (Exception ex)
                 {
                     Post("Watcher stopped: " + ex.Message);
+                    J(Journal.Error, "watcher stopped: " + ex);
                     watcherRunning = false;
                     break;
                 }
@@ -2915,7 +2928,11 @@ namespace PoeChatMacro
                     }
 
                     try { ProcessLine(item.Line, item.At); }
-                    catch (Exception ex) { Post("Reading a whisper failed: " + ex.Message); }
+                    catch (Exception ex)
+                    {
+                        Post("Reading a whisper failed: " + ex.Message);
+                        J(Journal.Error, "reading a whisper failed: " + ex);
+                    }
                     finally
                     {
                         lock (poolLock) { Remove(classifying, item.Line.Name); }
@@ -2969,6 +2986,7 @@ namespace PoeChatMacro
 
             if (parsed.Kind == ChatKind.Whisper && !string.IsNullOrEmpty(parsed.Name))
             {
+                J(Journal.Chat, parsed.Name + ": " + parsed.Text);
                 string[] history;
                 lock (engineLock)
                 {
@@ -2983,7 +3001,7 @@ namespace PoeChatMacro
             }
 
             List<InviteAction> acts;
-            int sent, slots;
+            int sent, slots, arrivedNow, onScreen;
             bool queued;
             lock (engineLock)
             {
@@ -2994,7 +3012,16 @@ namespace PoeChatMacro
                 sent = engine.InvitesSent;
                 slots = engine.Config.Slots;
                 queued = QueueHolds(engine, parsed.Name);
+                arrivedNow = engine.Arrived;
+                onScreen = engine.ScreenFresh(now) ? engine.Seen : -1;
             }
+
+            // Both counts side by side, so a later disagreement can be traced
+            // to the arrival that preceded it.
+            if (parsed.Kind == ChatKind.Joined || parsed.Kind == ChatKind.Left)
+                J(Journal.Party, (parsed.Kind == ChatKind.Joined ? "arrived " : "left ")
+                    + parsed.Name + " arrived=" + arrivedNow + " screen="
+                    + (onScreen >= 0 ? onScreen.ToString(CultureInfo.InvariantCulture) : "none"));
 
             // Composing and storing the line is a string build, a list append
             // and one short file append - no UI, no lock the UI thread holds,
@@ -3002,7 +3029,10 @@ namespace PoeChatMacro
             if (parsed.Kind == ChatKind.Whisper)
                 LogDecision(parsed, acts, sent, slots, queued, read);
             else if (parsed.Kind == ChatKind.PartyFull && acts.Count > 0)
+            {
                 LogGameSaid("party full", "stop - the game refused an invite");
+                J(Journal.Invite, InviteDetail(false, "the game said the party is full"));
+            }
 
             for (int k = 0; k < acts.Count; k++) ApplyInviteAction(acts[k]);
         }
@@ -3037,6 +3067,166 @@ namespace PoeChatMacro
             {
                 return System.IO.Path.Combine(
                     System.IO.Path.GetDirectoryName(Application.ExecutablePath), "logs");
+            }
+        }
+
+        // ---- the journal --------------------------------------------------
+        //
+        // One line per thing seen or done, in logs\journal-YYYY-MM-DD.txt (see
+        // Journal.cs). Called from the UI thread, the watcher, the classifier
+        // pool and the Telegram threads alike, so it touches no control and no
+        // clipboard - only a file - and it can not throw: a journal that took
+        // the watcher down would cost the owner the whole session's log.
+        // Neither secret may reach it, not even a piece of one.
+        private void J(string kind, string detail)
+        {
+            try
+            {
+                string text = detail == null ? "" : detail;
+                text = Scrub(text, tgToken);
+                text = Scrub(text, apiKey);
+                Journal.Append(DecisionLogDir, DateTime.Now, kind, text);
+            }
+            catch (Exception) { }
+        }
+
+        private static string Scrub(string text, string secret)
+        {
+            if (string.IsNullOrEmpty(secret) || secret.Length < 8) return text;
+            return text.Replace(secret, "***");
+        }
+
+        // The detail shapes below are READ BACK by Journal.Summarize. A call site
+        // that wrote another shape would make its count read zero with no error
+        // anywhere, so every shape lives here, once, and the suite feeds each
+        // one through the real summary.
+        internal static string DecideDetail(string label, string src, bool failed,
+                                            double sec, string action)
+        {
+            string l = string.IsNullOrEmpty(label) ? "?" : label.Replace(' ', '_');
+            return "verdict=" + l
+                + " src=" + src
+                + " sec=" + (sec >= 0 ? sec.ToString("0.0", CultureInfo.InvariantCulture) : "-1")
+                + (failed ? " failed=yes" : "")
+                + " action=" + (action ?? "");
+        }
+
+        internal static string PartyFilledDetail(string span)
+        {
+            int n;
+            if (!string.IsNullOrEmpty(span)
+                && int.TryParse(span, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n >= 0)
+                return "filled sec=" + n.ToString(CultureInfo.InvariantCulture);
+            return "filled sec=-1";
+        }
+
+        // The disagreement that was reported twice: the screen says one number,
+        // the people who walked into the zone say another.
+        internal static bool Disagrees(int count, int arrived)
+        {
+            return count != arrived;
+        }
+
+        internal static string ScreenDetail(int row, int pitch, int count, int arrived,
+                                            double sinceLastSec, bool fresh)
+        {
+            return "row=" + row.ToString(CultureInfo.InvariantCulture)
+                + " pitch=" + pitch.ToString(CultureInfo.InvariantCulture)
+                + " count=" + count.ToString(CultureInfo.InvariantCulture)
+                + " arrived=" + arrived.ToString(CultureInfo.InvariantCulture)
+                + " since_last=" + (sinceLastSec >= 0
+                    ? sinceLastSec.ToString("0.0", CultureInfo.InvariantCulture) + "s" : "none")
+                + " fresh=" + (fresh ? "yes" : "no")
+                + (Disagrees(count, arrived) ? " disagree" : " agree");
+        }
+
+        // "fail" appears in the detail only when it did not go through.
+        internal static string TgDetail(string what, bool ok, string error)
+        {
+            return ok ? what + " ok" : what + " failed: " + (error ?? "");
+        }
+
+        internal static string InviteDetail(bool sent, string who)
+        {
+            return sent ? "sent " + (who ?? "") : "refused: " + (who ?? "");
+        }
+
+        // ---- the pictures -------------------------------------------------
+        //
+        // A number in a log cannot settle whether the panel was read right; the
+        // strip can. Kept on every Калибровать press and on a reading that
+        // disagrees with the arrivals - twenty a day, and the refusal is
+        // journaled, because a silent cap reads as "nothing went wrong".
+        private readonly ShotBudget shotBudget = new ShotBudget();
+
+        private bool KeepShot(string why, byte[] grey, int w, int h)
+        {
+            return KeepShotTo(DecisionLogDir, shotBudget, DateTime.Now, why, grey, w, h);
+        }
+
+        // Static and given its folder so the suite can drive it. Never throws:
+        // the watcher calls it.
+        internal static bool KeepShotTo(string dir, ShotBudget budget, DateTime when,
+                                        string why, byte[] grey, int w, int h)
+        {
+            try
+            {
+                if (grey == null || w <= 0 || h <= 0 || grey.Length < w * h)
+                {
+                    Journal.Append(dir, when, Journal.Error, "shot not kept (" + why + "): no capture");
+                    return false;
+                }
+                if (!budget.TryTake(when))
+                {
+                    Journal.Append(dir, when, Journal.App,
+                        "shot refused (" + why + "): daily cap of " + ShotBudget.PerDay + " reached");
+                    return false;
+                }
+
+                string name = Journal.ShotName(when);
+                try
+                {
+                    string shots = Journal.ShotDir(dir);
+                    Directory.CreateDirectory(shots);
+                    WriteGreyPng(System.IO.Path.Combine(shots, name), grey, w, h);
+                }
+                catch (Exception ex)
+                {
+                    budget.GiveBack(when);
+                    Journal.Append(dir, when, Journal.Error,
+                        "shot not written (" + why + "): " + ex.Message);
+                    return false;
+                }
+                Journal.Append(dir, when, Journal.Shot, name + " " + why);
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static void WriteGreyPng(string path, byte[] grey, int w, int h)
+        {
+            using (Bitmap bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+            {
+                System.Drawing.Imaging.BitmapData d = bmp.LockBits(new Rectangle(0, 0, w, h),
+                    System.Drawing.Imaging.ImageLockMode.WriteOnly,
+                    System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                try
+                {
+                    byte[] row = new byte[d.Stride];
+                    for (int y = 0; y < h; y++)
+                    {
+                        for (int x = 0; x < w; x++)
+                        {
+                            byte v = grey[y * w + x];
+                            row[x * 3] = v;
+                            row[x * 3 + 1] = v;
+                            row[x * 3 + 2] = v;
+                        }
+                        Marshal.Copy(row, 0, new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), d.Stride);
+                    }
+                }
+                finally { bmp.UnlockBits(d); }
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
             }
         }
 
@@ -3086,6 +3276,13 @@ namespace PoeChatMacro
             string rendered = decisions.Add(when, -1.0, false, false,
                 "GAME", "", what, action);
             DecisionLog.Append(DecisionLogDir, when, rendered);
+
+            // Telegram has its own line with its own outcome (TG), and the
+            // invite-back feature is invites; everything else here is a
+            // decision the game or the screen made.
+            if (what == "telegram") { }
+            else if (what == "invite-back") J(Journal.Invite, "back: " + action);
+            else J(Journal.Decide, DecideDetail("GAME", "-", false, -1.0, what + ": " + action));
             // The watcher refreshes the panes once per batch of lines anyway.
         }
 
@@ -3106,6 +3303,10 @@ namespace PoeChatMacro
 
             // A folder that cannot be written is not a reason to stop inviting.
             DecisionLog.Append(DecisionLogDir, when, rendered);
+
+            J(Journal.Decide, DecideDetail(
+                DecisionLog.LabelText(read.Verdict.Label, read.Verdict.Topic),
+                read.Gateway ? "gw" : "wl", read.Failed, read.TookSec, what));
         }
 
         private const int EM_LINESCROLL = 0x00B6;
@@ -3459,6 +3660,7 @@ namespace PoeChatMacro
             }
             catch (Exception ex)
             {
+                J(Journal.Error, "macro failed: " + ex);
                 PostStop("Macro failed: " + ex.Message);
             }
         }
@@ -3765,6 +3967,7 @@ namespace PoeChatMacro
             }
             catch (Exception ex)
             {
+                J(Journal.Error, "could not save profile: " + ex.Message);
                 UpdateStatus("Could not save profile: " + ex.Message);
             }
         }
@@ -3777,7 +3980,12 @@ namespace PoeChatMacro
 
             Settings s;
             try { s = ProfileStore.Load(name); }
-            catch (Exception ex) { UpdateStatus("Profile unreadable: " + ex.Message); return; }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "profile unreadable: " + ex.Message);
+                UpdateStatus("Profile unreadable: " + ex.Message);
+                return;
+            }
             if (s == null) { UpdateStatus("Profile \"" + name + "\" not found."); return; }
 
             StopMacro("Загружаю профиль");
@@ -3819,6 +4027,7 @@ namespace PoeChatMacro
             }
             catch (Exception ex)
             {
+                J(Journal.Error, "could not delete profile: " + ex.Message);
                 UpdateStatus("Could not delete profile: " + ex.Message);
             }
         }
@@ -4433,18 +4642,22 @@ namespace PoeChatMacro
             switch (a.Kind)
             {
                 case ActionKind.Invite:
+                    J(Journal.Invite, InviteDetail(true, a.Name));
                     PostChatLine(a.Text);
                     break;
                 case ActionKind.Say:
+                    J(Journal.Say, a.Name + ": " + a.Text);
                     PostChatLine("@" + a.Name + " " + a.Text);
                     break;
                 case ActionKind.ResumeCycle:
                     PostResume(a.Text);
                     break;
                 case ActionKind.PartyFilled:
+                    J(Journal.Party, PartyFilledDetail(a.Text));
                     AnnouncePartyFull(a.Text);
                     break;
                 case ActionKind.StopCycle:
+                    J(Journal.Cycle, "stop asked: " + a.Text);
                     stopReason = a.Text;
                     stopPending = true;
                     // Nothing is going to drain the inbox if the cycle is not
@@ -4492,17 +4705,25 @@ namespace PoeChatMacro
                         // makes three messages.
                         string gone;
                         if (!Tg.Delete(token, chat, id, Tg.TimeoutMs, out gone) && !Tg.Gone(gone))
+                        {
                             LogGameSaid("telegram", "stale push, delete failed: " + gone);
+                            J(Journal.Tg, TgDetail("delete (stale push)", false, gone));
+                        }
+                        else J(Journal.Tg, TgDetail("delete (stale push)", true, ""));
                     }
                     else
                     {
                         // Kept so the next round can take it away again.
                         KeepTgId(false, id);
                         LogGameSaid("telegram", "sent: " + text);
+                        J(Journal.Tg, TgDetail("send (party full)", true, ""));
                     }
                 }
                 else
+                {
                     LogGameSaid("telegram", "NOT sent: " + error);
+                    J(Journal.Tg, TgDetail("send (party full)", false, error));
+                }
                 PostInviteRefresh();
             });
             t.IsBackground = true;
@@ -4608,8 +4829,11 @@ namespace PoeChatMacro
                         {
                             // Leave tgShown alone: the next tick tries again.
                             LogGameSaid("telegram", "edit failed: " + error);
+                            J(Journal.Tg, TgDetail("edit", false, error));
                             return;
                         }
+                        if (done) J(Journal.Tg, TgDetail("edit", true, ""));
+                        else J(Journal.Tg, "edit: the message is gone, sending a new one");
                         // Gone: he deleted it by hand, or it aged out - start a new one.
                     }
 
@@ -4623,10 +4847,12 @@ namespace PoeChatMacro
                             created = fresh;
                             KeepTgId(true, fresh);
                             done = true;
+                            J(Journal.Tg, TgDetail("send (round message)", true, ""));
                         }
                         else
                         {
                             LogGameSaid("telegram", "NOT sent: " + error);
+                            J(Journal.Tg, TgDetail("send (round message)", false, error));
                             return;
                         }
                     }
@@ -4664,7 +4890,7 @@ namespace PoeChatMacro
         private void SaveQuietly()
         {
             try { CaptureSettings().Save(); }
-            catch (Exception) { }
+            catch (Exception ex) { J(Journal.Error, "settings not saved: " + ex.Message); }
         }
 
         // A new round: the full-party push from the last one goes away, and the
@@ -4689,7 +4915,11 @@ namespace PoeChatMacro
                 {
                     string error;
                     if (!Tg.Delete(token, chat, old, Tg.TimeoutMs, out error) && !Tg.Gone(error))
+                    {
                         LogGameSaid("telegram", "delete failed: " + error);
+                        J(Journal.Tg, TgDetail("delete (last round's push)", false, error));
+                    }
+                    else J(Journal.Tg, TgDetail("delete (last round's push)", true, ""));
                 });
                 t.IsBackground = true;
                 t.Start();
@@ -4739,6 +4969,7 @@ namespace PoeChatMacro
                 string error;
                 if (!Tg.FindChat(token, Tg.TimeoutMs, out error))
                 {
+                    J(Journal.Tg, TgDetail("find chat", false, error));
                     SayTg("Telegram: не нашёл - " + error);
                     return;
                 }
@@ -4746,9 +4977,11 @@ namespace PoeChatMacro
                 if (!Tg.Send(token, chat, "PoE Chat Macro на связи. Напишу, когда пати соберётся.",
                         Tg.TimeoutMs, out error))
                 {
+                    J(Journal.Tg, TgDetail("send (test message)", false, error));
                     SayTg("Telegram: чат " + chat + ", но сообщение не ушло - " + error);
                     return;
                 }
+                J(Journal.Tg, TgDetail("send (test message)", true, ""));
                 try
                 {
                     BeginInvoke((MethodInvoker)delegate
@@ -4841,13 +5074,21 @@ namespace PoeChatMacro
             if (grey == null)
             {
                 SayScreen("экран не читается: " + error);
+                if (!screenQuiet) J(Journal.Screen, "capture failed: " + error);
+                screenQuiet = true;
                 return;
             }
 
             bool readable;
-            int count = PartyPanel.Count(grey, w, h, PanelNow(), PanelRows, out readable);
+            PanelShape shape = PanelNow();
+            int count = PartyPanel.Count(grey, w, h, shape, PanelRows, out readable);
             if (!readable)
             {
+                // Said once per stretch of bad frames, not every two seconds.
+                if (!screenQuiet)
+                    J(Journal.Screen, "unreadable frame, the last count is kept (row="
+                        + shape.Y0 + " pitch=" + shape.Pitch + ")");
+                screenQuiet = true;
                 // A black capture (exclusive fullscreen) or a window covering
                 // the panel. Keep the last count rather than believe a wrong
                 // one - saying "nobody is in the party" here would restart a
@@ -4855,15 +5096,33 @@ namespace PoeChatMacro
                 return;
             }
 
+            screenQuiet = false;
+            double sinceLast = lastReadAt == DateTime.MinValue
+                ? -1.0 : (now - lastReadAt).TotalSeconds;
+            lastReadAt = now;
+
             if (count == screenSeen) return;
             screenSeen = count;
 
             List<InviteAction> acts;
+            int arrived;
+            bool fresh;
             lock (engineLock)
             {
                 if (engine == null) return;
                 acts = engine.SeeParty(count, now);
+                arrived = engine.Arrived;
+                fresh = engine.ScreenFresh(now);
             }
+
+            // Every change of the count, with what it was compared with and
+            // whether the engine took it as the party's witness. When it
+            // disagrees with the arrivals the strip itself is kept: a number
+            // cannot say which of the two was wrong, the picture can.
+            J(Journal.Screen, ScreenDetail(shape.Y0, shape.Pitch, count, arrived, sinceLast, fresh));
+            if (Disagrees(count, arrived))
+                KeepShot("screen " + count + " vs arrived " + arrived, grey, w, h);
+
             if (acts.Count > 0)
                 LogGameSaid("screen", count + " in the party");
             for (int i = 0; i < acts.Count; i++) ApplyInviteAction(acts[i]);
@@ -4892,13 +5151,18 @@ namespace PoeChatMacro
                 string dead = "не вышло снять экран: " + error + tag;
                 SayScreen(dead);
                 LogGameSaid("screen", "calibrate" + tag + ": " + dead);
+                J(Journal.Calib, "press" + tag + " no capture: " + error);
                 return;
             }
 
             string seen = PartyPanel.Describe(grey, w, h);
             PanelShape got = PartyPanel.Calibrate(grey, w, h, out error);
+            // Every press keeps its strip, whatever came of it: a calibration
+            // that locked onto scenery is only provable from the picture.
+            KeepShot("calibrate" + tag, grey, w, h);
             if (got.Pitch <= 0)
             {
+                J(Journal.Calib, "press" + tag + " refused: " + error + " | " + seen);
                 string refused = error + tag + " | " + seen;
                 SayScreen(refused);
                 // Into the decision feed as well, so it survives the next press
@@ -4910,6 +5174,10 @@ namespace PoeChatMacro
             SetPanel(got);
             bool readable;
             int count = PartyPanel.Count(grey, w, h, got, PanelRows, out readable);
+            J(Journal.Calib, "press" + tag + " settled: row=" + got.Y0 + " pitch=" + got.Pitch
+                + " x=" + got.X0 + ".." + got.X1 + " edge=" + got.Edge
+                + " count=" + (readable ? count.ToString(CultureInfo.InvariantCulture) : "?")
+                + " | " + seen);
             SayScreen("готово: строка " + got.Y0 + ", шаг " + got.Pitch
                 + ", сейчас в пати " + (readable ? count.ToString() : "?")
                 + tag + " | " + seen);
@@ -5171,6 +5439,7 @@ namespace PoeChatMacro
             catch (Exception ex)
             {
                 // The watcher thread must survive anything that happens here.
+                J(Journal.Error, "invite-back sequence failed: " + ex);
                 SayInviteBack("сорвалось: " + ex.Message);
             }
             finally
@@ -5347,6 +5616,7 @@ namespace PoeChatMacro
         {
             stopPending = false;
             stopReason = "";
+            J(Journal.Cycle, "resume: " + why);
             UpdateStatus("Running again - " + why);
             if (!workerRunning) LaunchWorker(false);
         }
@@ -5439,6 +5709,7 @@ namespace PoeChatMacro
             }
             catch (Exception ex)
             {
+                J(Journal.Error, "send failed: " + ex);
                 PostStop("Send failed: " + ex.Message);
             }
         }
@@ -5492,6 +5763,7 @@ namespace PoeChatMacro
             stopPending = false;
             stopReason = "";
             lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
+            J(Journal.Cycle, "start");
             // Without this the second round never hears from the screen at
             // all: the poll reports only when the count CHANGES, so starting
             // a round with the same five people still in the party reads 5,
@@ -5539,6 +5811,7 @@ namespace PoeChatMacro
         {
             workerRunning = false;
             running = false;
+            J(Journal.Cycle, "stop: " + (string.IsNullOrEmpty(reason) ? "Stopped." : reason));
             // Freeze the run clock where it stands, then redraw once and let the
             // ticker go: a frozen number needs no timer behind it.
             lock (engineLock) { if (engine != null) engine.StopRound(DateTime.UtcNow); }
@@ -5719,7 +5992,44 @@ namespace PoeChatMacro
             }
             catch (Exception ex)
             {
+                J(Journal.Error, "settings not saved: " + ex.Message);
                 UpdateStatus("Не удалось сохранить настройки: " + ex.Message);
+            }
+        }
+    }
+
+    // The day's picture allowance. A bad evening must not fill the owner's disk,
+    // so a day keeps twenty; the counter starts again when the date changes.
+    internal sealed class ShotBudget
+    {
+        public const int PerDay = 20;
+        private readonly object gate = new object();
+        private string day = "";
+        private int kept;
+
+        private static string DayOf(DateTime when)
+        {
+            return when.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        public bool TryTake(DateTime when)
+        {
+            lock (gate)
+            {
+                string d = DayOf(when);
+                if (d != day) { day = d; kept = 0; }
+                if (kept >= PerDay) return false;
+                kept++;
+                return true;
+            }
+        }
+
+        // A picture that could not be written did not use up the allowance.
+        public void GiveBack(DateTime when)
+        {
+            lock (gate)
+            {
+                if (DayOf(when) == day && kept > 0) kept--;
             }
         }
     }
