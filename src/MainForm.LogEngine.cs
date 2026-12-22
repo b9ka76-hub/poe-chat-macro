@@ -1058,7 +1058,12 @@ namespace PoeChatMacro
                 ? -1.0 : (now - lastReadAt).TotalSeconds;
             lastReadAt = now;
 
-            if (count == screenSeen) return;
+            // The engine hears every readable frame, changed or not: that is
+            // what keeps the screen the party's witness while nobody joins or
+            // leaves. An unchanged reading asks it for nothing, so only the
+            // freshness moves. The journal and the kept picture are still for
+            // a CHANGED count - a line every two seconds would bury the rest.
+            bool same = count == screenSeen;
             screenSeen = count;
 
             List<InviteAction> acts;
@@ -1076,9 +1081,12 @@ namespace PoeChatMacro
             // whether the engine took it as the party's witness. When it
             // disagrees with the arrivals the strip itself is kept: a number
             // cannot say which of the two was wrong, the picture can.
-            J(Journal.Screen, ScreenDetail(shape.Y0, shape.Pitch, count, arrived, sinceLast, fresh));
-            if (Disagrees(count, arrived))
-                KeepShot("screen " + count + " vs arrived " + arrived, grey, w, h);
+            if (!same)
+            {
+                J(Journal.Screen, ScreenDetail(shape.Y0, shape.Pitch, count, arrived, sinceLast, fresh));
+                if (Disagrees(count, arrived))
+                    KeepShot("screen " + count + " vs arrived " + arrived, grey, w, h);
+            }
 
             if (acts.Count > 0)
                 LogGameSaid("screen", count + " in the party");

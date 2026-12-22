@@ -21,6 +21,7 @@ namespace PoeChatMacro
             TheGateHoldsEveryWayRound();
             AnInviteBackIsAnArrival();
             AnInviteBackFillsTheParty();
+            TheReadingPathTellsTheEngine();
         }
 
         // 0 is the left edge, the last pixel is the right edge, and the
@@ -313,6 +314,54 @@ namespace PoeChatMacro
             TestKit.Eq(r.Arrived, 0, "NewRound forgets who was invited back");
             TestKit.Eq(Acts(r, "@From Zorvan: +", t1.AddSeconds(6), ActionKind.Invite), 1,
                 "and his '+' is invited like anybody's");
+        }
+
+        // The engine only learns about an invite-back if the reading path
+        // tells it. The typed "/invite <name>" goes out from
+        // PollInvitesByReading, and the name has to reach the engine before
+        // that line is queued - both run on the watcher thread, so the join
+        // cannot overtake the hand-over.
+        public static void TheReadingPathTellsTheEngine()
+        {
+            TestKit.Suite("InviteBack: the reading path tells the engine");
+
+            string src = TestKit.FormSource();
+            if (src == null) { TestKit.Skip("the form's source", "no source tree beside the tests"); return; }
+            string poll = Body(src, "private bool PollInvitesByReading(");
+            TestKit.Ok(poll != null, "PollInvitesByReading is in the form's source");
+            if (poll == null) return;
+
+            int told = poll.IndexOf("engine.InvitedBack(name)", StringComparison.Ordinal);
+            int typed = poll.IndexOf("PostChatLine(", StringComparison.Ordinal);
+            TestKit.Ok(told >= 0, "the name reaches the engine");
+            TestKit.Ok(typed >= 0, "and the invite is still typed");
+            TestKit.Ok(told >= 0 && typed >= 0 && told < typed,
+                "the engine is told before the line is queued");
+
+            int guarded = poll.IndexOf("lock (engineLock)", StringComparison.Ordinal);
+            TestKit.Ok(guarded >= 0 && guarded < told,
+                "and it is told under the engine's lock");
+        }
+
+        // The text of one method body, from its signature to the brace that
+        // closes it.
+        private static string Body(string src, string signature)
+        {
+            int at = src.IndexOf(signature, StringComparison.Ordinal);
+            if (at < 0) return null;
+            int open = src.IndexOf('{', at);
+            if (open < 0) return null;
+            int depth = 0;
+            for (int i = open; i < src.Length; i++)
+            {
+                if (src[i] == '{') depth++;
+                else if (src[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0) return src.Substring(open, i - open + 1);
+                }
+            }
+            return null;
         }
 
         // A round of this many slots, started at `start`, deciding by the

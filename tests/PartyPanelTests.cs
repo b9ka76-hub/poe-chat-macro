@@ -33,6 +33,7 @@ namespace PoeChatMacro
             FourManBothZones();
             DesktopIsNotAParty();
             TheSameReadingIsNotNews();
+            ThePollerHandsEveryReadingOver();
         }
 
         // The four frames that decided the rule, all measured off the owner's
@@ -813,6 +814,62 @@ namespace PoeChatMacro
             TestKit.Eq(Kinds(first, ActionKind.StopCycle), 1,
                 "the first five of a new round stops the spam");
             TestKit.Ok(e.PartyFull, "and the new round is full");
+        }
+
+        // The engine half above only helps if the poller actually hands it
+        // every frame. PollPanel used to leave before the engine call when the
+        // count had not moved, so a party that nobody joins or leaves stopped
+        // refreshing the screen's timestamp: fifteen seconds after the last
+        // CHANGE the screen was no longer the party's witness although it was
+        // being read every two seconds. The journal still writes on a change
+        // only - a line every two seconds would bury everything else.
+        private static void ThePollerHandsEveryReadingOver()
+        {
+            TestKit.Suite("Party: the poller hands over every reading");
+
+            string src = TestKit.FormSource();
+            if (src == null) { TestKit.Skip("the form's source", "no source tree beside the tests"); return; }
+            string poll = Body(src, "private void PollPanel(");
+            TestKit.Ok(poll != null, "PollPanel is in the form's source");
+            if (poll == null) return;
+
+            TestKit.Ok(poll.IndexOf("if (count == screenSeen) return;", StringComparison.Ordinal) < 0,
+                "the poller no longer leaves before the engine on an unchanged count");
+            TestKit.Ok(poll.IndexOf("count == screenSeen", StringComparison.Ordinal) >= 0,
+                "it still knows whether the count changed");
+            TestKit.Ok(poll.IndexOf("engine.SeeParty(count, now, runOn)", StringComparison.Ordinal) >= 0,
+                "and still tells the engine what it read");
+
+            int same = poll.IndexOf("count == screenSeen", StringComparison.Ordinal);
+            int see = poll.IndexOf("engine.SeeParty(count, now, runOn)", StringComparison.Ordinal);
+            int journal = poll.IndexOf("J(Journal.Screen, ScreenDetail(", StringComparison.Ordinal);
+            TestKit.Ok(same < see, "the change is worked out before the engine is told");
+            TestKit.Ok(journal > see, "and the journal line comes after the engine call");
+            TestKit.Ok(poll.IndexOf("if (!same)", StringComparison.Ordinal) >= 0
+                && poll.IndexOf("if (!same)", StringComparison.Ordinal) < journal,
+                "the journal and the kept picture are guarded by the change");
+        }
+
+        // The text of one method body, from its signature to the brace that
+        // closes it. No method of the form nests a type, so brace counting is
+        // enough here.
+        private static string Body(string src, string signature)
+        {
+            int at = src.IndexOf(signature, StringComparison.Ordinal);
+            if (at < 0) return null;
+            int open = src.IndexOf('{', at);
+            if (open < 0) return null;
+            int depth = 0;
+            for (int i = open; i < src.Length; i++)
+            {
+                if (src[i] == '{') depth++;
+                else if (src[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0) return src.Substring(open, i - open + 1);
+                }
+            }
+            return null;
         }
 
         private static int Kinds(List<InviteAction> acts, ActionKind kind)
