@@ -417,6 +417,29 @@ namespace PoeChatMacro
         }
     }
 
+    // Why the word list decided what it did: the branch of Core that won, the
+    // list it read (named as the vocabulary editor names it, or the topic id)
+    // and the entry that matched ("" when the branch has no entry).
+    internal struct WhyWords
+    {
+        public Verdict Verdict;
+        public string Rule;
+        public string List;
+        public string Entry;
+        // True when the verdict came from the message read together with the
+        // person's earlier ones, so the entry may sit in an earlier message.
+        public bool UsedHistory;
+
+        public WhyWords(Verdict verdict, string rule, string list, string entry)
+        {
+            Verdict = verdict;
+            Rule = rule;
+            List = list == null ? "" : list;
+            Entry = entry == null ? "" : entry;
+            UsedHistory = false;
+        }
+    }
+
     // Offline, deterministic classification over the phrases measured in
     // samples/seller-hansken.txt. Ordered rules, first match wins:
     // thanks, junk, haggle, question, buy. Anything unmatched is Junk, so
@@ -476,10 +499,17 @@ namespace PoeChatMacro
         // context can turn silence into an action, never the other way round.
         public static Verdict ByWords(Vocabulary voc, string[] history, string text)
         {
+            return Explain(voc, history, text).Verdict;
+        }
+
+        // ByWords with its reason. ByWords IS this function, so the reason
+        // shown to the owner can never disagree with the verdict acted on.
+        public static WhyWords Explain(Vocabulary voc, string[] history, string text)
+        {
             if (voc == null) voc = Active;
-            Verdict v = Core(voc, text);
+            WhyWords v = Core(voc, text);
             if (history == null || history.Length == 0) return v;
-            if (v.Label != ChatLabel.Junk) return v;
+            if (v.Verdict.Label != ChatLabel.Junk) return v;
             if (MatchedJunk(voc, text)) return v;
 
             StringBuilder sb = new StringBuilder();
@@ -491,8 +521,10 @@ namespace PoeChatMacro
             if (sb.Length == 0) return v;
             sb.Append(text == null ? "" : text);
 
-            Verdict joined = Core(voc, sb.ToString());
-            return joined.Label == ChatLabel.Junk ? v : joined;
+            WhyWords joined = Core(voc, sb.ToString());
+            if (joined.Verdict.Label == ChatLabel.Junk) return v;
+            joined.UsedHistory = true;
+            return joined;
         }
 
         // True when the message earned its Junk label, rather than falling
@@ -503,43 +535,85 @@ namespace PoeChatMacro
             return HasAnyPart(low, voc.JunkParts) || HasAnyPart(low, voc.ItemParts);
         }
 
-        private static Verdict Core(Vocabulary voc, string text)
+        // The list names the vocabulary editor shows, so an explanation points
+        // at the very list he would open to change it. The weak words have no
+        // editor list: they are built in on purpose (see WeakBuyWords).
+        public const string ListBuy = "Buy";
+        public const string ListBuyWords = "Buy - whole words";
+        public const string ListJunk = "Junk";
+        public const string ListThanks = "Thanks";
+        public const string ListThanksWords = "Thanks - whole words";
+        public const string ListSelling = "Selling to me";
+        public const string ListWeak = "Weak yes (built in)";
+
+        // The rules in the order they are tried. First match wins; the order
+        // IS the specification and the tests pin it.
+        private static WhyWords Core(Vocabulary voc, string text)
         {
             string t = text == null ? "" : text.Trim();
             string low = t.ToLowerInvariant();
             List<string> words = Words(low);
+            string hit;
 
-            if (HasAnyPart(low, voc.ThanksParts) || HasAnyWord(words, voc.ThanksWords))
-                return new Verdict(ChatLabel.Thanks, TopicId.None);
+            if ((hit = FirstPart(low, voc.ThanksParts)) != null)
+                return Because(ChatLabel.Thanks, TopicId.None, "thanks", ListThanks, hit);
+            if ((hit = FirstWord(words, voc.ThanksWords)) != null)
+                return Because(ChatLabel.Thanks, TopicId.None, "thanks", ListThanksWords, hit);
 
-            if (HasAnyPart(low, voc.JunkParts) || HasAnyPart(low, voc.ItemParts))
-                return new Verdict(ChatLabel.Junk, TopicId.None);
+            if ((hit = FirstPart(low, voc.JunkParts)) != null)
+                return Because(ChatLabel.Junk, TopicId.None, "junk", ListJunk, hit);
+            if ((hit = FirstPart(low, voc.ItemParts)) != null)
+                return Because(ChatLabel.Junk, TopicId.None, "selling", ListSelling, hit);
 
             if (IsUnderAsk(low))
-                return new Verdict(ChatLabel.Haggle, TopicId.None);
+                return Because(ChatLabel.Haggle, TopicId.None, "haggle", "", "");
 
-            bool buying = HasAnyPart(low, voc.BuyParts) || HasAnyWord(words, voc.BuyWords)
-                || (words.Count <= 2 && !NegatedStart(words) && !PutOff(low)
-                    && HasAnyWord(words, Vocabulary.WeakBuyWords));
+            string buyList;
+            string buyHit = BuyHit(voc, low, words, out buyList);
+            bool buying = buyHit != null;
 
-            string subject = TopicOf(voc, low);
+            string topicWord;
+            string subject = TopicOf(voc, low, out topicWord);
 
             if (low.IndexOf('?') >= 0)
             {
-                if (subject.Length > 0) return new Verdict(ChatLabel.Question, subject);
-                if (!buying) return new Verdict(ChatLabel.Question, TopicId.Other);
+                if (subject.Length > 0) return Because(ChatLabel.Question, subject, "topic", subject, topicWord);
+                if (!buying) return Because(ChatLabel.Question, TopicId.Other, "question-other", "", "");
             }
             // Half the questions in the sample carry no question mark at all
             // ("какой уровень нужен", "когда начало"). Naming the subject is
             // enough; without this they fell through to Junk and got no answer.
             else if (subject.Length > 0 && !buying)
             {
-                return new Verdict(ChatLabel.Question, subject);
+                return Because(ChatLabel.Question, subject, "topic", subject, topicWord);
             }
 
-            if (buying) return new Verdict(ChatLabel.Buy, TopicId.None);
+            if (buying)
+                return Because(ChatLabel.Buy, TopicId.None,
+                    buyList == ListWeak ? "weak-buy" : "buy", buyList, buyHit);
 
-            return new Verdict(ChatLabel.Junk, TopicId.None);
+            return Because(ChatLabel.Junk, TopicId.None, "default", "", "");
+        }
+
+        // The buy entry that matched, in the order Core has always tried them;
+        // the weak words count only in a short, un-negated, un-postponed line.
+        private static string BuyHit(Vocabulary voc, string low, List<string> words, out string list)
+        {
+            list = ListBuy;
+            string hit = FirstPart(low, voc.BuyParts);
+            if (hit != null) return hit;
+            list = ListBuyWords;
+            hit = FirstWord(words, voc.BuyWords);
+            if (hit != null) return hit;
+            list = ListWeak;
+            if (words.Count <= 2 && !NegatedStart(words) && !PutOff(low))
+                return FirstWord(words, Vocabulary.WeakBuyWords);
+            return null;
+        }
+
+        private static WhyWords Because(ChatLabel label, string topic, string rule, string list, string entry)
+        {
+            return new WhyWords(new Verdict(label, topic), rule, list, entry);
         }
 
         // Which pre-written answer a question asks for. The topics are tried
@@ -547,12 +621,22 @@ namespace PoeChatMacro
         // resolves the same way every time and he can reorder to break a tie.
         public static string TopicOf(Vocabulary voc, string low)
         {
+            string word;
+            return TopicOf(voc, low, out word);
+        }
+
+        private static string TopicOf(Vocabulary voc, string low, out string word)
+        {
+            word = "";
             if (voc == null || voc.Topics == null) return TopicId.None;
             for (int i = 0; i < voc.Topics.Count; i++)
             {
                 TopicDef t = voc.Topics[i];
                 if (t == null || t.Words == null) continue;
-                if (HasAnyPart(low, t.Words)) return t.Id;
+                string hit = FirstPart(low, t.Words);
+                if (hit == null) continue;
+                word = hit;
+                return t.Id;
             }
             return TopicId.None;
         }
@@ -614,10 +698,16 @@ namespace PoeChatMacro
 
         private static bool HasAnyPart(string low, string[] parts)
         {
-            if (parts == null) return false;
+            return FirstPart(low, parts) != null;
+        }
+
+        // The first entry of the list found inside the text, in list order.
+        private static string FirstPart(string low, string[] parts)
+        {
+            if (parts == null) return null;
             for (int i = 0; i < parts.Length; i++)
-                if (low.IndexOf(parts[i], StringComparison.Ordinal) >= 0) return true;
-            return false;
+                if (low.IndexOf(parts[i], StringComparison.Ordinal) >= 0) return parts[i];
+            return null;
         }
 
         // "не норм", "не супер", "не ладно", "нет ок": the weak words are
@@ -644,16 +734,25 @@ namespace PoeChatMacro
 
         private static bool HasAnyWord(List<string> words, string[] wanted)
         {
-            if (wanted == null) return false;
+            return FirstWord(words, wanted) != null;
+        }
+
+        // The first entry equal to a token of the message. The message's
+        // tokens are the outer loop, so "first" follows the message, not the
+        // list - which is how this has always been searched.
+        private static string FirstWord(List<string> words, string[] wanted)
+        {
+            if (wanted == null) return null;
             for (int i = 0; i < words.Count; i++)
                 for (int j = 0; j < wanted.Length; j++)
-                    if (words[i] == wanted[j]) return true;
-            return false;
+                    if (words[i] == wanted[j]) return wanted[j];
+            return null;
         }
 
         // Words for the short tokens ("я", "го") that must not match inside a
         // longer word. '+' is kept because it is a word of its own here.
-        private static List<string> Words(string low)
+        // Internal so the taught layer cuts a message exactly the same way.
+        internal static List<string> Words(string low)
         {
             List<string> result = new List<string>();
             StringBuilder sb = new StringBuilder();
