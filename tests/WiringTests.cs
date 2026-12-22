@@ -99,6 +99,7 @@ namespace PoeChatMacro
             CollapseNeverEnablesStart();
             HotkeysIgnoreTheCollapse();
             NothingIsLitWhileStopped();
+            TheActiveVersionIsNotLit();
             JournalShapesSurviveTheSummary();
             PicturesAreCappedAndTheCapSaysSo();
             QuestionsOldProfileAndCheckbox();
@@ -4201,6 +4202,35 @@ namespace PoeChatMacro
                 StopNow(f);
                 TestKit.Ok(!rail.Model.IsLive, "after Stop the rail is dark, got " + rail.Model.Run);
                 CheckDark(f, "after Stop");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // The RU / EN versions of a macro are chips: the active one is Secondary,
+        // like every active chip. Primary is the lit lever, and
+        // RefreshVariantButtons runs on its own (SelectVariant, a typed step)
+        // before the row is repainted, so it must not light the version up even
+        // for that moment (docs/REDESIGN.md 4.2).
+        private static void TheActiveVersionIsNotLit()
+        {
+            TestKit.Suite("The active macro version is not lit");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Call(f, "RefreshVariantButtons");
+                ShadButton[] versions = (ShadButton[])F(f, "variantButtons");
+                TestKit.Ok(versions != null && versions.Length >= 2,
+                    "the versions exist, got " + (versions == null ? "none" : versions.Length.ToString()));
+                if (versions == null) return;
+                int active = 0;
+                foreach (ShadButton b in versions)
+                {
+                    TestKit.Ok(b.Variant != ShadVariant.Primary,
+                        "'" + b.Text + "' is not the lit lever, got " + b.Variant);
+                    if (b.Variant == ShadVariant.Secondary) active++;
+                }
+                TestKit.Eq(active, 1, "exactly one version is the active chip");
             }
             finally { f.Dispose(); }
         }
