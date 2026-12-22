@@ -6,6 +6,14 @@ using System.Text;
 
 namespace PoeChatMacro
 {
+    // One thing Telegram handed us: a button press (CallbackId and Data set) or
+    // a plain message (Text set). ChatId is the chat it came from.
+    internal struct TgUpdate
+    {
+        public long UpdateId;
+        public string CallbackId, Data, Text, ChatId;
+    }
+
     // The one notice the owner asked for: a Telegram message when the party is
     // full, so he can lie on his phone while the macro spams.
     //
@@ -307,6 +315,358 @@ namespace PoeChatMacro
             if (answer == null) return false;
             if (!Ok(answer)) { error = Description(answer); return false; }
             return true;
+        }
+
+        // ---- questions: buttons, presses, and the one poller ----------------
+
+        // The three buttons under a question: two on the first row, Игнор alone
+        // below it. The ids ride in callback_data and come back with the press;
+        // Telegram caps them at 64 bytes, which is the caller's to respect.
+        public static string Keyboard(string idAnswer, string idInvite, string idIgnore)
+        {
+            return "{\"inline_keyboard\":[["
+                + Button("Ответить и позвать", idAnswer) + ","
+                + Button("Позвать", idInvite) + "],["
+                + Button("Игнор", idIgnore) + "]]}";
+        }
+
+        private static string Button(string caption, string data)
+        {
+            return "{\"text\":\"" + JsonEsc(caption) + "\",\"callback_data\":\"" + JsonEsc(data) + "\"}";
+        }
+
+        // Only what can occur in our own captions and ids. Cyrillic goes out as
+        // it is: the body is UTF-8 and percent-encoded on its way, like the text.
+        private static string JsonEsc(string s)
+        {
+            if (s == null) return "";
+            var sb = new StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"') sb.Append("\\\"");
+                else if (c == '\\') sb.Append("\\\\");
+                else if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        public static string AnswerUrl(string token)
+        {
+            return Api + Trim(token) + "/answerCallbackQuery";
+        }
+
+        public static string MarkupUrl(string token)
+        {
+            return Api + Trim(token) + "/editMessageReplyMarkup";
+        }
+
+        // A question with its buttons. Not silent: it is meant to reach his phone.
+        public static bool SendWithKeyboard(string token, string chat, string text, string keyboard,
+                                            int timeoutMs, out int messageId, out string error)
+        {
+            messageId = 0;
+            error = "";
+            if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
+            if (Trim(chat).Length == 0) { error = "не найден чат - нажми \"Найти мой чат\""; return false; }
+            if (text == null || text.Trim().Length == 0) { error = "пустое сообщение"; return false; }
+
+            string body = SendBody(chat, text, false);
+            if (!string.IsNullOrEmpty(keyboard))
+                body += "&reply_markup=" + Uri.EscapeDataString(keyboard);
+            string answer = Post(SendUrl(token), body, timeoutMs, out error);
+            if (answer == null) return false;
+            if (!Ok(answer)) { error = Description(answer); return false; }
+            messageId = IdFrom(answer);
+            return true;
+        }
+
+        // Tells Telegram a press arrived, which stops the spinner on the button.
+        // text, if any, shows to him as a short toast.
+        public static bool AnswerCallback(string token, string callbackId, string text,
+                                          int timeoutMs, out string error)
+        {
+            error = "";
+            if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
+            if (Trim(callbackId).Length == 0) { error = "нечего подтверждать"; return false; }
+
+            string body = "callback_query_id=" + Uri.EscapeDataString(Trim(callbackId));
+            if (!string.IsNullOrEmpty(text)) body += "&text=" + Uri.EscapeDataString(text);
+            string answer = Post(AnswerUrl(token), body, timeoutMs, out error);
+            if (answer == null) return false;
+            if (!Ok(answer)) { error = Description(answer); return false; }
+            return true;
+        }
+
+        // Swaps the buttons under a message. An empty keyboard takes them off.
+        public static bool EditMarkup(string token, string chat, int messageId, string keyboard,
+                                      int timeoutMs, out string error)
+        {
+            error = "";
+            if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
+            if (Trim(chat).Length == 0) { error = "не найден чат"; return false; }
+            if (messageId <= 0) { error = "нечего править"; return false; }
+
+            string markup = string.IsNullOrEmpty(keyboard) ? "{\"inline_keyboard\":[]}" : keyboard;
+            string body = "chat_id=" + Uri.EscapeDataString(Trim(chat))
+                + "&message_id=" + messageId.ToString(CultureInfo.InvariantCulture)
+                + "&reply_markup=" + Uri.EscapeDataString(markup);
+            string answer = Post(MarkupUrl(token), body, timeoutMs, out error);
+            if (answer == null) return false;
+            if (!Ok(answer)) { error = Description(answer); return false; }
+            return true;
+        }
+
+        // One long poll. Telegram lets a bot hold exactly one getUpdates at a
+        // time - a second one kills the first with "Conflict" - so there must be
+        // one caller, and it must pass the offset it got from ParseUpdates: an
+        // update below the offset is confirmed and never comes again, which is
+        // what keeps one press from inviting a player twice.
+        //
+        // The wait on Telegram's side is the timeout minus a margin, so the
+        // answer arrives before our own socket gives up. Nothing is locked here.
+        public static bool Poll(string token, long offset, int timeoutMs, out string raw, out string error)
+        {
+            raw = "";
+            error = "";
+            if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
+
+            int wait = timeoutMs / 1000 - 3;
+            if (wait < 0) wait = 0;
+            if (wait > 50) wait = 50;
+            string body = "offset=" + offset.ToString(CultureInfo.InvariantCulture)
+                + "&timeout=" + wait.ToString(CultureInfo.InvariantCulture)
+                + "&allowed_updates=" + Uri.EscapeDataString("[\"message\",\"callback_query\"]");
+            string answer = Post(UpdatesUrl(token), body, timeoutMs, out error);
+            if (answer == null) return false;
+            if (!Ok(answer)) { error = Description(answer); return false; }
+            raw = answer;
+            return true;
+        }
+
+        // Somebody else is on getUpdates - a second copy of the program, or this
+        // one racing itself. The caller should back off, not retry at once.
+        public static bool Conflicted(string error)
+        {
+            if (string.IsNullOrEmpty(error)) return false;
+            return error.StartsWith("Conflict", StringComparison.OrdinalIgnoreCase)
+                || error.IndexOf("terminated by other", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static TgUpdate[] ParseUpdates(string json, out long nextOffset)
+        {
+            return ParseUpdates(json, 0L, out nextOffset);
+        }
+
+        // Reads a getUpdates answer. current is the offset the caller holds;
+        // it comes back unchanged when there is nothing new or the text is
+        // malformed or cut short (the two-argument form passes 0, "unchanged").
+        // The scan is structural: a key is only taken at its own depth, because
+        // a press nests the message it sits under, with a "text" and a chat id
+        // of its own that are not the press's.
+        public static TgUpdate[] ParseUpdates(string json, long current, out long nextOffset)
+        {
+            nextOffset = current;
+            var none = new TgUpdate[0];
+            try
+            {
+                if (string.IsNullOrEmpty(json)) return none;
+                int a = SkipWs(json, 0);
+                if (a >= json.Length || json[a] != '{') return none;
+                int end = Span(json, a);
+                if (end < 0 || SkipWs(json, end) != json.Length) return none;
+                if (Field(json, "ok") != "true") return none;
+                string result = Field(json, "result");
+                if (result == null || result.Length == 0 || result[0] != '[') return none;
+                var items = Elements(result);
+                if (items == null) return none;
+
+                var list = new System.Collections.Generic.List<TgUpdate>();
+                long top = -1;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    long id;
+                    if (!long.TryParse(Field(items[i], "update_id") ?? "", NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out id)) continue;
+                    if (id > top) top = id;
+
+                    var u = new TgUpdate();
+                    u.UpdateId = id;
+                    u.CallbackId = ""; u.Data = ""; u.Text = ""; u.ChatId = "";
+                    string cb = Field(items[i], "callback_query");
+                    string msg = Field(items[i], "message");
+                    if (cb != null && cb.Length > 0 && cb[0] == '{')
+                    {
+                        u.CallbackId = Str(Field(cb, "id"));
+                        u.Data = Str(Field(cb, "data"));
+                        u.ChatId = ChatOf(Field(cb, "message"));
+                        if (u.CallbackId.Length > 0) list.Add(u);
+                    }
+                    else if (msg != null && msg.Length > 0 && msg[0] == '{')
+                    {
+                        u.Text = Str(Field(msg, "text"));
+                        u.ChatId = ChatOf(msg);
+                        if (u.ChatId.Length > 0) list.Add(u);
+                    }
+                }
+                if (top >= 0 && top + 1 > current) nextOffset = top + 1;
+                return list.ToArray();
+            }
+            catch (Exception)
+            {
+                nextOffset = current;
+                return none;
+            }
+        }
+
+        private static string ChatOf(string message)
+        {
+            if (message == null) return "";
+            string chat = Field(message, "chat");
+            if (chat == null) return "";
+            long id;
+            if (!long.TryParse(Field(chat, "id") ?? "", NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out id)) return "";
+            return id.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static int SkipWs(string s, int i)
+        {
+            while (i < s.Length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) i++;
+            return i;
+        }
+
+        // Where the JSON value that starts at i ends (exclusive), or -1 if the
+        // text runs out first. Strings are skipped whole, so a brace or a quote
+        // inside a message cannot unbalance the scan.
+        private static int Span(string s, int i)
+        {
+            if (i >= s.Length) return -1;
+            char c = s[i];
+            if (c == '"') return StringEnd(s, i);
+            if (c == '{' || c == '[')
+            {
+                int depth = 0;
+                while (i < s.Length)
+                {
+                    c = s[i];
+                    if (c == '"')
+                    {
+                        i = StringEnd(s, i);
+                        if (i < 0) return -1;
+                        continue;
+                    }
+                    if (c == '{' || c == '[') depth++;
+                    else if (c == '}' || c == ']')
+                    {
+                        depth--;
+                        if (depth == 0) return i + 1;
+                    }
+                    i++;
+                }
+                return -1;
+            }
+            int j = i;
+            while (j < s.Length && ",}] \t\r\n".IndexOf(s[j]) < 0) j++;
+            return j > i ? j : -1;
+        }
+
+        private static int StringEnd(string s, int i)
+        {
+            i++;
+            while (i < s.Length)
+            {
+                if (s[i] == '\\') { i += 2; continue; }
+                if (s[i] == '"') return i + 1;
+                i++;
+            }
+            return -1;
+        }
+
+        // The raw value of a key at the top level of an object, or null.
+        private static string Field(string obj, string key)
+        {
+            if (obj == null) return null;
+            int i = SkipWs(obj, 0);
+            if (i >= obj.Length || obj[i] != '{') return null;
+            i++;
+            while (true)
+            {
+                i = SkipWs(obj, i);
+                if (i >= obj.Length || obj[i] != '"') return null;
+                int ke = StringEnd(obj, i);
+                if (ke < 0) return null;
+                string name = Unescape(obj.Substring(i + 1, ke - i - 2));
+                i = SkipWs(obj, ke);
+                if (i >= obj.Length || obj[i] != ':') return null;
+                i = SkipWs(obj, i + 1);
+                int ve = Span(obj, i);
+                if (ve < 0) return null;
+                if (name == key) return obj.Substring(i, ve - i);
+                i = SkipWs(obj, ve);
+                if (i >= obj.Length || obj[i] != ',') return null;
+                i++;
+            }
+        }
+
+        // The raw elements of an array, or null if it is cut short.
+        private static System.Collections.Generic.List<string> Elements(string arr)
+        {
+            var list = new System.Collections.Generic.List<string>();
+            int i = SkipWs(arr, 0);
+            if (i >= arr.Length || arr[i] != '[') return null;
+            i = SkipWs(arr, i + 1);
+            if (i < arr.Length && arr[i] == ']') return list;
+            while (true)
+            {
+                i = SkipWs(arr, i);
+                int e = Span(arr, i);
+                if (e < 0) return null;
+                list.Add(arr.Substring(i, e - i));
+                i = SkipWs(arr, e);
+                if (i >= arr.Length) return null;
+                if (arr[i] == ']') return list;
+                if (arr[i] != ',') return null;
+                i++;
+            }
+        }
+
+        // A raw JSON string value, unquoted and unescaped; anything else is "".
+        private static string Str(string raw)
+        {
+            if (raw == null || raw.Length < 2 || raw[0] != '"') return "";
+            return Unescape(raw.Substring(1, raw.Length - 2));
+        }
+
+        private static string Unescape(string s)
+        {
+            if (s.IndexOf('\\') < 0) return s;
+            var sb = new StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c != '\\' || i + 1 >= s.Length) { sb.Append(c); continue; }
+                char n = s[++i];
+                if (n == 'n') sb.Append('\n');
+                else if (n == 'r') sb.Append('\r');
+                else if (n == 't') sb.Append('\t');
+                else if (n == 'b') sb.Append('\b');
+                else if (n == 'f') sb.Append('\f');
+                else if (n == 'u' && i + 4 < s.Length)
+                {
+                    int code;
+                    if (int.TryParse(s.Substring(i + 1, 4), NumberStyles.HexNumber,
+                        CultureInfo.InvariantCulture, out code))
+                    {
+                        sb.Append((char)code);
+                        i += 4;
+                    }
+                    else sb.Append('u');
+                }
+                else sb.Append(n);
+            }
+            return sb.ToString();
         }
 
         // The message is not there any more - he deleted it by hand, or it is

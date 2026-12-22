@@ -25,6 +25,10 @@ namespace PoeChatMacro
             DocumentBodyShape();
             DocumentRefusals();
             DocumentOverTheWire();
+            KeyboardShape();
+            ParsingUpdates();
+            ConflictedAndRefusals();
+            PollingOverTheWire();
         }
 
         // The real sockets, minus Telegram's authorization: a local listener
@@ -503,6 +507,252 @@ namespace PoeChatMacro
                 try { listener.Stop(); } catch (Exception) { }
                 try { listener.Close(); } catch (Exception) { }
                 try { Directory.Delete(dir, true); } catch (Exception) { }
+            }
+        }
+
+        // ---- buttons, presses and an offset -------------------------------
+
+        private static void KeyboardShape()
+        {
+            TestKit.Suite("Telegram: the keyboard");
+
+            string k = Tg.Keyboard("a1", "i1", "x1");
+            TestKit.Ok(k.IndexOf("\"inline_keyboard\"") >= 0, "it is an inline keyboard");
+            TestKit.Ok(k.IndexOf("Ответить и позвать") >= 0, "the first caption, exactly");
+            TestKit.Ok(k.IndexOf("\"Позвать\"") >= 0, "the second caption, exactly");
+            TestKit.Ok(k.IndexOf("\"Игнор\"") >= 0, "the third caption, exactly");
+            TestKit.Ok(k.IndexOf("\"callback_data\":\"a1\"") >= 0
+                && k.IndexOf("\"callback_data\":\"i1\"") >= 0
+                && k.IndexOf("\"callback_data\":\"x1\"") >= 0, "each button carries its own id");
+
+            // Two rows: [[A,I],[X]]. The row break is the "],[" between them.
+            int brk = k.IndexOf("],[", StringComparison.Ordinal);
+            TestKit.Ok(brk > 0, "there are two rows");
+            TestKit.Ok(k.IndexOf("Ответить и позвать") < brk && k.IndexOf("\"Позвать\"") < brk
+                && k.IndexOf("Игнор") > brk, "two buttons on the first row, Игнор alone below");
+            TestKit.Eq(k.IndexOf("],[", brk + 1, StringComparison.Ordinal), -1, "and no third row");
+
+            // An id with a quote in it must not break the JSON.
+            string odd = Tg.Keyboard("a\"b", "i\\j", "x");
+            TestKit.Ok(odd.IndexOf("a\\\"b") >= 0 && odd.IndexOf("i\\\\j") >= 0,
+                "quotes and backslashes in an id are escaped");
+        }
+
+        private static void ParsingUpdates()
+        {
+            TestKit.Suite("Telegram: reading updates");
+            long next;
+
+            // A press. The nested message carries its own text and chat id, and
+            // so does "from": none of them may be taken for the press's own.
+            string press = "{\"ok\":true,\"result\":[{\"update_id\":100,\"callback_query\":{"
+                + "\"id\":\"4382\",\"from\":{\"id\":777,\"is_bot\":false,\"first_name\":\"A\"},"
+                + "\"message\":{\"message_id\":55,\"from\":{\"id\":999,\"is_bot\":true},"
+                + "\"chat\":{\"id\":777,\"type\":\"private\"},\"date\":1,"
+                + "\"text\":\"Игрок спрашивает: ты тут?\"},"
+                + "\"chat_instance\":\"-1\",\"data\":\"i1\"}}]}";
+            TgUpdate[] u = Tg.ParseUpdates(press, out next);
+            TestKit.Eq(u.Length, 1, "one update");
+            TestKit.Eq(u[0].UpdateId, 100L, "its update id");
+            TestKit.Eq(u[0].CallbackId, "4382", "the callback id is the query's own, not the message's");
+            TestKit.Eq(u[0].Data, "i1", "and the data it carries");
+            TestKit.Eq(u[0].ChatId, "777", "the chat comes from the nested message");
+            TestKit.Eq(u[0].Text, "", "the nested message text is NOT the press's text");
+            TestKit.Eq(next, 101L, "the next offset is the id plus one");
+
+            // A plain message.
+            string msg = "{\"ok\":true,\"result\":[{\"update_id\":7,\"message\":{\"message_id\":3,"
+                + "\"from\":{\"id\":1},\"chat\":{\"id\":-100500,\"type\":\"supergroup\"},"
+                + "\"date\":1,\"text\":\"да, иду \\\"сейчас\\\"\"}}]}";
+            u = Tg.ParseUpdates(msg, out next);
+            TestKit.Eq(u.Length, 1, "a plain message is one update");
+            TestKit.Eq(u[0].Text, "да, иду \"сейчас\"", "its text, unescaped");
+            TestKit.Eq(u[0].ChatId, "-100500", "its chat, minus sign kept");
+            TestKit.Eq(u[0].CallbackId, "", "and it is not a press");
+            TestKit.Eq(u[0].Data, "", "so it has no data");
+
+            // A mixed batch, in order; the highest id decides the offset even
+            // when the batch is not sorted.
+            string mix = "{\"ok\":true,\"result\":["
+                + "{\"update_id\":20,\"message\":{\"chat\":{\"id\":5},\"text\":\"раз\"}},"
+                + "{\"update_id\":22,\"callback_query\":{\"id\":\"9\",\"message\":{\"chat\":{\"id\":5},\"text\":\"q\"},\"data\":\"x1\"}},"
+                + "{\"update_id\":21,\"message\":{\"chat\":{\"id\":5},\"text\":\"два\"}}]}";
+            u = Tg.ParseUpdates(mix, out next);
+            TestKit.Eq(u.Length, 3, "all three come back");
+            TestKit.Eq(u[0].Text, "раз", "in the order they arrived: first");
+            TestKit.Eq(u[1].Data, "x1", "the press second");
+            TestKit.Eq(u[2].Text, "два", "the last one last");
+            TestKit.Eq(next, 23L, "the offset follows the highest id, not the last");
+
+            // An update type we do not use still moves the offset on, or it
+            // would be delivered for ever.
+            u = Tg.ParseUpdates("{\"ok\":true,\"result\":[{\"update_id\":30,\"my_chat_member\":{\"chat\":{\"id\":1}}}]}", out next);
+            TestKit.Eq(u.Length, 0, "an update of a kind we ignore yields nothing");
+            TestKit.Eq(next, 31L, "but the offset passes it");
+
+            // Empty batch: nothing changes. 0 means "keep yours".
+            u = Tg.ParseUpdates("{\"ok\":true,\"result\":[]}", out next);
+            TestKit.Eq(u.Length, 0, "an empty batch yields nothing");
+            TestKit.Eq(next, 0L, "and the two-argument form reports 0, meaning unchanged");
+            u = Tg.ParseUpdates("{\"ok\":true,\"result\":[]}", 500L, out next);
+            TestKit.Eq(next, 500L, "the offset the caller holds stays as it was");
+
+            // Garbage in every shape: empty array, offset untouched, no throw.
+            string[] bad = new string[] {
+                null, "", "not json", "{", "{\"ok\":true,\"result\":[{\"update_id\":5,\"message\":{\"chat\":{\"id\":1},\"text\":\"обор",
+                press.Substring(0, press.Length - 6),
+                "{\"ok\":false,\"error_code\":409,\"description\":\"Conflict\"}" };
+            for (int i = 0; i < bad.Length; i++)
+            {
+                u = Tg.ParseUpdates(bad[i], 500L, out next);
+                TestKit.Ok(u != null && u.Length == 0 && next == 500L,
+                    "malformed input #" + i + " yields nothing and leaves the offset alone");
+            }
+        }
+
+        private static void ConflictedAndRefusals()
+        {
+            TestKit.Suite("Telegram: conflict and refusals");
+
+            TestKit.Ok(Tg.Conflicted("Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"),
+                "Telegram's own conflict wording is recognised");
+            TestKit.Ok(Tg.Conflicted("conflict: terminated by other getUpdates request"), "in any case");
+            TestKit.Ok(!Tg.Conflicted("Unauthorized"), "a bad token is not a conflict");
+            TestKit.Ok(!Tg.Conflicted("Bad Request: message to edit not found"), "nor a missing message");
+            TestKit.Ok(!Tg.Conflicted(""), "nor an empty error");
+            TestKit.Ok(!Tg.Conflicted(null), "nor no error");
+
+            string err; int id;
+            TestKit.Ok(!Tg.SendWithKeyboard("", "5", "q", Tg.Keyboard("a", "b", "c"), 1000, out id, out err)
+                && err == "не заполнен токен бота", "no token, no question - in his words");
+            TestKit.Ok(!Tg.SendWithKeyboard("1:A", "", "q", Tg.Keyboard("a", "b", "c"), 1000, out id, out err)
+                && err == "не найден чат - нажми \"Найти мой чат\"", "no chat, the same words as Send");
+            TestKit.Ok(!Tg.SendWithKeyboard("1:A", "5", " ", Tg.Keyboard("a", "b", "c"), 1000, out id, out err)
+                && err == "пустое сообщение", "an empty question is refused");
+            TestKit.Ok(!Tg.AnswerCallback("", "9", "x", 1000, out err) && err == "не заполнен токен бота",
+                "AnswerCallback needs a token");
+            TestKit.Ok(!Tg.AnswerCallback("1:A", "", "x", 1000, out err) && err.Length > 0,
+                "and a callback id");
+            TestKit.Ok(!Tg.EditMarkup("1:A", "5", 0, "{}", 1000, out err) && err == "нечего править",
+                "EditMarkup needs a message");
+            TestKit.Ok(!Tg.EditMarkup("", "5", 3, "{}", 1000, out err) && err == "не заполнен токен бота",
+                "and a token");
+            string raw;
+            TestKit.Ok(!Tg.Poll("", 0L, 1000, out raw, out err) && err == "не заполнен токен бота"
+                && raw == "", "Poll needs a token and returns no raw text without one");
+        }
+
+        // Offsets, the Conflict answer and the press round-trip over a real
+        // socket: the listener plays Telegram and records what it was sent.
+        private static void PollingOverTheWire()
+        {
+            TestKit.Suite("Telegram: polling over the wire");
+
+            string prefix = "http://127.0.0.1:8782/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            var seen = new List<string>();
+            var stop = new ManualResetEvent(false);
+            var serve = new Thread(delegate()
+            {
+                while (!stop.WaitOne(0))
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+
+                    string path = ctx.Request.Url.AbsolutePath;
+                    string body = "";
+                    if (ctx.Request.HasEntityBody)
+                        using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                            body = r.ReadToEnd();
+                    lock (seen) seen.Add(path + "|" + body);
+
+                    string answer;
+                    if (path.EndsWith("/getUpdates") && path.IndexOf("/clash") >= 0)
+                    {
+                        ctx.Response.StatusCode = 409;
+                        answer = "{\"ok\":false,\"error_code\":409,\"description\":"
+                            + "\"Conflict: terminated by other getUpdates request; make sure that only one bot instance is running\"}";
+                    }
+                    else if (path.EndsWith("/getUpdates"))
+                        answer = "{\"ok\":true,\"result\":[{\"update_id\":41,\"callback_query\":{\"id\":\"c\",\"message\":{\"chat\":{\"id\":8},\"text\":\"t\"},\"data\":\"i1\"}}]}";
+                    else if (path.EndsWith("/sendMessage"))
+                        answer = "{\"ok\":true,\"result\":{\"message_id\":77}}";
+                    else
+                        answer = "{\"ok\":true,\"result\":true}";
+
+                    byte[] data = Encoding.UTF8.GetBytes(answer);
+                    ctx.Response.ContentType = "application/json";
+                    ctx.Response.ContentLength64 = data.Length;
+                    ctx.Response.OutputStream.Write(data, 0, data.Length);
+                    ctx.Response.OutputStream.Close();
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            try
+            {
+                string err, raw;
+                bool ok = Tg.Poll("123:ABC", 41L, 6000, out raw, out err);
+                TestKit.Ok(ok, "a poll succeeds, error='" + err + "'");
+                string last;
+                lock (seen) last = seen[seen.Count - 1];
+                TestKit.Ok(last.StartsWith("/123:ABC/getUpdates"), "it asked getUpdates, got " + last);
+                TestKit.Ok(last.IndexOf("offset=41") >= 0, "with the offset the caller holds");
+                TestKit.Ok(last.IndexOf("timeout=") >= 0, "and a long-poll wait");
+                long next;
+                TgUpdate[] u = Tg.ParseUpdates(raw, out next);
+                TestKit.Ok(u.Length == 1 && u[0].Data == "i1" && next == 42L,
+                    "the answer parses into the press and moves the offset on");
+
+                // Asking again with that offset is what keeps a press from
+                // being delivered twice.
+                Tg.Poll("123:ABC", next, 6000, out raw, out err);
+                lock (seen) last = seen[seen.Count - 1];
+                TestKit.Ok(last.IndexOf("offset=42") >= 0, "the next poll carries the moved offset");
+
+                ok = Tg.Poll("clash", 1L, 6000, out raw, out err);
+                TestKit.Ok(!ok, "a 409 is a failure");
+                TestKit.Ok(Tg.Conflicted(err), "and it is recognisable as a conflict: " + err);
+                TestKit.Ok(err.IndexOf("getUpdates") >= 0, "and readable as Telegram wrote it");
+
+                int id;
+                ok = Tg.SendWithKeyboard("123:ABC", "8", "Вопрос?", Tg.Keyboard("a", "i", "x"), 5000, out id, out err);
+                TestKit.Ok(ok && id == 77, "the question goes out and its id comes back, error='" + err + "'");
+                lock (seen) last = seen[seen.Count - 1];
+                TestKit.Ok(last.StartsWith("/123:ABC/sendMessage"), "to sendMessage");
+                TestKit.Ok(last.IndexOf("reply_markup=" + Uri.EscapeDataString(Tg.Keyboard("a", "i", "x"))) >= 0,
+                    "with the keyboard in the body, Cyrillic intact");
+
+                TestKit.Ok(Tg.AnswerCallback("123:ABC", "c", "Позвал", 5000, out err), "a press is acknowledged");
+                lock (seen) last = seen[seen.Count - 1];
+                TestKit.Ok(last.StartsWith("/123:ABC/answerCallbackQuery") && last.IndexOf("callback_query_id=c") >= 0,
+                    "through answerCallbackQuery");
+
+                TestKit.Ok(Tg.EditMarkup("123:ABC", "8", 77, "", 5000, out err), "buttons can be taken off");
+                lock (seen) last = seen[seen.Count - 1];
+                TestKit.Ok(last.StartsWith("/123:ABC/editMessageReplyMarkup") && last.IndexOf("message_id=77") >= 0,
+                    "through editMessageReplyMarkup");
+                TestKit.Ok(last.IndexOf(Uri.EscapeDataString("{\"inline_keyboard\":[]}")) >= 0,
+                    "an empty keyboard means an empty inline_keyboard, which removes them");
+            }
+            finally
+            {
+                Tg.Api = was;
+                stop.Set();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
             }
         }
     }
