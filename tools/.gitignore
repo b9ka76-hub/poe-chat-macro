@@ -1,0 +1,7 @@
+# Build and output folders of the tools. Nothing in them is source: every file is rebuilt or re-rendered on demand.
+shots/bin/
+shots/out/
+quiet/bin/
+quiet/out/
+mock/bin/
+mock/out/
