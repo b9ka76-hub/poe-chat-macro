@@ -2291,7 +2291,7 @@ namespace PoeChatMacro
 
                 // The one big pane says what will appear in it, and names the
                 // button that makes it appear.
-                FeedList feed = F(f, "feed") as FeedList;
+                FeedList feed = F(f, "decisionFeed") as FeedList;
                 TestKit.Ok(feed != null, "the decision feed exists");
                 if (feed != null)
                 {
@@ -2356,7 +2356,7 @@ namespace PoeChatMacro
         {
             { "chkInvite", "Session" }, { "numSlots", "Session" }, { "inpAskPrice", "Session" },
             { "btnReset", "Session" }, { "helpDecisions", "Session" }, { "chkFollow", "Session" },
-            { "feed", "Session" }, { "inpQueue", "Session" }, { "inpPending", "Session" },
+            { "decisionFeed", "Session" }, { "inpQueue", "Session" }, { "inpPending", "Session" },
             { "selTopic", "Session" },
 
             { "inpName", "Messages" }, { "btnDup", "Messages" }, { "btnCopy", "Messages" },

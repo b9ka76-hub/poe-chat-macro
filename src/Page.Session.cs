@@ -4,14 +4,14 @@
 // Every control here takes over a field (or a local) the legacy builders made - BuildInvites, BuildBasic,
 // BuildAdvanced, gone since phase D - with their wiring copied as it was: the same handlers, the same mirror
 // fields read for the initial values, the same calls. inpDecisions is not on this page: the shell keeps it
-// unshown (Shell.cs BuildStatusFields) and it receives the full text the tests read; the visible feed is fed
+// unshown (Shell.cs BuildStatusFields) and it receives the full text the tests read; the visible decisionFeed is fed
 // from the same log in RefreshDecisionPane, and the round tally, the queue and the unanswered list in
 // RefreshInvitePanes. Starting the watcher of a saved "on" is BuildUi's, after every page exists.
 //
 // Geometry (page coordinates, the page is 398 tall):
 //   12  row 1: Auto-invite ?   Party slots [ 5 ]   Asking price [ 4 ] div          Reset counters
 //   52  Decisions ?  позвано 3/5  зашло 2                                          [x] Auto-scroll
-//   76  the feed, 9 lines (174)
+//   76  the decisionFeed, 9 lines (174)
 //  262  Waiting for a slot ?          | Needs an answer ?
 //  286  [ queue, 3 lines ]            | [ unanswered, 3 lines ]
 //  358  [ Hand over the party ]       | [ topic v ]  [ Make a topic ]       -> ends at 386, +12 = 398
@@ -25,14 +25,14 @@ namespace PoeChatMacro
 {
     internal sealed partial class MainForm
     {
-        private FeedList feed;
+        private FeedList decisionFeed;
 
         /// <summary>The round tally beside the Decisions head: позвано N/M, зашло N (invites sent against
         /// the cap, buyers arrived). RefreshInvitePanes feeds it and hides it while there is no engine.</summary>
         private ReadoutView sessionTally;
 
         private const int SessionLeftW = 196;                     // the left column: queue and hand-over
-        private const int SessionFeedH = 9 * Kit.LineH + 12;      // nine feed lines
+        private const int SessionFeedH = 9 * Kit.LineH + 12;      // nine decisionFeed lines
         private const int SessionPaneH = 3 * Kit.LineH + 10;      // three list lines
         private const int SessionMakeW = 116;                     // "Make a topic"
         private const int SessionNumW = 52;                       // the two short fields of row 1, as mocked
@@ -48,7 +48,7 @@ namespace PoeChatMacro
             y += Kit.HeadStep + SessionFeedH + Kit.Gap12;
             BuildSessionLists(page, y);
 
-            // Fill the tally, the two panes and the feed from the engine and the log as they stand.
+            // Fill the tally, the two panes and the decisionFeed from the engine and the log as they stand.
             RefreshInvitePanes();
         }
 
@@ -151,7 +151,7 @@ namespace PoeChatMacro
             return Kit.Right(field);
         }
 
-        // ---- the head of the feed and the feed
+        // ---- the head of the decisionFeed and the decisionFeed
         private void BuildSessionDecisions(Panel page, int y)
         {
             Label head = Kit.Head(page, "Decisions", Kit.PadX, y);
@@ -168,23 +168,23 @@ namespace PoeChatMacro
             chkFollow.CheckedChanged += delegate
             {
                 followDecisions = chkFollow.Checked;
-                if (feed != null)
+                if (decisionFeed != null)
                 {
-                    feed.Follow = followDecisions;
-                    feed.Invalidate();
+                    decisionFeed.Follow = followDecisions;
+                    decisionFeed.Invalidate();
                 }
                 // Ticking it again should take him to the newest line at once,
                 // not at whatever moment the next whisper happens to arrive.
                 if (followDecisions) ScrollDecisionsToEnd();
             };
 
-            feed = new FeedList
+            decisionFeed = new FeedList
             {
                 Bounds = new Rectangle(Kit.PadX, y + Kit.HeadStep, Kit.ContentW, SessionFeedH),
                 EmptyText = SessionDecisionsEmpty,
                 Follow = followDecisions
             };
-            page.Controls.Add(feed);
+            page.Controls.Add(decisionFeed);
         }
 
         // ---- the two short lists, and what he does about them
@@ -270,7 +270,7 @@ namespace PoeChatMacro
             + "Вопрос, на который ответа нет, падает в 'Needs an answer'. Выбери рядом "
             + "тему и нажми 'Make a topic', чтобы завести на него ответ.";
 
-        // helpDecisions: the columns of the decision feed.
+        // helpDecisions: the columns of the decision decisionFeed.
         private const string SessionDecisionsHelp =
             "Лента решений: одна строка — одно сообщение в личку и то, что "
             + "программа по нему сделала. Новые внизу, в памяти последние 200.\r\n\r\n"
@@ -293,7 +293,7 @@ namespace PoeChatMacro
             + "exe — вечер можно разобрать потом. Там чужая переписка, в git "
             + "это не едет.";
 
-        // The decision feed while it is empty.
+        // The decision decisionFeed while it is empty.
         private const string SessionDecisionsEmpty =
             "Здесь появятся решения по входящим сообщениям."
             + "\r\nНажми «Start», и каждая личка добавит строку: кто написал, "

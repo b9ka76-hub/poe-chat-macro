@@ -2409,10 +2409,10 @@ namespace PoeChatMacro
 
             // The Session page's feed shows the same log, one row per decision; the hidden pane above
             // keeps the full text the tests read.
-            if (feed != null)
+            if (decisionFeed != null)
             {
-                feed.Follow = followDecisions;
-                feed.SetRows(FeedList.FromDecisions(decisions));
+                decisionFeed.Follow = followDecisions;
+                decisionFeed.SetRows(FeedList.FromDecisions(decisions));
             }
 
             double elapsed = -1.0;
