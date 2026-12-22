@@ -272,6 +272,17 @@ namespace PoeChatMacro
         // zero value has to be "do not".
         [DataMember] public bool InviteBackOn;
         [DataMember] public string SocialKey = "";      // "" means J
+
+        // Handing the party over to the runner. Off, and with no name, on
+        // every profile that predates it: the serializer does not run field
+        // initialisers, so false and "" are what an old file reads as, which
+        // is exactly the safe answer. PromoteOffsetKnown exists because 0 is a
+        // legal offset, so 0 cannot also mean "never learned".
+        [DataMember] public bool PromoteOn;
+        [DataMember] public string RunnerNick = "";
+        [DataMember] public bool PromoteOffsetKnown;
+        [DataMember] public int PromoteDx;
+        [DataMember] public int PromoteDy;
         [DataMember] public string StencilNotice = "";  // "" means not harvested
 
         public const int DefaultSlots = 5;
@@ -721,6 +732,8 @@ namespace PoeChatMacro
         private ShadCheck chkScreen;
         private ShadCheck chkResume;
         private ShadCheck chkInviteBack;
+        private ShadCheck chkPromote;
+        private ShadInput inpRunner;
         private ShadInput inpSocialKey;
         private Label lblScreen;
         private ShadCheck chkTg;
@@ -916,6 +929,7 @@ namespace PoeChatMacro
         {
             base.OnShown(e);
             J(Journal.App, "start version=" + Updater.Version);
+            LoadEyes();
             // Yesterday's numbers are owed whether or not he spams again today.
             // The watcher tick is the usual path, but it only runs while the
             // auto-invite does, so a day he opens the program and closes it
@@ -1805,6 +1819,68 @@ namespace PoeChatMacro
             };
             btnCalInv.Click += delegate { CalibrateInvites(); };
             pg.Controls.Add(btnCalInv);
+
+            y += 38;
+
+            // ---- handing the party over to the runner ----
+            //
+            // The second place in the program that moves the mouse, and the
+            // one with something to lose, so it is off until he turns it on
+            // and it does nothing at all without a name to hand the party to.
+            chkPromote = new ShadCheck
+            {
+                Text = "Hand the party over to the runner",
+                Location = new Point(AdvPadX, y + 4),
+                Checked = promoteOn
+            };
+            Ui.FitCheck(chkPromote);
+            chkPromote.CheckedChanged += delegate { promoteOn = chkPromote.Checked; };
+            pg.Controls.Add(chkPromote);
+
+            Ui.HelpAfter(pg, chkPromote, Ui.CheckTextStart, 470,
+                "Пати собрана, бегун приглашён пятым - программа делает его "
+                + "главой пати, а дальше ты пишешь в чат, кому платить, и "
+                + "ливаешь сам.\r\n\r\n"
+                + "Впиши ниже ник бегуна - того самого персонажа, которого "
+                + "видно в пати. Без ника кнопка не работает вообще.\r\n\r\n"
+                + "Как она это делает: правый клик по строке участника, потом "
+                + "ЧИТАЕТ надпись на плашке и имя в шапке меню. Жмёт только "
+                + "если на кнопке написано ровно PROMOTE TO LEADER и в шапке "
+                + "стоит твой бегун. Любое другое чтение - меню закрывается и "
+                + "в журнал пишется, что именно прочиталось.\r\n\r\n"
+                + "Почему так строго: KICK FROM PARTY - соседняя кнопка, на "
+                + "45 пикселей ниже. Клик по позиции когда-нибудь выкинул бы "
+                + "покупателя из пати, поэтому по позиции она не кликает "
+                + "никогда.\r\n\r\n"
+                + "Проверено на сохранённом кадре твоего меню: 10 надписей из "
+                + "10 узнаны на своих кнопках, 0 из 90 чужих приняты. В живой "
+                + "игре ещё ни разу не запускалось - первый раз нажми сам и "
+                + "смотри на экран.");
+
+            y += AdvCheckStep;
+
+            pg.Controls.Add(Ui.Text("Runner's name in the party", AdvPadX, y + 6,
+                AdvColX - AdvPadX - 8, true));
+            inpRunner = new ShadInput(false)
+            {
+                Location = new Point(AdvColX, y),
+                Size = new Size(200, Theme.ControlHeight),
+                Text = runnerNick
+            };
+            inpRunner.TextChanged += delegate { runnerNick = inpRunner.Text; };
+            pg.Controls.Add(inpRunner);
+
+            y += 36;
+
+            var btnPromote = new ShadButton
+            {
+                Variant = ShadVariant.Outline,
+                Text = "Hand over the party",
+                Location = new Point(AdvPadX + 26, y),
+                Size = new Size(200, Theme.ControlHeight)
+            };
+            btnPromote.Click += delegate { HandOver(); };
+            pg.Controls.Add(btnPromote);
 
             y += 38;
 
@@ -6445,6 +6521,283 @@ namespace PoeChatMacro
             }
         }
 
+        // ---- handing the party over to the runner --------------------------
+        //
+        // His own flow: four buyers are recruited, the runner is invited as the
+        // fifth, the runner is made leader, the owner says so in chat and
+        // leaves. The dangerous step is the middle one, because KICK FROM
+        // PARTY sits 45 pixels under PROMOTE TO LEADER on the same plate.
+        //
+        // Nothing here decides where to click. Promote.Aim does, from two
+        // independent readings - the caption on the plate, twice in a row, and
+        // the player's name in the menu's header - and this code only carries
+        // out a point Aim returned. On any refusal it closes the menu and
+        // writes down why.
+        private bool promoteOn;
+        private string runnerNick = "";
+        private GameEyes eyes;
+        private ScreenEyes screenEyes;
+        private int promoteDx = Promote.Unknown;
+        private int promoteDy = Promote.Unknown;
+        private DateTime lastPromoteTry = DateTime.MinValue;
+        private volatile bool promoteBusy;
+        private int handovers;
+
+        // The reader is loaded exactly once, at start-up, and a failure is
+        // visible rather than fatal: no model.bin means the program runs with
+        // its eyes shut and says so, it does not fall over.
+        private void LoadEyes()
+        {
+            try
+            {
+                eyes = GameEyes.Load(GameEyes.DefaultModelPath());
+                screenEyes = new ScreenEyes(eyes, StillTheGame);
+                if (eyes.Available)
+                    J(Journal.Screen, "eyes loaded from " + GameEyes.DefaultModelPath());
+                else
+                {
+                    J(Journal.Error, "eyes off: " + eyes.Why);
+                    SayScreen("чтение экрана выключено: " + eyes.Why);
+                }
+            }
+            catch (Exception ex)
+            {
+                eyes = null;
+                screenEyes = null;
+                J(Journal.Error, "eyes failed to load: " + ex);
+                SayScreen("чтение экрана выключено: " + ex.Message);
+            }
+        }
+
+        // The heartbeat, so eyes that quietly stopped seeing are visible as
+        // such instead of looking like a party that never fills.
+        private string EyesNote()
+        {
+            return eyes == null ? "глаза не созданы" : eyes.Heartbeat(DateTime.Now);
+        }
+
+        // Somebody other than him is on the panel. It does NOT mean the runner
+        // is there - only reading the name can say that, and that is what Aim
+        // does before anything is clicked.
+        private bool PartyHasOthers()
+        {
+            return PanelReady() && screenSeen > 0;
+        }
+
+        private void SayPromote(string what)
+        {
+            LogGameSaid("promote", what);
+        }
+
+        private void HandOver()
+        {
+            if (promoteBusy) { SayPromote("передача уже идёт"); return; }
+
+            if (!promoteOn)
+            {
+                SayPromote("передача лидерства выключена - поставь галочку");
+                return;
+            }
+            string who = runnerNick == null ? "" : runnerNick.Trim();
+            if (who.Length == 0)
+            {
+                SayPromote("не указан ник бегуна - впиши его в поле рядом");
+                return;
+            }
+            string blind = screenEyes == null ? "глаза не загружены" : screenEyes.Blind;
+            if (blind.Length > 0)
+            {
+                SayPromote("не могу читать экран: " + blind);
+                return;
+            }
+            if (!PanelReady())
+            {
+                SayPromote("панель пати не откалибрована - нажми Calibrate");
+                return;
+            }
+            if (!PartyHasOthers())
+            {
+                SayPromote("на панели никого нет, некому передавать");
+                return;
+            }
+
+            promoteBusy = true;
+            var t = new Thread(delegate() { HandOverWorker(who); });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void HandOverWorker(string who)
+        {
+            int backX = 0, backY = 0;
+            bool haveCursor = PoeMouse.Where(out backX, out backY);
+            string error = "";
+
+            try
+            {
+                PanelShape p = PanelNow();
+                int rows = screenSeen;
+                if (rows > PanelRows) rows = PanelRows;
+
+                J(Journal.Party, "handover: looking for \"" + who + "\" among "
+                    + rows + " row(s), panel row=" + p.Y0 + " pitch=" + p.Pitch);
+
+                for (int row = 0; row < rows; row++)
+                {
+                    if (!StillTheGame())
+                    {
+                        SayPromote("игра перестала быть активным окном - остановился");
+                        return;
+                    }
+
+                    // Only occupied rows are right-clicked. An empty slot is
+                    // not part of the panel's picture, so a click there would
+                    // land in the game world, where the right button is a
+                    // skill.
+                    int cx = (p.X0 + p.X1) / 2;
+                    int cy = p.Y0 + row * p.Pitch + p.Pitch / 2;
+
+                    if (!PoeMouse.ClickAt(cx, cy, true, out error))
+                    {
+                        SayPromote("не вышло открыть меню участника: " + error);
+                        return;
+                    }
+                    J(Journal.Party, "handover: right-clicked row " + row + " at " + cx + "," + cy);
+
+                    int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
+                    int atRow = row;
+                    PromoteAim aim = Promote.Aim(screenEyes, cx, cy, sw, sh,
+                        promoteDx, promoteDy, who,
+                        delegate(string line) { J(Journal.Screen, "handover row " + atRow + ": " + line); });
+
+                    if (!aim.Found)
+                    {
+                        J(Journal.Party, "handover: row " + row + " refused - " + aim.Reason
+                            + " (прочитано прямоугольников: " + aim.Looks + ")");
+                        CloseMenu();
+                        continue;
+                    }
+
+                    // The gate again, in the instant before the click: every
+                    // reading above took time, and he may have alt-tabbed.
+                    if (!Promote.MayRun(promoteOn, who.Length > 0,
+                                        screenEyes.Blind.Length == 0, StillTheGame(),
+                                        true, DateTime.Now, DateTime.MinValue, 0))
+                    {
+                        J(Journal.Party, "handover: gate closed while the menu was opening");
+                        CloseMenu();
+                        return;
+                    }
+
+                    if (!PoeMouse.ClickAt(aim.ClickX, aim.ClickY, false, out error))
+                    {
+                        SayPromote("нашёл кнопку, но не вышло нажать: " + error);
+                        CloseMenu();
+                        return;
+                    }
+
+                    handovers++;
+                    lastPromoteTry = DateTime.Now;
+
+                    // The offset from the right-click to the plate is now
+                    // known: the next handover costs a couple of readings
+                    // instead of up to a hundred.
+                    if (promoteDx != aim.Dx || promoteDy != aim.Dy)
+                    {
+                        promoteDx = aim.Dx;
+                        promoteDy = aim.Dy;
+                        J(Journal.Screen, "handover: menu offset learned, dx=" + aim.Dx + " dy=" + aim.Dy);
+                        try { BeginInvoke(new Action(SaveQuietly)); }
+                        catch (Exception) { }
+                    }
+
+                    J(Journal.Party, "handover: clicked PROMOTE TO LEADER at "
+                        + aim.ClickX + "," + aim.ClickY + " for \"" + aim.Who
+                        + "\" (#" + handovers + ")");
+                    SayPromote("передал лидерство (#" + handovers + ") - проверь оповещение в правом нижнем углу");
+                    ProbeNotices();
+                    return;
+                }
+
+                SayPromote("никого из " + rows + " в пати не зовут \"" + who + "\" - ничего не нажимал");
+                J(Journal.Party, "handover: nobody on the panel is the runner, nothing clicked");
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "handover failed: " + ex);
+                SayPromote("сорвалось: " + ex.Message);
+            }
+            finally
+            {
+                promoteBusy = false;
+                if (haveCursor && StillTheGame())
+                    PoeMouse.MoveTo(backX, backY, out error);
+            }
+        }
+
+        // Escape, and only after a right-click that was meant to open a menu.
+        // Whether it closes PoE's context menu rather than opening the game's
+        // own menu has NOT been checked in a live game - it is written down
+        // here so the first run can check it.
+        private void CloseMenu()
+        {
+            try
+            {
+                PoeInput.Tap(PoeInput.SC_ESC);
+                J(Journal.Party, "handover: Escape sent to close the menu");
+            }
+            catch (Exception ex) { J(Journal.Error, "handover: Escape failed: " + ex); }
+        }
+
+        // NOT a check that the handover worked - a probe that collects the
+        // evidence for building one.
+        //
+        // He says the game prints party events ("so-and-so is now the leader")
+        // in the lower right, possibly nearer the middle. There is no saved
+        // frame of that area, so nothing can be read from it on purpose yet.
+        // This grabs the band, keeps it beside the journal and reads it in
+        // strips, writing down whatever comes back. Reading never clicks, so
+        // the probe cannot do harm, and after one real handover the journal
+        // will say where the line actually is.
+        public const int NoticeBandFromX = 55;     // per cent of the width
+        public const int NoticeBandFromY = 55;     // per cent of the height
+        public const int NoticeBandToY = 95;
+        public const int NoticeStripH = 26;
+
+        private void ProbeNotices()
+        {
+            if (screenEyes == null || eyes == null || !eyes.Available) return;
+            try
+            {
+                int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
+                int x = sw * NoticeBandFromX / 100;
+                int y0 = sh * NoticeBandFromY / 100;
+                int y1 = sh * NoticeBandToY / 100;
+                int w = sw - x;
+
+                int gw, gh;
+                string err;
+                byte[] band = ScreenGrab.GreyStrip(x, y0, w, y1 - y0, out gw, out gh, out err);
+                if (band != null) KeepShot("handover notice band", band, gw, gh);
+                else J(Journal.Screen, "handover: notice band did not grab: " + err);
+
+                int found = 0;
+                for (int y = y0; y + NoticeStripH <= y1; y += NoticeStripH)
+                {
+                    string note;
+                    string line = screenEyes.ReadLine(x, y, w, NoticeStripH, out note);
+                    if (line != null && line.Trim().Length > 0)
+                    {
+                        found++;
+                        J(Journal.Screen, "handover notice y=" + y + ": \"" + line + "\" (" + note + ")");
+                    }
+                }
+                J(Journal.Screen, "handover: notice probe read " + found + " line(s) in the band x>="
+                    + x + " y " + y0 + ".." + y1);
+            }
+            catch (Exception ex) { J(Journal.Error, "handover: notice probe failed: " + ex); }
+        }
+
         // ---- learning the invite notification -----------------------------
         //
         // The notification sits in the top-right band, above the minimap, and
@@ -6648,6 +7001,10 @@ namespace PoeChatMacro
             screenOn = cfg.ScreenOn;
             resumeOnLeave = cfg.ResumeOnLeave;
             inviteBackOn = cfg.InviteBackOn;
+            promoteOn = cfg.PromoteOn;
+            runnerNick = cfg.RunnerNick == null ? "" : cfg.RunnerNick;
+            promoteDx = cfg.PromoteOffsetKnown ? cfg.PromoteDx : Promote.Unknown;
+            promoteDy = cfg.PromoteOffsetKnown ? cfg.PromoteDy : Promote.Unknown;
             socialKey = cfg.SocialKey == null ? "" : cfg.SocialKey;
             stencilNotice = cfg.StencilNotice == null ? "" : cfg.StencilNotice;
             PanelShape shape = new PanelShape();
@@ -6978,6 +7335,11 @@ namespace PoeChatMacro
                 ScreenOn = screenOn,
                 ResumeOnLeave = resumeOnLeave,
                 InviteBackOn = inviteBackOn,
+                PromoteOn = promoteOn,
+                RunnerNick = runnerNick,
+                PromoteOffsetKnown = promoteDx != Promote.Unknown && promoteDy != Promote.Unknown,
+                PromoteDx = promoteDx == Promote.Unknown ? 0 : promoteDx,
+                PromoteDy = promoteDy == Promote.Unknown ? 0 : promoteDy,
                 SocialKey = socialKey,
                 StencilNotice = stencilNotice,
                 ScreenY0 = panel.Y0,

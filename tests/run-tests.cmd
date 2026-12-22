@@ -1,4 +1,4 @@
-@echo off
+﻿@echo off
 rem Builds and runs both suites. Neither needs the game running:
 rem   PoEChatMacro-macro-tests.exe   drives the real MainForm (macros, hotkeys),
 rem                                  pointed at a window title that does not exist
@@ -7,20 +7,26 @@ rem   PoEChatMacro-invite-tests.exe  offline suites: log parsing, classifier, en
 setlocal
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
-set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Telegram.cs" "%~dp0..\src\ScreenGrab.cs" "%~dp0..\src\PartyPanel.cs" "%~dp0..\src\Stencil.cs" "%~dp0..\src\InviteBack.cs" "%~dp0..\src\VocabEditor.cs" "%~dp0..\src\Journal.cs" "%~dp0..\src\Questions.cs"
+set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Telegram.cs" "%~dp0..\src\ScreenGrab.cs" "%~dp0..\src\PartyPanel.cs" "%~dp0..\src\Stencil.cs" "%~dp0..\src\InviteBack.cs" "%~dp0..\src\VocabEditor.cs" "%~dp0..\src\Journal.cs" "%~dp0..\src\Questions.cs" "%~dp0..\src\GameText.cs" "%~dp0..\src\GameEyes.cs" "%~dp0..\src\Promote.cs"
+rem The reader pair and the evidence frames live outside git: the tests
+rem that need them skip honestly when they are not there.
+set POE_MODEL=%~dp0..\model.bin
+set POE_FRAMES=%~dp0..\..\poe-craft\ocr-handoff\frames
+
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
-"%CSC%" -nologo -target:exe -main:MacroTests -out:"%OUT1%" %REFS% %SRC% %NEW% "%~dp0MacroTests.cs"
+"%CSC%" -nologo -target:exe -platform:x64 -main:MacroTests -out:"%OUT1%" %REFS% %SRC% %NEW% "%~dp0MacroTests.cs"
 if errorlevel 1 exit /b 1
 
 set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
-"%CSC%" -nologo -target:exe -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% %SRC% %NEW% ^
+"%CSC%" -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% %SRC% %NEW% ^
   "%~dp0TestKit.cs" "%~dp0TestMain.cs" "%~dp0ChatLogTests.cs" "%~dp0ClassifierTests.cs" ^
   "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs" ^
   "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs" "%~dp0TelegramTests.cs" "%~dp0PartyPanelTests.cs" ^
   "%~dp0ThemeTests.cs" "%~dp0StencilTests.cs" "%~dp0InviteBackTests.cs" ^
-  "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs"
+  "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs" ^
+  "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs"
 if errorlevel 1 exit /b 1
 
 echo --- macro suite

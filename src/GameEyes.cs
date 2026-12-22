@@ -1,0 +1,258 @@
+﻿// GameEyes.cs - the program's eyes: the vendored PoeOcr reader, loaded once.
+//
+// src\GameText.cs and model.bin are a PAIR delivered by the reader project and
+// vendored here verbatim: GameText.cs is never edited in this repository. Their
+// sha256 and the numbers measured for them are in docs\READER.md; an update is
+// a replacement of both files and of those hashes, nothing else.
+//
+// Everything above the reader is here: loading it once without ever throwing,
+// the gates a grab has to pass before it is believed, and a heartbeat, because
+// eyes that have quietly stopped seeing are worse than no eyes.
+
+using System;
+using System.IO;
+
+namespace PoeChatMacro
+{
+    // Anything that can read one line of game text out of a screen rectangle,
+    // or refuse with a reason.
+    //
+    // There are two implementations: ScreenEyes, which grabs the real screen,
+    // and the frame-backed one the tests use. The decision code in Promote
+    // talks only to this, which is how a sequence that must never click on a
+    // refusal can be tested without a desktop and without the game running.
+    internal interface IScreenText
+    {
+        // True only when the rectangle holds exactly this text. The note is
+        // for the journal either way: on a refusal it carries the reason and
+        // the reading that was refused.
+        bool Confirm(int x, int y, int w, int h, string expected, out string note);
+
+        // The line as read, or null when it was refused. The note is the
+        // reason on a refusal, the confidence on a reading.
+        string ReadLine(int x, int y, int w, int h, out string note);
+
+        // Why the eyes are not working, or "" when they are. Checked before a
+        // sequence starts, so it can say so instead of silently doing nothing.
+        string Blind { get; }
+    }
+
+    // The model, loaded once. Pure over grey arrays: it knows nothing about
+    // the screen, which is what lets the tests feed it a saved frame.
+    internal sealed class GameEyes
+    {
+        public const string ModelFile = "model.bin";
+
+        // A few threads, not all of them: this runs beside the game.
+        public const int Threads = 4;
+
+        private readonly PoeOcr.GameTextReader reader;
+        private readonly string why;
+        private int reads;
+        private int refusals;
+        private DateTime lastRead = DateTime.MinValue;
+        private readonly object tally = new object();
+
+        private GameEyes(PoeOcr.GameTextReader r, string problem)
+        {
+            reader = r;
+            why = problem == null ? "" : problem;
+        }
+
+        public static string DefaultModelPath()
+        {
+            try
+            {
+                return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ModelFile);
+            }
+            catch (Exception) { return ModelFile; }
+        }
+
+        // Never throws and never returns null: a missing or broken model.bin
+        // comes back as eyes that are blind and say why.
+        public static GameEyes Load(string path)
+        {
+            string p = string.IsNullOrEmpty(path) ? DefaultModelPath() : path;
+            try
+            {
+                if (!File.Exists(p))
+                    return new GameEyes(null, "нет файла " + ModelFile + " рядом с программой");
+
+                PoeOcr.GameTextReader r = PoeOcr.GameTextReader.Load(p);
+                r.MaxThreads = Threads;
+                return new GameEyes(r, "");
+            }
+            catch (Exception ex)
+            {
+                return new GameEyes(null, ModelFile + " не загрузился: " + ex.Message);
+            }
+        }
+
+        public bool Available { get { return reader != null; } }
+        public string Why { get { return why; } }
+
+        public int Reads { get { lock (tally) { return reads; } } }
+        public int Refusals { get { lock (tally) { return refusals; } } }
+        public DateTime LastRead { get { lock (tally) { return lastRead; } } }
+
+        // The heartbeat, for the journal and for the owner's screen line.
+        public string Heartbeat(DateTime now)
+        {
+            int r, bad;
+            DateTime at;
+            lock (tally) { r = reads; bad = refusals; at = lastRead; }
+            if (!Available) return "глаза выключены: " + why;
+            if (r == 0) return "глаза загружены, ещё ничего не читали";
+            double ago = (now - at).TotalSeconds;
+            if (ago < 0) ago = 0;
+            return "прочитано " + r + ", отказов " + bad
+                 + ", последнее чтение " + ago.ToString("0") + " с назад";
+        }
+
+        private void Counted(bool refused)
+        {
+            lock (tally)
+            {
+                reads++;
+                if (refused) refusals++;
+                lastRead = DateTime.Now;
+            }
+        }
+
+        // ---- the two calls, straight onto the frozen surface ---------------
+
+        public bool Confirm(byte[] grey, int w, int h, string expected, out string note)
+        {
+            note = "";
+            if (!Available) { note = why; return false; }
+            if (grey == null) { note = "нет картинки"; return false; }
+            if (string.IsNullOrEmpty(expected)) { note = "нечего подтверждать"; return false; }
+
+            try
+            {
+                PoeOcr.ReadResult r = reader.ReadExpected(grey, w, h, expected);
+                Counted(r.Refused);
+                if (r.Refused)
+                {
+                    note = r.Reason + " (прочитано \"" + Short(r.Text) + "\")";
+                    return false;
+                }
+                note = "подтверждено, conf " + r.MinCharConf.ToString("0.000");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Counted(true);
+                note = "чтение сорвалось: " + ex.Message;
+                return false;
+            }
+        }
+
+        public string ReadLine(byte[] grey, int w, int h, out string note)
+        {
+            note = "";
+            if (!Available) { note = why; return null; }
+            if (grey == null) { note = "нет картинки"; return null; }
+
+            try
+            {
+                PoeOcr.ReadResult r = reader.Read(grey, w, h,
+                    PoeOcr.GameTextReader.GeneralConfMin, PoeOcr.GameTextReader.GeneralGapMax);
+                Counted(r.Refused);
+                if (r.Refused)
+                {
+                    note = r.Reason + " (прочитано \"" + Short(r.Text) + "\")";
+                    return null;
+                }
+                note = "conf " + r.MinCharConf.ToString("0.000");
+                return r.Text;
+            }
+            catch (Exception ex)
+            {
+                Counted(true);
+                note = "чтение сорвалось: " + ex.Message;
+                return null;
+            }
+        }
+
+        // A refused reading goes into the journal only as evidence, so it is
+        // kept short and kept on one line.
+        public static string Short(string s)
+        {
+            if (s == null) return "";
+            string t = s.Replace("\r", " ").Replace("\n", " ").Replace("\t", " ");
+            return t.Length <= 60 ? t : t.Substring(0, 60) + "...";
+        }
+    }
+
+    // The live eyes: the real screen, with the gates in front of it.
+    //
+    // Three things are checked before any rectangle is believed, because a
+    // reviewer found all three missing from the design that failed: the game
+    // has to be the window in front, the grab has to succeed, and an all-black
+    // frame means exclusive fullscreen and is refused rather than read.
+    internal sealed class ScreenEyes : IScreenText
+    {
+        private readonly GameEyes eyes;
+        private readonly Func<bool> gameInFront;
+        private string lastGrabError = "";
+
+        public ScreenEyes(GameEyes model, Func<bool> foreground)
+        {
+            eyes = model;
+            gameInFront = foreground;
+        }
+
+        public GameEyes Model { get { return eyes; } }
+
+        public string Blind
+        {
+            get
+            {
+                if (eyes == null) return "глаза не созданы";
+                if (!eyes.Available) return eyes.Why;
+                if (gameInFront != null && !gameInFront()) return "окно игры не впереди";
+                return "";
+            }
+        }
+
+        // null plus a reason, never an exception: this runs on the watcher
+        // thread and on the UI thread, and neither may die of a screen grab.
+        private byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string reason)
+        {
+            gotW = 0; gotH = 0; reason = "";
+
+            string blind = Blind;
+            if (blind.Length > 0) { reason = blind; return null; }
+
+            byte[] grey = ScreenGrab.GreyStrip(x, y, w, h, out gotW, out gotH, out lastGrabError);
+            if (grey == null)
+            {
+                reason = "не снялся экран: " + lastGrabError;
+                return null;
+            }
+            if (PartyPanel.IsBlank(grey, gotW, gotH))
+            {
+                reason = "кадр чёрный - игра в эксклюзивном полноэкранном режиме";
+                return null;
+            }
+            return grey;
+        }
+
+        public bool Confirm(int x, int y, int w, int h, string expected, out string note)
+        {
+            int gw, gh;
+            byte[] grey = Grab(x, y, w, h, out gw, out gh, out note);
+            if (grey == null) return false;
+            return eyes.Confirm(grey, gw, gh, expected, out note);
+        }
+
+        public string ReadLine(int x, int y, int w, int h, out string note)
+        {
+            int gw, gh;
+            byte[] grey = Grab(x, y, w, h, out gw, out gh, out note);
+            if (grey == null) return null;
+            return eyes.ReadLine(grey, gw, gh, out note);
+        }
+    }
+}

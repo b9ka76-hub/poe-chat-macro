@@ -27,6 +27,8 @@ namespace PoeChatMacro
             ControlsTests.RunAll();
             JournalTests.RunAll();
             QuestionsTests.RunAll();
+            GameEyesTests.RunAll();
+            PromoteTests.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0

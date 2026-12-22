@@ -696,6 +696,10 @@ namespace PoeChatMacro
                 SetF(f, "onlyGameFull", true);
                 SetF(f, "screenOn", true);
                 SetF(f, "resumeOnLeave", true);
+                SetF(f, "promoteOn", true);
+                SetF(f, "runnerNick", "TheRunner");
+                SetF(f, "promoteDx", 12);
+                SetF(f, "promoteDy", 95);
 
                 Settings snap = (Settings)Call(f, "CaptureSettings");
 
@@ -719,6 +723,11 @@ namespace PoeChatMacro
                     "CaptureSettings keeps InviteOnlyGameFull");
                 TestKit.Eq(snap.ScreenOn, true, "CaptureSettings keeps ScreenOn");
                 TestKit.Eq(snap.ResumeOnLeave, true, "CaptureSettings keeps ResumeOnLeave");
+                TestKit.Eq(snap.PromoteOn, true, "CaptureSettings keeps PromoteOn");
+                TestKit.Eq(snap.RunnerNick, "TheRunner", "CaptureSettings keeps RunnerNick");
+                TestKit.Eq(snap.PromoteOffsetKnown, true, "CaptureSettings keeps that the offset is known");
+                TestKit.Eq(snap.PromoteDx + "," + snap.PromoteDy, "12,95",
+                    "CaptureSettings keeps the learned menu offset");
 
                 // The second half of the theme switch: BuildUi(snapshot) must
                 // put every value back into the live fields, or the capture was
@@ -744,6 +753,10 @@ namespace PoeChatMacro
                 TestKit.Eq(F(f, "onlyGameFull"), true, "BuildUi restores onlyGameFull");
                 TestKit.Eq(F(f, "screenOn"), true, "BuildUi restores screenOn");
                 TestKit.Eq(F(f, "resumeOnLeave"), true, "BuildUi restores resumeOnLeave");
+                TestKit.Eq(F(f, "promoteOn"), true, "BuildUi restores promoteOn");
+                TestKit.Eq(F(f, "runnerNick"), "TheRunner", "BuildUi restores runnerNick");
+                TestKit.Eq(F(f, "promoteDx") + "," + F(f, "promoteDy"), "12,95",
+                    "BuildUi restores the learned menu offset - a theme switch does not forget it");
 
                 // Carry-over 1: the asking price is no longer hardcoded in the
                 // classifier. Adopting the settings must move it, or "за 4
