@@ -17,6 +17,7 @@ namespace PoeChatMacro
             Duplicates();
             Membership();
             Payments();
+            Stickiness();
             Attribution();
             Rounds();
             Closing();
@@ -68,6 +69,18 @@ namespace PoeChatMacro
                 "a name with a tab makes no row: the file is tab separated");
             TestKit.Eq(Ledger.Begin("k8", T0).WithInvite("Astramira", -1, JoinWay.Engine, T0).Count, 0,
                 "a negative price makes no row");
+
+            // A price of 0 is a caller's bug, not a free invite: Complete needs
+            // price > 0, so such a row could never leave the queue and would
+            // reach the debtors file owing nothing. It must not be made at all.
+            TestKit.Ok(LedgerRow.Make("Astramira", 0, JoinWay.Engine, T0) == null,
+                "a price of 0 makes no row");
+            Ledger free = Ledger.Begin("k8", T0).WithInvite("Astramira", 0, JoinWay.Engine, T0);
+            TestKit.Eq(free.Count, 0, "and no invite of one lands in the ledger");
+            TestKit.Eq(free.Incomplete().Length, 0, "so nothing sits in the queue for ever");
+            TestKit.Eq(free.Debtors().Length, 0, "and nobody reaches the debtors owing 0");
+            TestKit.Ok(LedgerRow.Make("Astramira", 1, JoinWay.Engine, T0) != null,
+                "one divine is the smallest price a row can hold");
         }
 
         private static void Duplicates()
@@ -141,6 +154,46 @@ namespace PoeChatMacro
             TestKit.Eq(traded.Row("Corvethil").State, PayState.Traded, "a trade with no amount read");
             TestKit.Eq(traded.Row("Corvethil").Paid, 0, "and no divines invented for it");
             TestKit.Ok(traded.Row("Corvethil").Complete, "it still completes the row");
+        }
+
+        // Completion is sticky. Every check here fails if the guard in
+        // Ledger.Replace (or the one in LedgerRow.WithPayment) is taken out:
+        // a player who has paid being asked again is the wrong-player class of
+        // bug the design's anti-goals name.
+        private static void Stickiness()
+        {
+            TestKit.Suite("Ledger: a complete row is never re-opened");
+
+            Ledger traded = Three().WithTraded("Corvethil");
+
+            // A trade window opening on a row already settled by trade.
+            Ledger open = traded.WithTradeOpen("Corvethil");
+            TestKit.Eq(open.Row("Corvethil").State, PayState.Traded,
+                "a trade window does not re-open a row settled by trade");
+            TestKit.Ok(open.Row("Corvethil").Complete, "it keeps its trade mark");
+            TestKit.Eq(open.Incomplete().Length, 2, "and stays out of the queue");
+            TestKit.Ok(ReferenceEquals(traded, open), "nothing changed, so the ledger is not rebuilt");
+
+            Ledger paid = Three().WithPayment("Astramira", 3);
+            TestKit.Eq(paid.WithTradeOpen("Astramira").Row("Astramira").State, PayState.Paid,
+                "nor a row that paid in full");
+            TestKit.Eq(paid.WithQueued("Astramira").Row("Astramira").State, PayState.Paid,
+                "a new round does not queue a paid row");
+            TestKit.Eq(paid.WithRequestSent("Astramira", T0.AddMinutes(5)).Row("Astramira").Attempts, 0,
+                "and no trade request is counted against it");
+
+            // A part payment landing on a traded row: the sum is recorded, the
+            // trade mark survives, the row does not go back into the queue.
+            Ledger late = traded.WithPayment("Corvethil", 1);
+            TestKit.Eq(late.Row("Corvethil").Paid, 1, "a late divine on a traded row is recorded");
+            TestKit.Eq(late.Row("Corvethil").State, PayState.Traded, "the trade mark survives it");
+            TestKit.Ok(late.Row("Corvethil").Complete, "so the row is still complete");
+            TestKit.Eq(late.Debtors().Length, 2, "and the player is not a debtor");
+
+            // Over-payment on a paid row keeps Paid, not Underpaid.
+            Ledger more = paid.WithPayment("Astramira", 1);
+            TestKit.Eq(more.Row("Astramira").Paid, 4, "more divines are still added to the sum");
+            TestKit.Eq(more.Row("Astramira").State, PayState.Paid, "and the row stays paid");
         }
 
         private static void Attribution()
@@ -314,6 +367,15 @@ namespace PoeChatMacro
                 TestKit.Ok(part != null, "the ledger still loads");
                 TestKit.Eq(part.Count, 2, "without the row that could not be read");
                 TestKit.Ok(part.Row("Astramira") != null, "the rows around it are intact");
+
+                // A stored price of 0 could never complete either, so the row
+                // is dropped like any other one that cannot be defended.
+                lines[2] = "row\tBerenkar\t0\t0\t0\t0\t0\t0";
+                File.WriteAllLines(Ledger.FileFor(dir), lines);
+                Ledger zero = Ledger.Load(dir);
+                TestKit.Ok(zero != null, "a 0-price row does not cost the file");
+                TestKit.Ok(zero.Row("Berenkar") == null, "but that row is not restored");
+                TestKit.Eq(zero.Count, 2, "the rest of the party is kept");
             }
             finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
         }

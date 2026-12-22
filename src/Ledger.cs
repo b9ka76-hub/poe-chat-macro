@@ -99,12 +99,21 @@ namespace PoeChatMacro
         public int Left { get { return _price - _paid > 0 ? _price - _paid : 0; } }
 
         // Null when the row could not be defended: no name, a name the file
-        // cannot hold, or a price that is not a whole number of divines >= 0.
+        // cannot hold, or a price that is not a whole number of divines >= 1.
+        //
+        // Price 0 is REFUSED. Every invite path of the design (section 5) hands
+        // over either the base price or the price the player named, rounded up
+        // to a whole divine, so a 0 here is a caller's bug - an unread setting
+        // or an unparsed offer - never a real price. Taking it would make a row
+        // that Complete can never satisfy (price > 0 && paid >= price): it
+        // would sit in the queue for ever and then reach the debtors file owing
+        // 0. Refusing it loses the invite at the one place that can still see
+        // why, instead of writing a real debt off as paid.
         public static LedgerRow Make(string name, int price, JoinWay way, DateTime at)
         {
             string n = Clean(name);
             if (n == null) return null;
-            if (price < 0) return null;
+            if (price < 1) return null;
             if (way < JoinWay.Engine || way > JoinWay.Trade) return null;
             return new LedgerRow(n, price, 0, PayState.Invited, 0, Storable(at), way);
         }
@@ -115,7 +124,9 @@ namespace PoeChatMacro
         {
             string n = Clean(name);
             if (n == null) return null;
-            if (price < 0 || paid < 0 || attempts < 0) return null;
+            // Same price rule as Make: a stored 0-price row could never
+            // complete, so it is dropped like any other unreadable row.
+            if (price < 1 || paid < 0 || attempts < 0) return null;
             if (state < PayState.Invited || state > PayState.Traded) return null;
             if (way < JoinWay.Engine || way > JoinWay.Trade) return null;
             return new LedgerRow(n, price, paid, state, attempts, at, way);
@@ -149,11 +160,20 @@ namespace PoeChatMacro
         }
 
         // divines > 0 only; the state follows the sum, never the other way.
+        //
+        // Completion is sticky. A row that is already complete still takes the
+        // divines - the sum is what happened - but keeps its state, so a part
+        // payment landing on a Traded row cannot turn it back into Underpaid
+        // and lose its "paid by trade" mark. Without this, a row completed by
+        // WithTraded (paid 0) and then credited 1 of 3 divines would go back
+        // into the queue and be asked for money it has already handed over.
         public LedgerRow WithPayment(int divines)
         {
             if (divines <= 0) return this;
             int paid = _paid + divines;
-            PayState state = (_price > 0 && paid >= _price) ? PayState.Paid : PayState.Underpaid;
+            PayState state = Complete
+                ? _state
+                : ((_price > 0 && paid >= _price) ? PayState.Paid : PayState.Underpaid);
             return new LedgerRow(_name, _price, paid, state, _attempts, _invitedAt, _way);
         }
     }
@@ -364,6 +384,9 @@ namespace PoeChatMacro
             return r.Complete ? r : r.WithState(PayState.Queued);
         }
 
+        // A settled row is not re-opened by a trade window, and takes no
+        // further request: Replace refuses any edit that would unsettle a
+        // complete row, so these two need no guard of their own.
         private static LedgerRow ToTradeOpen(LedgerRow r)
         {
             return r.WithState(PayState.TradeOpen);
@@ -376,11 +399,26 @@ namespace PoeChatMacro
 
         private static LedgerRow ToAttempt(LedgerRow r) { return r.WithAttempt(); }
 
+        // OPEN QUESTION (the owner has not answered it yet): what a Traded mark
+        // should do to a row that is already UNDERPAID - does the trade settle
+        // the rest, or is it a second part payment whose amount we could not
+        // read? Until he says, the mark wins and the row counts as complete,
+        // which is what stage 1 did; it is the only branch here that may need
+        // to change when the answer comes.
         private static LedgerRow ToTraded(LedgerRow r) { return r.WithState(PayState.Traded); }
 
         private static Func<LedgerRow, LedgerRow> Pay(int divines)
         {
             return delegate(LedgerRow r) { return r.WithPayment(divines); };
+        }
+
+        // Nothing more is owed AND the state says so. A row can be Complete by
+        // the sum while wearing a mid-collection state (TradeOpen, RequestSent)
+        // - which is exactly the regression Replace refuses, so the test for it
+        // must look at the state, not only at Complete.
+        private static bool Settled(LedgerRow r)
+        {
+            return r.Complete && (r.State == PayState.Paid || r.State == PayState.Traded);
         }
 
         private Ledger Replace(string name, Change change)
@@ -390,6 +428,13 @@ namespace PoeChatMacro
             if (i < 0) return this;
             LedgerRow row = change.Apply(_rows[i]);
             if (row == null || ReferenceEquals(row, _rows[i])) return this;
+            // Completion is sticky, for every edit there is and every edit
+            // added later: nothing may turn a settled row back into one the
+            // collector will chase, or into one the panel shows mid-collection.
+            // This is the wrong-player class of bug the design's anti-goals
+            // name - a player who has paid being asked again, and a ✓
+            // disappearing off the panel.
+            if (_rows[i].Complete && !Settled(row)) return this;
             LedgerRow[] rows = Rows();
             rows[i] = row;
             return new Ledger(_id, _started, _round, _handedOver, rows);
