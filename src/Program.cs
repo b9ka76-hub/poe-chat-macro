@@ -210,6 +210,7 @@ namespace PoeChatMacro
         [DataMember] public bool InviteOn = false;
         [DataMember] public int InviteSlots = DefaultSlots;
         [DataMember] public string GameLogPath = "";
+        [DataMember] public string CharacterName = "";
         [DataMember] public string IgnoreList = "";          // one name per line
         [DataMember] public string ApiKey = "";              // never committed
         [DataMember] public string ApiModel = DefaultApiModel;
@@ -293,6 +294,7 @@ namespace PoeChatMacro
         {
             if (InviteSlots <= 0) InviteSlots = DefaultSlots;
             if (GameLogPath == null) GameLogPath = "";
+            if (CharacterName == null) CharacterName = "";
             if (IgnoreList == null) IgnoreList = "";
             if (TgToken == null) TgToken = "";
             if (TgChat == null) TgChat = "";
@@ -644,7 +646,7 @@ namespace PoeChatMacro
         // Invites tab's controls to them; until then they are the only copy,
         // and CaptureSettings reads them straight back, which is what keeps
         // them alive across a theme switch.
-        private bool inviteOn;
+        private volatile bool inviteOn;     // the watcher thread reads it for every log line
         private int inviteSlots = Settings.DefaultSlots;
         private bool onlyGameFull;
         private bool tgOn;
@@ -709,6 +711,7 @@ namespace PoeChatMacro
         // most this often - and only when it actually says something new.
         private const int TgEditEveryMs = 15000;
         private string gameLogPath = "";
+        private volatile string characterName = "";
         private string ignoreList = "";
         private string apiKey = "";
         private string apiModel = Settings.DefaultApiModel;
@@ -793,6 +796,19 @@ namespace PoeChatMacro
         private InviteConfig engineCfg;
         private readonly object engineLock = new object();
         private ModelClassifier model;
+
+        // The tail has a second reader: the overlay's chat feed. While the
+        // overlay is open the log is read even with the auto-invite off, and
+        // then the feed is the only one that gets the lines - WatcherLoop keeps
+        // the engine out of it. Written on the UI thread, read on the watcher's.
+        private volatile bool feedWanted;
+        internal bool FeedWanted { get { return feedWanted; } }
+        // Every watcher thread is started with the next number and leaves once
+        // the number has moved on. Stop followed at once by Start - picking a
+        // new log file, closing and reopening the overlay - used to wake the
+        // old thread up again beside the new one: StopWatcher does not wait
+        // for it, and StartWatcher raises the very flag it was told to watch.
+        private volatile int watcherGen;
 
         // The engine emits Invite and StopCycle in the same batch for the fifth
         // invite. Stopping at once kills the sender before DrainInbox types
@@ -2831,6 +2847,7 @@ namespace PoeChatMacro
                 inpLogPath.Inner.Text = gameLogPath;
                 StopWatcher(null);
                 if (inviteOn) StartWatcher();
+                else if (feedWanted) StartWatcher();
             }
         }
 
@@ -3000,29 +3017,51 @@ namespace PoeChatMacro
 
         private void StartWatcher()
         {
-            if (watcher != null && watcher.IsAlive) return;
+            // The tail may already be running for the overlay alone when the
+            // auto-invite is ticked. The thread is left as it is, but the
+            // engine still has to be made ready: returning here, as this used
+            // to, left it null and every whisper was dropped without a word.
+            bool alive = watcher != null && watcher.IsAlive;
 
             string path = gameLogPath == null ? "" : gameLogPath.Trim();
-            if (path.Length == 0 || !File.Exists(path))
+            if (!alive && (path.Length == 0 || !File.Exists(path)))
             {
                 UpdateStatus("Point 'Game log' at the game's Client.txt first.");
                 return;
             }
 
-            lock (engineLock)
+            // The overlay alone only reads: no engine and no gateway model
+            // until the auto-invite is asked for.
+            if (inviteOn)
             {
-                if (engine == null)
+                lock (engineLock)
                 {
-                    engineCfg = CaptureSettings().ToInviteConfig();
-                    engine = new InviteEngine(engineCfg, ClassifyWhisper);
+                    if (engine == null)
+                    {
+                        engineCfg = CaptureSettings().ToInviteConfig();
+                        engine = new InviteEngine(engineCfg, ClassifyWhisper);
+                    }
                 }
+                SyncEngineConfig();
+                RebuildModel();
             }
-            SyncEngineConfig();
-            RebuildModel();
+
+            if (alive)
+            {
+                // StopWatcher may have left its "still reading for the
+                // overlay" line on screen, and with the auto-invite back on
+                // that is no longer what is happening.
+                LogTail running = tail;
+                if (inviteOn && running != null && pendingStatus == FeedOnlyStatus)
+                    UpdateStatus("Watching " + running.Path);
+                return;
+            }
 
             tail = new LogTail(path);
+            LogTail own = tail;
+            int gen = ++watcherGen;
             watcherRunning = true;
-            watcher = new Thread(WatcherLoop);
+            watcher = new Thread(delegate() { WatcherLoop(gen, own); });
             watcher.IsBackground = true;
             watcher.Start();
             UpdateStatus("Watching " + path);
@@ -3030,6 +3069,17 @@ namespace PoeChatMacro
 
         private void StopWatcher(string reason)
         {
+            // A reason means the owner switched the auto-invite off. With the
+            // overlay open that must not take the log away from it: the tail
+            // goes on, and WatcherLoop already keeps the engine out of it once
+            // inviteOn is false. The rule sits here and not in the switch's
+            // handler so that it holds however the Invites page is built.
+            if (!string.IsNullOrEmpty(reason) && feedWanted && !inviteOn && watcherRunning)
+            {
+                UpdateStatus(FeedOnlyStatus);
+                return;
+            }
+
             watcherRunning = false;
             watcher = null;
             if (!string.IsNullOrEmpty(reason)) UpdateStatus(reason);
@@ -3037,10 +3087,18 @@ namespace PoeChatMacro
 
         private LogTail tail;
 
-        private void WatcherLoop()
+        // mine is the number this thread was started with (see watcherGen).
+        // `tail` in here is the parameter, not the field: the one LogTail this
+        // thread was started with. The field belongs to whichever thread was
+        // started last, and LogTail keeps its place in the file unguarded, so
+        // a thread that re-read the field could end up reading beside its
+        // successor.
+        private void WatcherLoop(int mine, LogTail tail)
         {
             while (watcherRunning)
             {
+                // Replaced by a later Start: leave, and touch nothing on the way.
+                if (watcherGen != mine) break;
                 try
                 {
                     LogTail t = tail;
@@ -3049,17 +3107,45 @@ namespace PoeChatMacro
                     List<string> lines = t.ReadNew();
                     for (int i = 0; i < lines.Count && watcherRunning; i++)
                     {
+                        if (watcherGen != mine) break;      // replaced in mid-batch
                         ChatLine parsed = ChatLog.Parse(lines[i]);
+                        // The switch is read once per line, so the feed and
+                        // the engine cannot disagree about whether a verdict
+                        // is on its way.
+                        bool engineOn = inviteOn;
+                        parsed.FeedId = FeedOffer(lines[i], DateTime.UtcNow,
+                            engineOn && parsed.Kind == ChatKind.Whisper
+                                && !string.IsNullOrEmpty(parsed.Name));
                         if (parsed.Kind == ChatKind.None) continue;
+                        // The overlay alone: the feed has the line, and the
+                        // engine never hears of it.
+                        if (!engineOn) continue;
                         OfferLine(parsed, DateTime.UtcNow);
                     }
+                    if (watcherGen != mine) break;
                     if (lines.Count > 0) PostInviteRefresh();
+                    // Counting the party off the screen and inviting back are
+                    // the auto-invite's, as they always were: without it this
+                    // loop did not run at all, and now it runs for the overlay.
+                    // The three calls keep their old indentation on purpose -
+                    // another branch is editing them, and re-indenting them
+                    // here would turn that merge into a conflict.
+                    if (inviteOn)
+                    {
                     PollPanel(DateTime.UtcNow);
                     PollInvites(DateTime.UtcNow);
                     PollDaySummary(DateTime.Now);
+                    }
                 }
                 catch (Exception ex)
                 {
+                    // A thread that has already been replaced must not switch
+                    // off the one that took over.
+                    if (watcherGen != mine)
+                    {
+                        J(Journal.Error, "a replaced watcher failed: " + ex);
+                        break;
+                    }
                     Post("Watcher stopped: " + ex.Message);
                     J(Journal.Error, "watcher stopped: " + ex);
                     watcherRunning = false;
@@ -3069,6 +3155,111 @@ namespace PoeChatMacro
                 for (int slept = 0; slept < WatcherPollMs && watcherRunning; slept += 50)
                     Thread.Sleep(50);
             }
+        }
+
+        // ---- the overlay's half of the tail --------------------------------
+
+        // What the status line says while the tail runs for the overlay alone.
+        internal const string FeedOnlyStatus =
+            "Auto-invite off. Still reading the log for the overlay.";
+
+        // The overlay opening (true) and closing (false). UI thread only, like
+        // every other caller of StartWatcher: it writes the status line.
+        internal void SetFeedWanted(bool on)
+        {
+            if (on)
+            {
+                feedWanted = true;
+                StartWatcher();
+                return;
+            }
+
+            feedWanted = false;
+            if (inviteOn) return;       // the auto-invite still wants the log
+            bool was = watcherRunning;
+            StopWatcher(null);
+            // Said only when something did stop, so the line he reads does not
+            // go on claiming that the log is being read.
+            if (was) UpdateStatus("Watcher off.");
+        }
+
+        // His own character, as the game log spells it; "" until it is known.
+        internal string CharacterName { get { return characterName; } }
+
+        // Every raw line of the log, in file order, before the engine sees
+        // any of it. Answers with the id of the feed line it became, or 0
+        // when it became none. awaitVerdict says the auto-invite is about to
+        // classify this whisper, so its feed line has a verdict coming.
+        //
+        // It never throws. An exception on the watcher thread stops the tail
+        // for the rest of the session, and a fault in the overlay's feed must
+        // not cost the auto-invite its log.
+        internal long FeedOffer(string rawLine, DateTime now, bool awaitVerdict)
+        {
+            try
+            {
+                // Nothing is kept yet: the feed itself is the next step.
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                J(Journal.Error, "overlay feed: " + ex.Message);
+                return 0;
+            }
+        }
+
+        // ---- what was typed lately -----------------------------------------
+        //
+        // The game echoes a line sent to a chat channel back into its own log
+        // under the sender's character name. Remembering the last few lines
+        // this program typed is what lets that echo name the owner's
+        // character without asking him. The memory is short on purpose: an
+        // echo arrives within a poll or two, and an old line that happens to
+        // match somebody else's words would name the wrong man.
+        //
+        // Nothing calls NoteTyped yet. The send path is being reworked on its
+        // own, and the one call it needs is added there once that lands.
+        internal const int EchoWindowMs = 15000;
+        private const int TypedCap = 8;
+
+        private struct TypedLine
+        {
+            public string Text;
+            public DateTime At;
+        }
+
+        // Its own lock: the sender's thread writes and the watcher's reads.
+        private readonly object typedLock = new object();
+        private readonly List<TypedLine> typed = new List<TypedLine>();
+
+        internal void NoteTyped(string text, DateTime now)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            lock (typedLock)
+            {
+                for (int i = typed.Count - 1; i >= 0; i--)
+                    if (!EchoFresh(typed[i].At, now)) typed.RemoveAt(i);
+                typed.Add(new TypedLine { Text = text, At = now });
+                if (typed.Count > TypedCap) typed.RemoveAt(0);
+            }
+        }
+
+        // What an echo arriving at `now` may still be matched against, oldest
+        // first. Reading takes nothing out.
+        internal string[] TypedLately(DateTime now)
+        {
+            List<string> fresh = new List<string>();
+            lock (typedLock)
+            {
+                for (int i = 0; i < typed.Count; i++)
+                    if (EchoFresh(typed[i].At, now)) fresh.Add(typed[i].Text);
+            }
+            return fresh.ToArray();
+        }
+
+        private static bool EchoFresh(DateTime at, DateTime now)
+        {
+            return (now - at).TotalMilliseconds <= EchoWindowMs;
         }
 
         // ---- reading several buyers at once -------------------------------
@@ -7032,6 +7223,7 @@ namespace PoeChatMacro
             shape.Edge = cfg.ScreenEdge;
             SetPanel(shape);
             gameLogPath = cfg.GameLogPath;
+            characterName = cfg.CharacterName;
             ignoreList = cfg.IgnoreList;
             apiKey = cfg.ApiKey;
             apiModel = cfg.ApiModel;
@@ -7364,6 +7556,7 @@ namespace PoeChatMacro
                 ScreenX1 = panel.X1,
                 ScreenEdge = panel.Edge,
                 GameLogPath = gameLogPath,
+                CharacterName = characterName,
                 IgnoreList = ignoreList,
                 ApiKey = apiKey,
                 ApiModel = apiModel,
