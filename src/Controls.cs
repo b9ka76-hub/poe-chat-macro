@@ -1,13 +1,17 @@
-﻿// shadcn-flavoured WinForms controls: owner-drawn, no third-party dependency.
-// Geometry follows the kit: 32px control height, 10px radius, 1px border,
-// 14px/20px label text, 12px helper text.
+﻿// The controls kit, owner-drawn, no third-party dependency. Contract: docs/REDESIGN.md sections 4 and 9;
+// pixels: tools/mock/Mock.cs; the page authors' manual: docs/redesign/KIT.md.
 //
-// All text goes through Theme.DrawText, which centres on the measured glyph box -
-// WinForms' own VerticalCenter centres the font line box and reads as too high.
+// Every shape and glyph goes through the Kit drawing primitives (Kit.cs), which are the mock's own: strokes
+// on half-pixel centres so a 1 px line is one crisp row of pixels, text placed by its BASELINE (cap height
+// centred in the box) through TextRenderer - WinForms' own VerticalCenter centres the line box and reads high.
+// Colours come only from Theme.P's redesign tokens, faces only from the Theme.Font* roles.
+// Hover and focus are a step, never a hue: a stroke goes Line -> LineHi, a text button's caption Dim -> Ink.
+// Raised is never a hover colour. The class names (Shad*) stay: the tests compile against them.
 
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace PoeChatMacro
@@ -16,10 +20,12 @@ namespace PoeChatMacro
 
     // ------------------------------------------------------------------ card
 
+    // A recessed area: Well, no stroke (REDESIGN.md section 9, "Pane"). DrawBorder adds a 1 px Line.
     internal sealed class ShadCard : Panel
     {
-        public int Radius = Theme.RadiusLg;
-        public bool DrawBorder = true;
+        /// <summary>Capped at Kit.Radius (3).</summary>
+        public int Radius = Kit.Radius;
+        public bool DrawBorder = false;
 
         public ShadCard()
         {
@@ -30,16 +36,27 @@ namespace PoeChatMacro
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
             var r = new Rectangle(0, 0, Width, Height);
-            Theme.FillRound(e.Graphics, r, Radius, Theme.P.Card);
-            if (DrawBorder) Theme.DrawRound(e.Graphics, r, Radius, Theme.P.Border, Theme.BorderWidth);
+            int rad = Kit.ClampRadius(Radius);
+            Kit.FillRound(e.Graphics, r, rad, Theme.P.Well);
+            if (DrawBorder) Kit.StrokeRound(e.Graphics, r, rad, Theme.P.Line);
             base.OnPaint(e);
         }
     }
 
     // ---------------------------------------------------------------- button
 
+    // One control, five looks (REDESIGN.md section 9 and the sprint's decisions):
+    //   Outline      quiet: no fill, 1 px LineHi, Ink Medium - the default action
+    //   Ghost        text: no box, Dim Medium, Ink under the cursor; TextColor replaces Dim (Faint / Ink chips)
+    //   Secondary    the lever: Raised fill + 1 px LineHi, Ink SemiBold
+    //   Primary      the LIT lever: Live fill, OnLive Medium - dark text on Live gets fatter under ClearType, so
+    //                it drops one weight. It stays lit while disabled: Start is disabled exactly while it runs.
+    //   Destructive  quiet: there is no red.
+    // Disabled (all but Primary): 1 px Line (no box for Ghost), Faint. A quiet box already rests on LineHi, so
+    // it has no hover step (Raised is never a hover colour); a press moves the content down 1 px.
+    // Content, centred as one group: Glyph (8 px) + 8 + caption + 8 + Hint (FontSmall). A transport glyph
+    // (Play / Stop) makes the caption SemiBold like the lever beside it (Mock.cs Rail()).
     internal sealed class ShadButton : Control
     {
         public ShadVariant Variant = ShadVariant.Primary;
@@ -51,7 +68,13 @@ namespace PoeChatMacro
         public string Hint = "";
         /// <summary>Caption colour override; Color.Empty = the variant's own colour.</summary>
         public Color TextColor = Color.Empty;
-        public int Radius = Theme.RadiusLg;
+        /// <summary>Hint colour override (Fault while the hotkey could not be registered); Color.Empty = the
+        /// variant's own (Dim; Faint when disabled; an OnLive/Live mix on the lit lever).</summary>
+        public Color HintColor = Color.Empty;
+        /// <summary>Corner radius, capped at Kit.Radius (3): the contract has no rounder box.</summary>
+        public int Radius = Kit.Radius;
+
+        public const int GlyphGap = 8;     // glyph -> caption -> hint
 
         private bool hover;
         private bool pressed;
@@ -63,7 +86,7 @@ namespace PoeChatMacro
                      | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             Height = Theme.ControlHeight;
-            Font = Theme.FontSmMedium;
+            Font = Theme.FontBodyMedium;
             Cursor = Cursors.Hand;
         }
 
@@ -72,66 +95,113 @@ namespace PoeChatMacro
         protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
         protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
 
-        private void Colors(out Color back, out Color fore, out Color border)
+        private bool Transport { get { return Glyph == ButtonGlyph.Play || Glyph == ButtonGlyph.Stop; } }
+
+        /// <summary>The face the caption is drawn in.</summary>
+        public Font CaptionFont
+        {
+            get
+            {
+                if (Variant == ShadVariant.Primary) return Theme.FontBodyMedium;
+                if (Variant == ShadVariant.Secondary || Transport) return Theme.FontBodySemi;
+                return Font ?? Theme.FontBodyMedium;
+            }
+        }
+
+        private void Look(out Color fill, out Color stroke, out Color fore, out Color hint)
         {
             Palette p = Theme.P;
-            border = Color.Empty;
-            switch (Variant)
+            fill = Color.Empty;
+            stroke = Color.Empty;
+            if (Variant == ShadVariant.Primary)
             {
-                case ShadVariant.Secondary:
-                    back = hover ? p.SecondaryHover : p.Secondary;
-                    fore = p.SecondaryForeground;
-                    break;
-                case ShadVariant.Outline:
-                    back = hover ? p.Accent : p.Card;
-                    fore = p.Foreground;
-                    border = p.Border;
-                    break;
-                case ShadVariant.Ghost:
-                    back = hover ? p.Accent : Color.Transparent;
-                    fore = p.Foreground;
-                    break;
-                case ShadVariant.Destructive:
-                    back = hover ? p.Destructive : p.DestructiveSubtle;
-                    fore = hover ? Color.White : p.Destructive;
-                    border = p.Destructive;
-                    break;
-                default:
-                    back = hover ? p.PrimaryHover : p.Primary;
-                    fore = p.PrimaryForeground;
-                    break;
+                fill = p.Live;
+                fore = p.OnLive;
+                hint = Kit.Mix(p.OnLive, p.Live, 0.45);
             }
-            if (!Enabled)
+            else if (!Enabled)
             {
-                back = p.Muted;
-                fore = p.MutedForeground;
-                if (border != Color.Empty) border = p.Border;
+                if (Variant != ShadVariant.Ghost) stroke = p.Line;
+                fore = p.Faint;
+                hint = p.Faint;
             }
+            else if (Variant == ShadVariant.Secondary)
+            {
+                fill = p.Raised;
+                stroke = p.LineHi;
+                fore = TextColor.IsEmpty ? p.Ink : TextColor;
+                hint = p.Dim;
+            }
+            else if (Variant == ShadVariant.Ghost)
+            {
+                Color rest = TextColor.IsEmpty ? p.Dim : TextColor;
+                bool quiet = rest.ToArgb() == p.Dim.ToArgb() || rest.ToArgb() == p.Faint.ToArgb();
+                fore = hover && quiet ? p.Ink : rest;
+                hint = p.Dim;
+            }
+            else
+            {
+                stroke = p.LineHi;
+                fore = TextColor.IsEmpty ? p.Ink : TextColor;
+                hint = p.Dim;
+            }
+            if (!HintColor.IsEmpty) hint = HintColor;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
-            Color back, fore, border;
-            Colors(out back, out fore, out border);
+            Graphics g = e.Graphics;
+            Color fill, stroke, fore, hint;
+            Look(out fill, out stroke, out fore, out hint);
 
-            var r = new Rectangle(0, 0, Width, Height);
-            if (pressed && Enabled) r.Offset(0, 1);
+            var box = new Rectangle(0, 0, Width, Height);
+            int rad = Kit.ClampRadius(Radius);
+            if (!fill.IsEmpty) Kit.FillRound(g, box, rad, fill);
+            if (!stroke.IsEmpty) Kit.StrokeRound(g, box, rad, stroke);
 
-            if (back != Color.Transparent) Theme.FillRound(e.Graphics, r, Radius, back);
-            if (border != Color.Empty) Theme.DrawRound(e.Graphics, r, Radius, border, Theme.BorderWidth);
+            Font cf = CaptionFont;
+            Font hf = Theme.FontSmall;
+            string cap = Text ?? "";
+            string hk = Hint ?? "";
+            bool glyph = Glyph != ButtonGlyph.None;
+            int capW = cap.Length > 0 ? Kit.TextW(cap, cf) : 0;
+            int hintW = hk.Length > 0 ? Kit.TextW(hk, hf) : 0;
 
-            Theme.DrawText(e.Graphics, Text, Font, r, fore, true);
+            int w = glyph ? Kit.GlyphW : 0;
+            if (capW > 0) w += (w > 0 ? GlyphGap : 0) + capW;
+            if (hintW > 0) w += (w > 0 ? GlyphGap : 0) + hintW;
+
+            int dy = pressed && Enabled ? 1 : 0;       // the press moves the content, never the box
+            int x = (Width - w) / 2;
+            if (glyph)
+            {
+                Kit.DrawGlyph(g, Glyph, x, Height / 2f + dy, fore);
+                x += Kit.GlyphW + GlyphGap;
+            }
+            if (capW > 0)
+            {
+                Kit.DrawAt(g, cap, cf, fore, x, Kit.Baseline(dy, Height, cf));
+                x += capW + GlyphGap;
+            }
+            if (hintW > 0) Kit.DrawAt(g, hk, hf, hint, x, Kit.Baseline(dy, Height, hf));
         }
     }
 
     // ----------------------------------------------------------------- input
 
+    // A field: Well, 1 px Line, radius 3; hover and focus step the stroke to LineHi. A read-only pane has no
+    // stroke. Text: FontBody Ink, or FontStamp for a mono box (templates, step lists, the decision log).
+    // A single-line box puts its text on the row's baseline 8 px in; a pane starts its text 10 px in and 6 px
+    // down (8 for a 9.5 pt face), so the first line lands where the mock's panes put it.
+    // The placeholder is drawn by the kit - Faint, FontBodyMedium - on single-line AND multi-line boxes: the
+    // native cue banner is grey, in the box's own face, and does nothing at all on a multi-line box.
     internal class ShadInput : Panel
     {
-        public readonly TextBox Inner = new TextBox();
+        public readonly TextBox Inner = new CueBox();
         private bool focused;
+        private bool hover;
 
         // Whether the content is code is NOT the same question as whether the box is
         // multiline. The multiline flag used to decide both, so the message pool - a
@@ -153,11 +223,15 @@ namespace PoeChatMacro
             Inner.Multiline = multiline;
             Inner.ScrollBars = ScrollBars.None;   // native scrollbar renders light on a dark card
             Inner.WordWrap = multiline;
-            Inner.Font = monospace ? Theme.FontMono : Theme.FontSm;
-            Inner.BackColor = Theme.P.Input;
-            Inner.ForeColor = Theme.P.Foreground;
+            Inner.Font = monospace ? Theme.FontStamp : Theme.FontBody;
+            Inner.BackColor = Theme.P.Well;
+            Inner.ForeColor = Theme.P.Ink;
             Inner.GotFocus += delegate { focused = true; Invalidate(); };
             Inner.LostFocus += delegate { focused = false; Invalidate(); };
+            Inner.MouseEnter += delegate { TrackHover(); };
+            Inner.MouseLeave += delegate { TrackHover(); };
+            Inner.FontChanged += delegate { PerformLayout(); Invalidate(); };
+            Inner.ReadOnlyChanged += delegate { Invalidate(); };
             Controls.Add(Inner);
 
             if (!multiline) Height = Theme.ControlHeight;
@@ -169,45 +243,119 @@ namespace PoeChatMacro
             set { Inner.Text = value; }
         }
 
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
-
-        // EM_SETCUEBANNER - grey hint shown while the box is empty.
+        /// <summary>A hint shown while the box is empty, Faint in FontBodyMedium, where the first character goes.
+        /// Works on a pane too, so an empty pane can say what will appear in it.</summary>
         public void SetPlaceholder(string hint)
         {
-            try { SendMessage(Inner.Handle, 0x1501, (IntPtr)1, hint); }
-            catch { /* cosmetic only */ }
+            var cue = Inner as CueBox;
+            if (cue != null) cue.Cue = hint;
         }
+
+        /// <summary>The placeholder, "" for none.</summary>
+        public string Placeholder
+        {
+            get { var cue = Inner as CueBox; return cue != null ? cue.Cue : ""; }
+        }
+
+        private void TrackHover()
+        {
+            bool h = IsHandleCreated && ClientRectangle.Contains(PointToClient(Control.MousePosition));
+            if (h == hover) return;
+            hover = h;
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { TrackHover(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { TrackHover(); base.OnMouseLeave(e); }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
             if (Inner.Multiline)
             {
-                Inner.SetBounds(12, 10, Math.Max(10, Width - 24), Math.Max(10, Height - 20));
+                int top = Inner.Font.SizeInPoints >= 9.5f ? 8 : 6;
+                Inner.SetBounds(10, top, Math.Max(10, Width - 20), Math.Max(10, Height - top - 6));
             }
             else
             {
-                int top = Math.Max(0, (Height - Inner.PreferredHeight) / 2);
-                Inner.SetBounds(12, top, Math.Max(10, Width - 24), Inner.PreferredHeight);
+                int top = Kit.Baseline(0, Height, Inner.Font) - Kit.Ascent(Inner.Font);
+                Inner.SetBounds(8, Math.Max(0, top), Math.Max(10, Width - 16), Inner.PreferredHeight);
             }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
             var r = new Rectangle(0, 0, Width, Height);
-            Theme.FillRound(e.Graphics, r, Theme.RadiusMd, Theme.P.Input);
-            Theme.DrawRound(e.Graphics, r, Theme.RadiusMd,
-                focused ? Theme.P.Ring : Theme.P.Border, Theme.BorderWidth);
+            Kit.FillRound(e.Graphics, r, Kit.Radius, Theme.P.Well);
+            if (!Inner.ReadOnly)
+                Kit.StrokeRound(e.Graphics, r, Kit.Radius, focused || hover ? Theme.P.LineHi : Theme.P.Line);
             base.OnPaint(e);
+        }
+    }
+
+    // The TextBox inside a ShadInput: it paints its own placeholder after the native paint, on the screen
+    // (WM_PAINT) and into a print (WM_PRINTCLIENT, which PrintWindow and DrawToBitmap use).
+    internal sealed class CueBox : TextBox
+    {
+        private const int WM_PAINT = 0x000F;
+        private const int WM_PRINTCLIENT = 0x0318;
+        private const int EM_GETRECT = 0x00B2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref RECT lParam);
+
+        private string cue = "";
+
+        public string Cue
+        {
+            get { return cue; }
+            set
+            {
+                cue = value ?? "";
+                if (IsHandleCreated) Invalidate();
+            }
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            if (cue.Length > 0) Invalidate();   // the native paint after a keystroke only covers the new glyph
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // The message test comes first: TextLength itself sends WM_GETTEXTLENGTH through this procedure.
+            if (m.Msg != WM_PAINT && m.Msg != WM_PRINTCLIENT) return;
+            if (cue.Length == 0 || TextLength > 0) return;
+            try
+            {
+                if (m.Msg == WM_PAINT)
+                    using (Graphics g = Graphics.FromHwnd(Handle)) DrawCue(g);
+                else if (m.WParam != IntPtr.Zero)
+                    using (Graphics g = Graphics.FromHdc(m.WParam)) DrawCue(g);
+            }
+            catch { /* cosmetic only */ }
+        }
+
+        private void DrawCue(Graphics g)
+        {
+            var rc = new RECT();
+            SendMessage(Handle, EM_GETRECT, IntPtr.Zero, ref rc);
+            Font f = Theme.FontBodyMedium;
+            int room = Math.Max(1, (rc.Right > rc.Left ? rc.Right : ClientSize.Width) - rc.Left);
+            Kit.DrawAt(g, Kit.Fit(cue, f, room), f, Theme.P.Faint, rc.Left, rc.Top + Kit.Ascent(Font));
         }
     }
 
     // ------------------------------------------------------------ spin arrow
 
-    // A drawn chevron, not a text glyph - arrow glyphs render at whatever weight
-    // the font feels like and looked spindly next to the rest of the UI.
+    // One half of a numeric's spinner: a small filled triangle, Faint, one step brighter (Dim) under the cursor.
+    // The control is the hit area (the numeric's right 20 px, top or bottom half); the triangle is where the mock
+    // puts it: 6 px wide, 4 px tall, its flat side 3 px from the field's middle.
     internal sealed class SpinArrow : Control
     {
         public bool Up;
@@ -220,7 +368,7 @@ namespace PoeChatMacro
                      | ControlStyles.UserPaint | ControlStyles.ResizeRedraw
                      | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
-            Size = new Size(22, 14);
+            Size = new Size(ShadNumeric.SpinW, 14);
             Cursor = Cursors.Hand;
         }
 
@@ -229,47 +377,33 @@ namespace PoeChatMacro
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
-            if (hover)
-                Theme.FillRound(e.Graphics, new Rectangle(0, 0, Width, Height), 4, Theme.P.Accent);
-
             float cx = Width / 2f;
-            float cy = Height / 2f;
-            const float w = 4.0f;   // half-width of the chevron
-            const float h = 2.4f;   // half-height
-
-            PointF a, b, c;
+            Color c = hover && Enabled ? Theme.P.Dim : Theme.P.Faint;
             if (Up)
             {
-                a = new PointF(cx - w, cy + h);
-                b = new PointF(cx, cy - h);
-                c = new PointF(cx + w, cy + h);
+                float flat = Height - 3f;
+                Kit.Poly(e.Graphics, c, cx - 3, flat, cx + 3, flat, cx, flat - 4);
             }
             else
             {
-                a = new PointF(cx - w, cy - h);
-                b = new PointF(cx, cy + h);
-                c = new PointF(cx + w, cy - h);
-            }
-
-            using (var pen = new Pen(hover ? Theme.P.Foreground : Theme.P.MutedForeground, 1.6f))
-            {
-                pen.StartCap = LineCap.Round;
-                pen.EndCap = LineCap.Round;
-                pen.LineJoin = LineJoin.Round;
-                e.Graphics.DrawLines(pen, new[] { a, b, c });
+                Kit.Poly(e.Graphics, c, cx - 3, 3f, cx + 3, 3f, cx, 7f);
             }
         }
     }
 
     // --------------------------------------------------------------- numeric
 
+    // A numeric field: Well, 1 px Line (LineHi on hover or focus), digits right-aligned in FontDigits Ledger
+    // ending 20 px from the right edge, two small Faint spinner triangles in that last 20 px (Mock.cs Numeric()).
     internal sealed class ShadNumeric : Panel
     {
         private readonly TextBox box = new TextBox();
         private readonly SpinArrow up = new SpinArrow(true);
         private readonly SpinArrow down = new SpinArrow(false);
         private bool focused;
+        private bool hover;
+
+        public const int SpinW = 20;   // the spinner column at the right edge
 
         public event EventHandler ValueChanged;
 
@@ -286,18 +420,25 @@ namespace PoeChatMacro
             Width = 110;
 
             box.BorderStyle = BorderStyle.None;
-            box.Font = Theme.FontSm;
-            box.BackColor = Theme.P.Input;
-            box.ForeColor = Theme.P.Foreground;
+            box.Font = Theme.FontDigits;
+            box.TextAlign = HorizontalAlignment.Right;
+            box.BackColor = Theme.P.Well;
+            box.ForeColor = Theme.P.Ledger;
             box.GotFocus += delegate { focused = true; Invalidate(); };
             box.LostFocus += delegate { focused = false; Clamp(); Invalidate(); };
             box.KeyPress += OnKeyPress;
             box.TextChanged += delegate { if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); };
             box.MouseWheel += OnWheel;
+            box.MouseEnter += delegate { TrackHover(); };
+            box.MouseLeave += delegate { TrackHover(); };
             Controls.Add(box);
 
             up.Click += delegate { Value = Value + Step; };
             down.Click += delegate { Value = Value - Step; };
+            up.MouseEnter += delegate { TrackHover(); };
+            up.MouseLeave += delegate { TrackHover(); };
+            down.MouseEnter += delegate { TrackHover(); };
+            down.MouseLeave += delegate { TrackHover(); };
             Controls.Add(up);
             Controls.Add(down);
         }
@@ -330,30 +471,46 @@ namespace PoeChatMacro
 
         private void Clamp() { Value = Value; }
 
+        private void TrackHover()
+        {
+            bool h = IsHandleCreated && ClientRectangle.Contains(PointToClient(Control.MousePosition));
+            if (h == hover) return;
+            hover = h;
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { TrackHover(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { TrackHover(); base.OnMouseLeave(e); }
+
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            int top = Math.Max(0, (Height - box.PreferredHeight) / 2);
-            box.SetBounds(12, top, Math.Max(10, Width - 44), box.PreferredHeight);
-            up.Location = new Point(Width - 28, 2);
-            down.Location = new Point(Width - 28, Height - 16);
+            int top = Kit.Baseline(0, Height, box.Font) - Kit.Ascent(box.Font);
+            box.SetBounds(8, Math.Max(0, top), Math.Max(10, Width - 8 - SpinW), box.PreferredHeight);
+            int half = Height / 2;
+            up.SetBounds(Width - SpinW, 0, SpinW, half);
+            down.SetBounds(Width - SpinW, half, SpinW, Height - half);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
             var r = new Rectangle(0, 0, Width, Height);
-            Theme.FillRound(e.Graphics, r, Theme.RadiusMd, Theme.P.Input);
-            Theme.DrawRound(e.Graphics, r, Theme.RadiusMd,
-                focused ? Theme.P.Ring : Theme.P.Border, Theme.BorderWidth);
+            Kit.FillRound(e.Graphics, r, Kit.Radius, Theme.P.Well);
+            Kit.StrokeRound(e.Graphics, r, Kit.Radius, focused || hover ? Theme.P.LineHi : Theme.P.Line);
             base.OnPaint(e);
         }
     }
 
     // -------------------------------------------------------------- checkbox
 
+    // A 14 px box, radius 2: off = Well + Line, on = Raised + LineHi with an Ink tick; the caption 8 px after the
+    // box in the control's Font (FontBody) Ink, on the row's baseline (Mock.cs Check()). Hover steps an off box's
+    // stroke to LineHi. Disabled: Line stroke, a Faint tick and a Faint caption in FontBodyMedium.
     internal sealed class ShadCheck : Control
     {
+        public const int Box = 14;
+        public const int TextX = Box + 8;      // = Kit.CheckGlyphW
+
         private bool hover;
         public bool Checked;
         public event EventHandler CheckedChanged;
@@ -364,13 +521,15 @@ namespace PoeChatMacro
                      | ControlStyles.UserPaint | ControlStyles.ResizeRedraw
                      | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
-            Font = Theme.FontSm;
+            Font = Theme.FontBody;
             Height = 22;
             Cursor = Cursors.Hand;
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
 
         protected override void OnClick(EventArgs e)
         {
@@ -382,35 +541,25 @@ namespace PoeChatMacro
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
+            Graphics g = e.Graphics;
             Palette p = Theme.P;
-            var box = new Rectangle(0, (Height - 16) / 2, 16, 16);
+            int by = (Height - Box) / 2;
+            var box = new Rectangle(0, by, Box, Box);
 
+            Kit.FillRound(g, box, 2, Checked ? p.Raised : p.Well);
+            Color stroke = !Enabled ? p.Line : (Checked || hover ? p.LineHi : p.Line);
+            Kit.StrokeRound(g, box, 2, stroke);
             if (Checked)
             {
-                Theme.FillRound(e.Graphics, box, Theme.RadiusSm - 1, p.Primary);
-                using (var pen = new Pen(p.PrimaryForeground, 1.9f))
-                {
-                    pen.StartCap = LineCap.Round;
-                    pen.EndCap = LineCap.Round;
-                    pen.LineJoin = LineJoin.Round;
-                    e.Graphics.DrawLines(pen, new[]
-                    {
-                        new PointF(box.X + 3.8f, box.Y + 8.2f),
-                        new PointF(box.X + 6.6f, box.Y + 11f),
-                        new PointF(box.X + 12.2f, box.Y + 5.2f)
-                    });
-                }
-            }
-            else
-            {
-                Theme.FillRound(e.Graphics, box, Theme.RadiusSm - 1, p.Input);
-                Theme.DrawRound(e.Graphics, box, Theme.RadiusSm - 1,
-                    hover ? p.Ring : p.Border, Theme.BorderWidth);
+                Color tick = Enabled ? p.Ink : p.Faint;
+                Kit.Seg(g, 3.5f, by + 7.2f, 6f, by + 9.8f, tick, 1.5f);
+                Kit.Seg(g, 6f, by + 9.8f, 10.5f, by + 4.4f, tick, 1.5f);
             }
 
-            var textRect = new Rectangle(box.Right + 10, 0, Width - box.Right - 10, Height);
-            Theme.DrawText(e.Graphics, Text, Font, textRect, p.Foreground, false);
+            string s = Text ?? "";
+            if (s.Length == 0) return;
+            Font f = Enabled ? (Font ?? Theme.FontBody) : Theme.FontBodyMedium;
+            Kit.DrawAt(g, s, f, Enabled ? p.Ink : p.Faint, TextX, Kit.Baseline(0, Height, f));
         }
     }
 
@@ -683,22 +832,39 @@ namespace PoeChatMacro
             return true;
         }
 
+        // A field like ShadInput: Well, 1 px Line, LineHi on hover, focus and while capturing. The combination
+        // in FontBody Ink at the field's text inset; "None" (unbound) Faint and the capture prompt Dim, both in
+        // FontBodyMedium.
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
+            Graphics g = e.Graphics;
             Palette p = Theme.P;
             var r = new Rectangle(0, 0, Width, Height);
+            Kit.FillRound(g, r, Kit.Radius, p.Well);
+            Kit.StrokeRound(g, r, Kit.Radius, capturing || Focused || hover ? p.LineHi : p.Line);
 
-            Theme.FillRound(e.Graphics, r, Theme.RadiusMd, p.Input);
-            Color border = capturing || Focused ? p.Ring : (hover ? p.Ring : p.Border);
-            Theme.DrawRound(e.Graphics, r, Theme.RadiusMd, border, Theme.BorderWidth);
-
-            string label = capturing
-                ? (heldMods == Keys.None ? "Press a key..." : KeyName(heldMods) + "+...")
-                : KeyName(key);
-            Color fore = capturing ? p.MutedForeground : p.Foreground;
-            Font font = capturing ? Theme.FontXs : Font;
-            Theme.DrawText(e.Graphics, label, font, r, fore, true);
+            string label;
+            Font f;
+            Color fore;
+            if (capturing)
+            {
+                label = heldMods == Keys.None ? "Press a key..." : KeyName(heldMods) + "+...";
+                f = Theme.FontBodyMedium;
+                fore = p.Dim;
+            }
+            else if (key == Keys.None)
+            {
+                label = KeyName(key);
+                f = Theme.FontBodyMedium;
+                fore = p.Faint;
+            }
+            else
+            {
+                label = KeyName(key);
+                f = Enabled ? Theme.FontBody : Theme.FontBodyMedium;
+                fore = Enabled ? p.Ink : p.Faint;
+            }
+            Kit.DrawAt(g, Kit.Fit(label, f, Math.Max(1, Width - 16)), f, fore, 8, Kit.Baseline(0, Height, f));
         }
     }
 
@@ -796,7 +962,7 @@ namespace PoeChatMacro
     {
         private const int RowHeight = 28;
         private const int MaxRows = 10;      // taller lists scroll on the wheel
-        private const int PadX = 12;
+        private const int PadX = 8;
         private const int ChevronW = 28;
         private const int Gap = 4;           // between the closed box and the popup
 
@@ -815,7 +981,7 @@ namespace PoeChatMacro
                      | ControlStyles.UserPaint | ControlStyles.ResizeRedraw
                      | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
             BackColor = Color.Transparent;
-            Font = Theme.FontSm;
+            Font = Theme.FontBody;
             Height = Theme.ControlHeight;
             Width = 180;
             TabStop = true;
@@ -987,47 +1153,33 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------------ paint
 
+        // A field (Mock.cs Select()): Well, 1 px Line (LineHi on hover, focus or while open); the value 8 px in, in
+        // the control's Font (FontBody) Ink, the placeholder in FontBodyMedium Faint, both cut to leave the chevron
+        // its room; a 1.3 px Dim chevron centred 13 px from the right edge.
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
+            Graphics g = e.Graphics;
             Palette p = Theme.P;
             var r = new Rectangle(0, 0, Width, Height);
-
-            Theme.FillRound(e.Graphics, r, Theme.RadiusMd, p.Input);
             bool open = popup != null;
-            Color border = open || Focused || hover ? p.Ring : p.Border;
-            Theme.DrawRound(e.Graphics, r, Theme.RadiusMd, border, Theme.BorderWidth);
+            Kit.FillRound(g, r, Kit.Radius, p.Well);
+            Kit.StrokeRound(g, r, Kit.Radius, open || Focused || hover ? p.LineHi : p.Line);
 
             bool has = selected >= 0 && selected < items.Length;
             string label = has ? items[selected] : placeholder;
-            Color fore = has ? p.Foreground : p.MutedForeground;
-            var textRect = new Rectangle(PadX, 0, Math.Max(10, Width - PadX - ChevronW), Height);
-            Theme.DrawText(e.Graphics, label, Font, textRect, fore, false);
+            Font f = has && Enabled ? (Font ?? Theme.FontBody) : Theme.FontBodyMedium;
+            Color fore = has && Enabled ? p.Ink : p.Faint;
+            if (label.Length > 0)
+                Kit.DrawAt(g, Kit.Fit(label, f, Math.Max(1, Width - 30)), f, fore, PadX, Kit.Baseline(0, Height, f));
 
-            Chevron(e.Graphics, new Rectangle(Width - ChevronW, 0, ChevronW - 6, Height),
-                    open || hover ? p.Foreground : p.MutedForeground);
+            Chevron(g, Width - 13, Height / 2f, p.Dim);
         }
 
-        // Drawn, not a text glyph - same reasoning as SpinArrow.
-        private static void Chevron(Graphics g, Rectangle box, Color color)
+        // Drawn, not a text glyph: 7 x 3.5 px in 1.3 px strokes.
+        private static void Chevron(Graphics g, float cx, float cy, Color color)
         {
-            float cx = box.X + box.Width / 2f;
-            float cy = box.Y + box.Height / 2f;
-            const float w = 4.0f;
-            const float h = 2.4f;
-
-            using (var pen = new Pen(color, 1.6f))
-            {
-                pen.StartCap = LineCap.Round;
-                pen.EndCap = LineCap.Round;
-                pen.LineJoin = LineJoin.Round;
-                g.DrawLines(pen, new[]
-                {
-                    new PointF(cx - w, cy - h),
-                    new PointF(cx, cy + h),
-                    new PointF(cx + w, cy - h)
-                });
-            }
+            Kit.Seg(g, cx - 3.5f, cy - 1.5f, cx, cy + 2f, color, 1.3f);
+            Kit.Seg(g, cx, cy + 2f, cx + 3.5f, cy - 1.5f, color, 1.3f);
         }
 
         // ------------------------------------------------------- popup form
@@ -1054,7 +1206,7 @@ namespace PoeChatMacro
                 ControlBox = false;
                 MinimizeBox = false;
                 MaximizeBox = false;
-                BackColor = Theme.P.Card;
+                BackColor = Theme.P.Well;
                 Font = font;
                 Cursor = Cursors.Hand;
             }
@@ -1083,7 +1235,7 @@ namespace PoeChatMacro
             protected override void OnHandleCreated(EventArgs e)
             {
                 base.OnHandleCreated(e);
-                using (var path = Theme.RoundRect(new Rectangle(0, 0, Width, Height), Theme.RadiusMd))
+                using (var path = Theme.RoundRect(new Rectangle(0, 0, Width, Height), Kit.Radius))
                     Region = new Region(path);
             }
 
@@ -1136,13 +1288,16 @@ namespace PoeChatMacro
                 Invalidate();
             }
 
+            // The list in the field's palette: Well, 1 px LineHi, radius 3. The chosen row is Raised + LineHi in
+            // SemiBold (the active chip's look); a row under the cursor gets a LineHi stroke - Raised is never a
+            // hover colour. Every row's text is Ink, 8 px in, level with the field's own value above it.
             protected override void OnPaint(PaintEventArgs e)
             {
-                Theme.Smooth(e.Graphics);
+                Graphics g = e.Graphics;
                 Palette p = Theme.P;
                 var full = new Rectangle(0, 0, Width, Height);
-                Theme.FillRound(e.Graphics, full, Theme.RadiusMd, p.Card);
-                Theme.DrawRound(e.Graphics, full, Theme.RadiusMd, p.Border, Theme.BorderWidth);
+                Kit.FillRound(g, full, Kit.Radius, p.Well);
+                Kit.StrokeRound(g, full, Kit.Radius, p.LineHi);
 
                 int visible = VisibleRows;
                 for (int slot = 0; slot < visible; slot++)
@@ -1151,19 +1306,20 @@ namespace PoeChatMacro
                     if (index >= rows.Length) break;
 
                     Rectangle r = RowRect(slot);
-                    Color fore = p.Foreground;
-                    if (index == selected)
+                    bool chosen = index == selected;
+                    if (chosen)
                     {
-                        Theme.FillRound(e.Graphics, r, Theme.RadiusSm, p.Primary);
-                        fore = p.PrimaryForeground;
+                        Kit.FillRound(g, r, 2, p.Raised);
+                        Kit.StrokeRound(g, r, 2, p.LineHi);
                     }
                     else if (index == hoverIndex)
                     {
-                        Theme.FillRound(e.Graphics, r, Theme.RadiusSm, p.Accent);
+                        Kit.StrokeRound(g, r, 2, p.LineHi);
                     }
 
-                    var textRect = new Rectangle(r.X + 8, r.Y, Math.Max(10, r.Width - 16), r.Height);
-                    Theme.DrawText(e.Graphics, rows[index], Font, textRect, fore, false);
+                    Font f = chosen ? Theme.FontBodySemi : Font;
+                    Kit.DrawAt(g, Kit.Fit(rows[index], f, Math.Max(1, r.Width - 8)), f, p.Ink, r.X + 4,
+                               Kit.Baseline(r.Y, r.Height, f));
                 }
             }
         }
@@ -1262,8 +1418,13 @@ namespace PoeChatMacro
     // A small "?" you hover for an explanation. The bubble is its own borderless
     // form so it can paint outside the parent panel, and it is drawn from the
     // theme - a native ToolTip would come in with the system's own colours.
+    // Look (REDESIGN.md section 9, Mock.cs Help()): a 14 px circle, 1 px LineHi, a Dim "?" that steps to Ink under
+    // the cursor, centred in a 24 px hit target. The bubble: Well, 1 px LineHi, radius 3, the text FontBody Ink.
     internal sealed class HelpBadge : Control
     {
+        public const int Circle = 14;
+        public const int HitSize = 24;
+
         private sealed class Bubble : Form
         {
             private readonly string text;
@@ -1275,12 +1436,12 @@ namespace PoeChatMacro
                 ShowInTaskbar = false;
                 StartPosition = FormStartPosition.Manual;
                 ControlBox = false;
-                BackColor = Theme.P.Card;
+                BackColor = Theme.P.Well;
                 SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                          | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
                 Size measured = TextRenderer.MeasureText(
-                    body, Theme.FontXs, new Size(maxWidth - 24, int.MaxValue),
+                    body, Theme.FontBody, new Size(maxWidth - 24, int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
                 Size = new Size(Math.Min(maxWidth, measured.Width + 24), measured.Height + 20);
             }
@@ -1297,14 +1458,21 @@ namespace PoeChatMacro
                 }
             }
 
+            // A borderless form is a rectangle; the region keeps the corners off the screen.
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                using (var path = Theme.RoundRect(new Rectangle(0, 0, Width, Height), Kit.Radius))
+                    Region = new Region(path);
+            }
+
             protected override void OnPaint(PaintEventArgs e)
             {
-                Theme.Smooth(e.Graphics);
                 var r = new Rectangle(0, 0, Width, Height);
-                Theme.FillRound(e.Graphics, r, Theme.RadiusMd, Theme.P.Card);
-                Theme.DrawRound(e.Graphics, r, Theme.RadiusMd, Theme.P.Border, Theme.BorderWidth);
-                TextRenderer.DrawText(e.Graphics, text, Theme.FontXs,
-                    new Rectangle(12, 10, Width - 24, Height - 20), Theme.P.Foreground,
+                Kit.FillRound(e.Graphics, r, Kit.Radius, Theme.P.Well);
+                Kit.StrokeRound(e.Graphics, r, Kit.Radius, Theme.P.LineHi);
+                TextRenderer.DrawText(e.Graphics, text, Theme.FontBody,
+                    new Rectangle(12, 10, Width - 24, Height - 20), Theme.P.Ink,
                     TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             }
         }
@@ -1321,7 +1489,7 @@ namespace PoeChatMacro
                      | ControlStyles.UserPaint | ControlStyles.ResizeRedraw
                      | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
-            Size = new Size(18, 18);
+            Size = new Size(HitSize, HitSize);
             Cursor = Cursors.Help;
         }
 
@@ -1376,14 +1544,11 @@ namespace PoeChatMacro
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Theme.Smooth(e.Graphics);
-            var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (var b = new SolidBrush(hover ? Theme.P.Primary : Theme.P.Secondary))
-                e.Graphics.FillEllipse(b, r);
-            using (var pen = new Pen(hover ? Theme.P.Primary : Theme.P.Ring, 1))
-                e.Graphics.DrawEllipse(pen, r);
-            Theme.DrawText(e.Graphics, "?", Theme.FontXs, new Rectangle(0, 0, Width, Height),
-                hover ? Theme.P.PrimaryForeground : Theme.P.Foreground, true);
+            Graphics g = e.Graphics;
+            int cx = Width / 2, cy = Height / 2;
+            Kit.Ring(g, cx, cy, Circle, Theme.P.LineHi);
+            Font f = Theme.FontSmall;
+            Kit.DrawAt(g, "?", f, hover ? Theme.P.Ink : Theme.P.Dim, cx - Kit.TextW("?", f) / 2, cy + 4);
         }
     }
 
@@ -1412,7 +1577,7 @@ namespace PoeChatMacro
         // the content is never wider than the client area and no native bar is
         // ever created in the first place.
         public const int ColumnW = 20;
-        public const int ThumbW = 6;
+        public const int ThumbW = 4;
         public const int ThumbMinH = 24;
         public const int TrackPad = 4;        // dead space above and below the track
         public const int WheelStep = 48;      // one notch = three 16 px steps
@@ -1712,24 +1877,17 @@ namespace PoeChatMacro
             base.OnMouseWheel(e);
         }
 
+        // Thin: a ThumbW px thumb in Line, LineHi under the cursor or while it is dragged; no track.
         protected override void OnPaint(PaintEventArgs e)
         {
             int trackH = TrackHeight(Height);
             int thumb = ThumbHeight(trackH, contentHeight, ViewHeight);
             if (thumb <= 0) return;
 
-            Theme.Smooth(e.Graphics);
             int x = (Width - ThumbW) / 2;
-            int radius = ThumbW / 2;
-
-            Theme.FillRound(e.Graphics, new Rectangle(x, TrackPad, ThumbW, trackH),
-                            radius, Theme.P.Muted);
-
-            // Three steps, all tokens: quiet at rest, obvious under the cursor.
-            Color fill = dragging ? Theme.P.MutedForeground
-                       : (hover ? Theme.P.Ring : Theme.P.SecondaryHover);
             int top = TrackPad + ThumbTop(trackH, contentHeight, ViewHeight, offset);
-            Theme.FillRound(e.Graphics, new Rectangle(x, top, ThumbW, thumb), radius, fill);
+            Kit.FillRound(e.Graphics, new Rectangle(x, top, ThumbW, thumb), ThumbW / 2,
+                          dragging || hover ? Theme.P.LineHi : Theme.P.Line);
         }
 
         // WinForms sends the wheel to the focused control, so a text box half-way
