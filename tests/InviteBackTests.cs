@@ -19,6 +19,8 @@ namespace PoeChatMacro
             HarvestRefusesRubbish();
             SocialKeyIsAScancode();
             TheGateHoldsEveryWayRound();
+            AnInviteBackIsAnArrival();
+            AnInviteBackFillsTheParty();
         }
 
         // 0 is the left edge, the last pixel is the right edge, and the
@@ -240,6 +242,97 @@ namespace PoeChatMacro
             // every frame.
             TestKit.Ok(every >= 2.0 && every <= 10.0,
                 "the retry interval is between 2 and 10 seconds: " + every);
+        }
+
+
+        // ---- the engine's half ------------------------------------------
+        //
+        // Inviting back by reading types "/invite <name>" behind the engine's
+        // back. Until the engine is told, that player is a stranger to it: he
+        // walks in and is not counted - the live journal showed them arriving
+        // with arrived=0 - and a '+' from him would type a second /invite.
+        // Every name below is made up.
+        public static void AnInviteBackIsAnArrival()
+        {
+            DateTime t0 = new DateTime(2026, 12, 23, 18, 0, 0, DateTimeKind.Utc);
+
+            InviteEngine e = Round(5, t0);
+            e.InvitedBack("Zorvan");
+            e.Feed(ChatLog.Parse(": Zorvan has joined the area."), t0.AddSeconds(5));
+            TestKit.Eq(e.Arrived, 1, "the player invited back is counted when he walks in");
+            TestKit.Eq(e.InvitesSent, 0, "and he is not one of the invites the round spends");
+
+            e.Feed(ChatLog.Parse(": Mirelle has joined the area."), t0.AddSeconds(6));
+            TestKit.Eq(e.Arrived, 1, "a stranger walking in is still nobody's arrival");
+
+            TestKit.Eq(Acts(e, "@From Zorvan: +", t0.AddSeconds(7), ActionKind.Invite), 0,
+                "his own '+' does not type a second /invite");
+            TestKit.Eq(e.InvitesSent, 0, "and spends nothing");
+
+            InviteEngine c = Round(5, t0);
+            c.InvitedBack("Qeltar");
+            c.Feed(ChatLog.Parse(": qeltar has joined the area."), t0.AddSeconds(5));
+            TestKit.Eq(c.Arrived, 1, "the name is matched whatever its case");
+
+            // No name is nobody. Remembered, an empty one would match any
+            // line that came without a name of its own.
+            InviteEngine n = Round(5, t0);
+            n.InvitedBack(null);
+            n.InvitedBack("");
+            n.Feed(new ChatLine { Kind = ChatKind.Joined, Name = "", Text = "" }, t0.AddSeconds(5));
+            n.Feed(new ChatLine { Kind = ChatKind.Joined, Name = null, Text = "" }, t0.AddSeconds(6));
+            TestKit.Eq(n.Arrived, 0, "an empty or missing name is not remembered");
+            TestKit.Eq(n.InvitesSent, 0, "and costs nothing");
+        }
+
+        // Two slots and nothing reading the screen: one player invited back
+        // and one buyer invited the ordinary way. Their two arrivals are the
+        // full party - with the invite-back uncounted the round would wait
+        // for a second arrival who is already standing in it.
+        public static void AnInviteBackFillsTheParty()
+        {
+            DateTime t0 = new DateTime(2026, 12, 23, 18, 0, 0, DateTimeKind.Utc);
+
+            InviteEngine f = Round(2, t0);
+            f.InvitedBack("Zorvan");
+            TestKit.Eq(Acts(f, "@From Brakka: +", t0.AddSeconds(3), ActionKind.Invite), 1,
+                "the buyer is invited the ordinary way");
+            f.Feed(ChatLog.Parse(": Zorvan has joined the area."), t0.AddSeconds(8));
+            TestKit.Ok(!f.PartyFull, "one of two in is not a full party");
+            TestKit.Eq(Acts(f, ": Brakka has joined the area.", t0.AddSeconds(9), ActionKind.StopCycle), 1,
+                "the second arrival stops the cycle");
+            TestKit.Ok(f.PartyFull, "and the party is full");
+
+            // A new round is a new party: whoever was invited back last time
+            // is a stranger again, and a '+' from him is an ordinary request.
+            DateTime t1 = t0.AddMinutes(10);
+            InviteEngine r = Round(5, t0);
+            r.InvitedBack("Zorvan");
+            r.NewRound(t1);
+            r.Feed(ChatLog.Parse(": Zorvan has joined the area."), t1.AddSeconds(5));
+            TestKit.Eq(r.Arrived, 0, "NewRound forgets who was invited back");
+            TestKit.Eq(Acts(r, "@From Zorvan: +", t1.AddSeconds(6), ActionKind.Invite), 1,
+                "and his '+' is invited like anybody's");
+        }
+
+        // A round of this many slots, started at `start`, deciding by the
+        // word list.
+        private static InviteEngine Round(int slots, DateTime start)
+        {
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = slots;
+            InviteEngine e = new InviteEngine(cfg, Classifier.ByWords);
+            e.NewRound(start);
+            return e;
+        }
+
+        // How many actions of one kind feeding a single line produced.
+        private static int Acts(InviteEngine e, string line, DateTime now, ActionKind kind)
+        {
+            int n = 0;
+            foreach (InviteAction a in e.Feed(ChatLog.Parse(line), now))
+                if (a.Kind == kind) n++;
+            return n;
         }
     }
 }

@@ -469,6 +469,20 @@ namespace PoeChatMacro
             }
         }
 
+        // The invite-back read somebody's party invite off the screen and
+        // typed "/invite <name>" for him, outside this engine. It has to be
+        // told: his join is an arrival like any invitee's (the Joined case
+        // matches _invitedEver - the live journal showed them walking in with
+        // arrived=0), and his own '+' must not type a second /invite. He is
+        // not one of the invites the round spends: InvitesSent, the re-invite
+        // streak, the waiting list and what he said are left as they were.
+        public void InvitedBack(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            if (!Has(_invitedEver, name)) _invitedEver.Add(name);
+            if (!Has(_invited, name)) _invited.Add(name);
+        }
+
         // A question is answered, never invited: with only five invites to
         // spend, one must not go to somebody still deciding. The owner answers,
         // the buyer writes "тогда +", and that '+' is what triggers the invite.
