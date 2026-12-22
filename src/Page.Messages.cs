@@ -451,9 +451,9 @@ namespace PoeChatMacro
             return w;
         }
 
-        // RefreshVariantButtons (not this page's) still paints the active version as Primary, the LIT lever, which
-        // the colour law forbids while nothing runs. Every call to it is followed by RefreshMacroChips, which
-        // repaints the versions here like the other chips.
+        // RefreshVariantButtons (not this page's) sets only the variant (Secondary for the active version, never the
+        // lit Primary). Every call to it is followed by RefreshMacroChips, which repaints the versions here like the
+        // other chips: caption, colour, face and place.
         private void PaintVariantChips()
         {
             if (variantButtons == null || macros == null) return;

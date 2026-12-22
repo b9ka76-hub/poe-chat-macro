@@ -2147,12 +2147,12 @@ namespace PoeChatMacro
         {
             if (variantButtons == null) return;
             MacroBind m = macros[activeMacro];
+            // The active version is a chip like the others (Secondary), never Primary: Primary is the LIT lever and
+            // a stopped window holds no Live pixel (docs/REDESIGN.md 4.2). PaintVariantChips does the rest.
             for (int v = 0; v < variantButtons.Length; v++)
             {
                 bool on = v == m.ActiveVariant;
-                bool filled = m.Variants[v].Steps.Trim().Length > 0;
-                variantButtons[v].Variant = on ? ShadVariant.Primary
-                                              : (filled ? ShadVariant.Outline : ShadVariant.Ghost);
+                variantButtons[v].Variant = on ? ShadVariant.Secondary : ShadVariant.Ghost;
                 variantButtons[v].Invalidate();
             }
         }
