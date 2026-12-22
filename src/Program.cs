@@ -3121,19 +3121,7 @@ namespace PoeChatMacro
                     for (int i = 0; i < lines.Count && watcherRunning; i++)
                     {
                         if (watcherGen != mine) break;      // replaced in mid-batch
-                        ChatLine parsed = ChatLog.Parse(lines[i]);
-                        // The switch is read once per line, so the feed and
-                        // the engine cannot disagree about whether a verdict
-                        // is on its way.
-                        bool engineOn = inviteOn;
-                        parsed.FeedId = FeedOffer(lines[i], DateTime.UtcNow,
-                            engineOn && parsed.Kind == ChatKind.Whisper
-                                && !string.IsNullOrEmpty(parsed.Name));
-                        if (parsed.Kind == ChatKind.None) continue;
-                        // The overlay alone: the feed has the line, and the
-                        // engine never hears of it.
-                        if (!engineOn) continue;
-                        OfferLine(parsed, DateTime.UtcNow);
+                        HearLine(lines[i], DateTime.UtcNow);
                     }
                     if (watcherGen != mine) break;
                     if (lines.Count > 0) PostInviteRefresh();
@@ -3167,6 +3155,115 @@ namespace PoeChatMacro
 
                 for (int slept = 0; slept < WatcherPollMs && watcherRunning; slept += 50)
                     Thread.Sleep(50);
+            }
+        }
+
+        // One line of the log, start to finish: the overlay's feed gets it,
+        // and the engine gets what it may be told. Its own method, off the
+        // loop, so that this - the one road a line of the log takes - can be
+        // walked in a test without a thread.
+        //
+        // Parse finds its phrases anywhere in a line, so a stranger's words in
+        // a public channel used to pass for a whisper, an arrival, a level
+        // load or the game's refusal: one line of chat could have anybody
+        // invited, or stop the cycle. ChatLog.Trusted holds every kind to the
+        // one shape the game itself writes it in, and that is all the engine
+        // hears. Parse is still asked, but only to notice when the two differ.
+        internal void HearLine(string raw, DateTime now)
+        {
+            ChatLine heard = ChatLog.Parse(raw);
+            ChatLine parsed = ChatLog.Trusted(raw);
+            if (heard.Kind != ChatKind.None && parsed.Kind != heard.Kind)
+                NoteDistrust(raw, heard.Kind, parsed.Kind, now);
+
+            // The switch is read once per line, so the feed and the engine
+            // cannot disagree about whether a verdict is on its way.
+            bool engineOn = inviteOn;
+            parsed.FeedId = FeedOffer(raw, now,
+                engineOn && parsed.Kind == ChatKind.Whisper && !string.IsNullOrEmpty(parsed.Name));
+            if (parsed.Kind == ChatKind.None) return;
+            // The overlay alone: the feed has the line, and the engine never
+            // hears of it.
+            if (!engineOn) return;
+            OfferLine(parsed, now);
+        }
+
+        // ---- a line the engine was not told the way Parse read it ----------
+        //
+        // Mostly that is a stranger trying it on. But it can also be a real
+        // line of the game in a shape nobody has seen yet - the party-full
+        // refusal has not turned up in the owner's log even once - and that
+        // one must show itself instead of vanishing. So it is written down;
+        // not more than once in ten seconds, or a flood of fakes would fill
+        // the journal, and the next note says how many went unwritten.
+        private const int DistrustEveryMs = 10000;
+
+        // Watcher thread only.
+        private DateTime distrustSaid = DateTime.MinValue;
+        private int distrustSkipped;
+        private string distrustLast = "";
+
+        // Nothing in here may throw into the watcher's loop: a note is not
+        // worth the tail.
+        private void NoteDistrust(string raw, ChatKind heard, ChatKind told, DateTime now)
+        {
+            try
+            {
+                double since = (now - distrustSaid).TotalMilliseconds;
+                // A clock that went backwards must not silence this for hours.
+                if (since >= 0 && since < DistrustEveryMs)
+                {
+                    distrustSkipped++;
+                    return;
+                }
+
+                string note = DistrustNote(raw, heard, told, distrustSkipped);
+                distrustSaid = now;
+                distrustSkipped = 0;
+                distrustLast = note;
+                // APP, not ERROR: the day's summary counts ERROR lines as
+                // failures, and somebody else's forgery is not one of ours.
+                J(Journal.App, note);
+            }
+            catch (Exception) { }
+        }
+
+        // What the journal is told: how Parse read the line, what the engine
+        // was told instead, the channel and the header's level. Every one of
+        // them a word of ours - never the name, never a word of the message.
+        // The line may be a stranger's, written to be read in this file.
+        internal static string DistrustNote(string raw, ChatKind heard, ChatKind told, int skipped)
+        {
+            return "distrust parse=" + heard
+                + " engine=" + told
+                + " channel=" + ChatLog.ParseFeed(raw).Channel
+                + " header=" + HeaderLevel(raw)
+                + " skipped=" + skipped.ToString(CultureInfo.InvariantCulture);
+        }
+
+        // The level in the client's own header - "[INFO Client 15528]" - as
+        // one of a few fixed words. What stands in brackets on a line that is
+        // not the client's can be anything a player typed, so nothing is
+        // copied out of it.
+        internal static string HeaderLevel(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "none";
+            // Read the way ChatLog reads it: the first "] " closes the header.
+            int close = raw.IndexOf("] ", StringComparison.Ordinal);
+            if (close < 0) return "none";
+            int open = raw.LastIndexOf('[', close);
+            if (open < 0) return "other";
+
+            string word = raw.Substring(open + 1, close - open - 1);
+            int blank = word.IndexOf(' ');
+            if (blank >= 0) word = word.Substring(0, blank);
+            switch (word)
+            {
+                case "INFO": return "INFO";
+                case "DEBUG": return "DEBUG";
+                case "WARN": return "WARN";
+                case "CRIT": return "CRIT";
+                default: return "other";
             }
         }
 

@@ -277,6 +277,97 @@ namespace PoeChatMacro
                 if (char.IsWhiteSpace(s[i])) return true;
             return false;
         }
+
+        // ---- What the engine may be told ----
+
+        private const string RefusalStart = "Failed to send invitation";
+        private const char ByteOrderMark = '\uFEFF';
+
+        // Parse looks for its phrases anywhere in the body, so a stranger's
+        // words in a public channel could pose as a whisper, an arrival, a run
+        // start or a full party. Here every kind is held to the one shape the
+        // game itself writes it in: the shapes counted on the owner's whole
+        // live log (172,130 lines), where each kind turned up in one shape
+        // only. The party-full refusal was not in that log even once, so both
+        // shapes it could take are accepted, and only with the phrase in front.
+        public static ChatLine Trusted(string line)
+        {
+            // A file that opens with a byte order mark hands it over on its
+            // first line. It is no part of the line.
+            if (!string.IsNullOrEmpty(line) && line[0] == ByteOrderMark) line = line.Substring(1);
+            return Trusted(Parse(line), ParseFeed(line), line);
+        }
+
+        // The rule itself, on the two readings and the line they were made
+        // from. Internal on purpose: the one public way in takes the line, so
+        // nobody can ask with less and be given a laxer answer.
+        internal static ChatLine Trusted(ChatLine parsed, FeedParse seen, string line)
+        {
+            // A whisper is never the game speaking, whatever its text says.
+            if (seen.Channel == FeedChannel.WhisperIn)
+                return Retold(parsed, ChatKind.Whisper, seen.Name, seen.Text);
+            return IsTheGamesOwn(parsed, seen, line ?? "")
+                ? Retold(parsed, parsed.Kind, parsed.Name, parsed.Text)
+                : Retold(parsed, ChatKind.None, "", "");
+        }
+
+        // Is this line, by its channel and by its exact shape, the game's own
+        // line of the kind Parse took it for? Somebody speaking never is.
+        private static bool IsTheGamesOwn(ChatLine parsed, FeedParse seen, string line)
+        {
+            bool notice = seen.Channel == FeedChannel.System;   // the game, in the chat box
+            bool noChat = seen.Channel == FeedChannel.None;     // the client, to its own log
+            string said = seen.Text ?? "";
+            switch (parsed.Kind)
+            {
+                case ChatKind.Joined:
+                    return notice && said == parsed.Name + JoinedTail;
+                case ChatKind.Left:
+                    return notice && said == parsed.Name + LeftTail;
+                case ChatKind.PartyFull:
+                    return (notice && StartsRefusal(said)) || (noChat && StartsRefusal(Body(line)));
+                case ChatKind.RunStart:
+                    return noChat && Body(line).StartsWith(GenTag, StringComparison.Ordinal);
+                case ChatKind.LogReopened:
+                    return noChat && IsBanner(line, seen.HasStamp);
+                default:
+                    return false;
+            }
+        }
+
+        // The message, cut exactly where Parse cuts it.
+        private static string Body(string line)
+        {
+            int tag = line.IndexOf("] ", StringComparison.Ordinal);
+            return (tag >= 0 ? line.Substring(tag + 2) : line).Trim();
+        }
+
+        private static bool StartsRefusal(string s)
+        {
+            return s.StartsWith(RefusalStart, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // The log's opening banner stands on a line with no header at all: a
+        // stamp at most, then the banner.
+        private static bool IsBanner(string line, bool stamped)
+        {
+            if (line.IndexOf("] ", StringComparison.Ordinal) >= 0) return false;
+            int from = 0;
+            if (stamped && line.Length > StampFormat.Length && line[StampFormat.Length] == ' ')
+                from = StampFormat.Length + 1;
+            return line.Substring(from).Trim().StartsWith(ReopenTag, StringComparison.Ordinal);
+        }
+
+        // The answer is made from a copy of parsed, so the feed id, and
+        // whatever the line comes to carry later, rides along untouched.
+        private static ChatLine Retold(ChatLine parsed, ChatKind kind, string name, string text)
+        {
+            ChatLine told = parsed;
+            told.Kind = kind;
+            told.Name = name ?? "";
+            told.Text = text ?? "";
+            return told;
+        }
     }
 
     // Reads only what the log grew since the last call. Seeks to the end on the first

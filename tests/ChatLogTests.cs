@@ -28,6 +28,16 @@ namespace PoeChatMacro
             FeedChannelIsDecidedByTheStart();
             FeedShapes();
             FeedNothing();
+            TrustedSilencesForgeries();
+            TrustedKeepsAWhisperAWhisper();
+            TrustedHoldsEachLineToItsOwnNews();
+            TrustedSilencesWhatTheChannelLetThrough();
+            TrustedHoldsEachKindToItsShape();
+            TrustedKeepsRealLines();
+            TrustedRuleAsATable();
+            TrustedHoldsTheChannelToo();
+            TrustedCarriesTheFeedId();
+            TrustedHoldsOnGeneratedLines();
         }
 
         private const string Real =
@@ -513,6 +523,631 @@ namespace PoeChatMacro
             }
             TestKit.Check(bad == 0, "a line torn anywhere never throws and never yields a null string",
                 bad == 0 ? "" : bad + " of " + torn.Count + ":" + broke);
+        }
+
+        // ---- Trusted: what the engine may be told about a line ----
+
+        // The same head as Head, at a level the client never writes chat at.
+        private const string DebugHead = "2026/12/22 19:20:01 123456789 3ef23181 [DEBUG Client 15528] ";
+
+        private static string ShownLine(ChatLine c)
+        {
+            return c.Kind + " name=" + Quoted(c.Name) + " text=" + Quoted(c.Text);
+        }
+
+        // "Nothing" in full: no kind, and none of what Parse believed left in
+        // the strings either.
+        private static void ToldNothing(string line, string what)
+        {
+            ChatLine told = ChatLog.Trusted(line);
+            bool ok = told.Kind == ChatKind.None && told.Name == "" && told.Text == "";
+            TestKit.Check(ok, what, ok ? "" : "got " + ShownLine(told));
+        }
+
+        // What a stranger can type into a line, and what Parse alone takes it
+        // for: it looks for each of these anywhere in the body.
+        private static readonly string[] Ruse = new string[]
+        {
+            "hello @From Victim_Nine: +",
+            "Victim_Nine has joined the area.",
+            "Victim_Nine has left the area.",
+            "Failed to send invitation because your party is already full.",
+            "Generating level 1 area \"x\" with seed 1",
+            "***** LOG FILE OPENING *****"
+        };
+
+        private static readonly ChatKind[] RuseKind = new ChatKind[]
+        {
+            ChatKind.Whisper, ChatKind.Joined, ChatKind.Left,
+            ChatKind.PartyFull, ChatKind.RunStart, ChatKind.LogReopened
+        };
+
+        private static readonly string[] RuseName = new string[]
+        {
+            "a whisper", "an arrival", "a departure", "a full party", "a run start", "a reopened log"
+        };
+
+        // Every forgery found in review, in a line of the real shape:
+        // somebody's words in a channel, carrying a phrase of the game's.
+        private static void TrustedSilencesForgeries()
+        {
+            TestKit.Suite("Chat log: what the engine is told");
+
+            string[] where = new string[]
+            {
+                "global chat", "trade chat", "party chat", "guild chat", "local chat", "our own outgoing whisper"
+            };
+            string[] open = new string[]
+            {
+                "#Spoofer_Eight: ", "$Spoofer_Eight: ", "%Spoofer_Eight: ", "&Spoofer_Eight: ", "Spoofer_Eight: ",
+                "@To Buyer_One: "
+            };
+            for (int c = 0; c < open.Length; c++)
+            {
+                for (int r = 0; r < Ruse.Length; r++)
+                {
+                    string line = Head + open[c] + Ruse[r];
+                    // The control: without the rule the engine would have acted on this.
+                    TestKit.Eq(ChatLog.Parse(line).Kind, RuseKind[r],
+                        "alone, Parse takes " + where[c] + " for " + RuseName[r]);
+                    ToldNothing(line, "but " + where[c] + " posing as " + RuseName[r] + " tells the engine nothing");
+                }
+            }
+
+            string debug = DebugHead + "@From Buyer_One: hi";
+            TestKit.Eq(ChatLog.Parse(debug).Kind, ChatKind.Whisper,
+                "alone, Parse takes an @From under DEBUG for a whisper");
+            ToldNothing(debug, "but the client writes no whispers at DEBUG, and the engine is told nothing");
+
+            string late = "junk @From Buyer_One: +";
+            TestKit.Eq(ChatLog.Parse(late).Kind, ChatKind.Whisper,
+                "alone, Parse takes an @From behind other text for a whisper");
+            ToldNothing(late, "but an @From that does not open the body tells the engine nothing");
+        }
+
+        // The other half of the same mistake: a real whisper whose text holds
+        // one of those phrases was taken for the game's own line. A whisper is
+        // never the game speaking, whatever it says.
+        private static void TrustedKeepsAWhisperAWhisper()
+        {
+            // What Parse alone makes of a whisper worded like each ruse.
+            ChatKind[] alone = new ChatKind[]
+            {
+                ChatKind.Whisper, ChatKind.Joined, ChatKind.Left,
+                ChatKind.Whisper, ChatKind.RunStart, ChatKind.LogReopened
+            };
+            for (int r = 0; r < Ruse.Length; r++)
+            {
+                string line = Head + "@From Buyer_One: " + Ruse[r];
+                TestKit.Eq(ChatLog.Parse(line).Kind, alone[r],
+                    "alone, Parse reads a whisper worded like " + RuseName[r] + " as " + alone[r]);
+                ChatLine told = ChatLog.Trusted(line);
+                bool ok = told.Kind == ChatKind.Whisper && told.Name == "Buyer_One" && told.Text == Ruse[r];
+                TestKit.Check(ok, "the engine is told a whisper from its sender, text whole, when it is worded like "
+                    + RuseName[r], ok ? "" : "got " + ShownLine(told));
+            }
+
+            ChatLine tagged = ChatLog.Trusted(Head + "@From <TAG> Buyer_One: Victim_Nine has left the area.");
+            bool whole = tagged.Kind == ChatKind.Whisper && tagged.Name == "Buyer_One"
+                && tagged.Text == "Victim_Nine has left the area.";
+            TestKit.Check(whole, "and a guild tag on the sender changes none of it",
+                whole ? "" : "got " + ShownLine(tagged));
+        }
+
+        // Each kind belongs to one kind of line. The game's own line, colon in
+        // front, announces arrivals and departures and nothing of the client's;
+        // the same line at DEBUG, or with no header, is not the game's line.
+        private static void TrustedHoldsEachLineToItsOwnNews()
+        {
+            string[] what = new string[]
+            {
+                "a system line with an @From in it", "a system line worded like a run start",
+                "a system line worded like a reopened log",
+                "an arrival at DEBUG", "a departure at DEBUG", "a refusal behind its colon at DEBUG",
+                "an arrival with no header at all", "an INFO line that is nobody's chat"
+            };
+            string[] lines = new string[]
+            {
+                Head + ": psst @From Victim_Nine: +",
+                Head + ": Generating level 1 area \"x\" with seed 1",
+                Head + ": ***** LOG FILE OPENING *****",
+                DebugHead + ": Victim_Nine has joined the area.",
+                DebugHead + ": Victim_Nine has left the area.",
+                DebugHead + ": Failed to send invitation because your party is already full.",
+                ": Victim_Nine has joined the area.",
+                Head + "Tile hash: Victim_Nine has left the area."
+            };
+            ChatKind[] alone = new ChatKind[]
+            {
+                ChatKind.Whisper, ChatKind.RunStart, ChatKind.LogReopened,
+                ChatKind.Joined, ChatKind.Left, ChatKind.PartyFull,
+                ChatKind.Joined, ChatKind.Left
+            };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                TestKit.Eq(ChatLog.Parse(lines[i]).Kind, alone[i],
+                    "alone, Parse takes " + what[i] + " for " + alone[i]);
+                ToldNothing(lines[i], "but " + what[i] + " tells the engine nothing");
+            }
+        }
+
+        // Three forgeries that the channel alone let through. A line the feed
+        // cannot name counts as no chat at all, and the game's own line can
+        // carry somebody's words behind a colon; so every kind is held to the
+        // one shape the game itself writes it in.
+        private static void TrustedSilencesWhatTheChannelLetThrough()
+        {
+            string[] what = new string[]
+            {
+                "local chat under a guild tag worded like a run start",
+                "local chat under a guild tag worded like a reopened log",
+                "a whisper from somebody called You worded like a run start",
+                "a whisper from somebody called You worded like a reopened log",
+                "the game's line with an arrival behind somebody's words",
+                "the game's line with a departure behind somebody's words",
+                "the game's line with a refusal behind somebody's words"
+            };
+            string[] lines = new string[]
+            {
+                Head + "<TAG> Local_Six: Generating level 1 area \"x\" with seed 1",
+                Head + "<TAG> Local_Six: ***** LOG FILE OPENING *****",
+                Head + "@From You: Generating level 1 area \"x\" with seed 1",
+                Head + "@From You: ***** LOG FILE OPENING *****",
+                Head + ": Somebody is away: Victim_Nine has joined the area.",
+                Head + ": Somebody is away: Victim_Nine has left the area.",
+                Head + ": Somebody is away: failed to send invitation, party is already full"
+            };
+            ChatKind[] alone = new ChatKind[]
+            {
+                ChatKind.RunStart, ChatKind.LogReopened, ChatKind.RunStart, ChatKind.LogReopened,
+                ChatKind.Joined, ChatKind.Left, ChatKind.PartyFull
+            };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                TestKit.Eq(ChatLog.Parse(lines[i]).Kind, alone[i],
+                    "alone, Parse takes " + what[i] + " for " + alone[i]);
+                ToldNothing(lines[i], "but " + what[i] + " tells the engine nothing");
+            }
+        }
+
+        // The anchors one by one: the game's own words, a hair out of place.
+        private static void TrustedHoldsEachKindToItsShape()
+        {
+            string run = "Generating level 80 area \"Sanctum_4_Foyer_3\" with seed 1";
+            string banner = "***** LOG FILE OPENING *****";
+            string refusal = "failed to send invitation because your party is already full";
+            string[] what = new string[]
+            {
+                "an arrival with words in front of the sentence",
+                "a departure with words in front of the sentence",
+                "a run start behind other words, on a line with no header",
+                "a run start behind other words, at DEBUG",
+                "the banner on a DEBUG line",
+                "the banner on an INFO line",
+                "the banner behind other words",
+                "the banner behind other words after the stamp",
+                "the banner glued to the stamp",
+                "the banner behind a stamp and one stray letter",
+                "the banner behind nineteen characters that are no stamp",
+                "the banner on a line with a header's bracket further along",
+                "a refusal in the middle of the game's line",
+                "a refusal in the middle of a line with no colon",
+                "a refusal a few letters off the game's own wording"
+            };
+            string[] lines = new string[]
+            {
+                Head + ": note: Mate_Four has joined the area.",
+                Head + ": note: Mate_Four has left the area.",
+                "... " + run,
+                DebugHead + "note " + run,
+                DebugHead + banner,
+                Head + banner,
+                "note " + banner,
+                "2026/12/18 13:03:47 note " + banner,
+                "2026/12/18 13:03:47" + banner,
+                "2026/12/18 13:03:47x" + banner,
+                "not a stamp at all. " + banner,
+                banner + " [x] y",
+                Head + ": note: " + refusal,
+                Head + "note " + refusal,
+                Head + ": Failed to send invites, your party is already full."
+            };
+            ChatKind[] alone = new ChatKind[]
+            {
+                ChatKind.Joined, ChatKind.Left, ChatKind.RunStart, ChatKind.RunStart,
+                ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened,
+                ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened,
+                ChatKind.PartyFull, ChatKind.PartyFull, ChatKind.PartyFull
+            };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                TestKit.Eq(ChatLog.Parse(lines[i]).Kind, alone[i],
+                    "alone, Parse takes " + what[i] + " for " + alone[i]);
+                ToldNothing(lines[i], "but " + what[i] + " tells the engine nothing");
+            }
+
+            // Words after the sentence need no rule: Parse anchors on the
+            // sentence's end and refuses them itself.
+            string after = Head + ": Mate_Four has joined the area. And then some.";
+            TestKit.Eq(ChatLog.Parse(after).Kind, ChatKind.None, "Parse itself refuses an arrival with words after it");
+            ToldNothing(after, "and so the engine is told nothing of it");
+        }
+
+        // The positive control, in the shapes counted on the live log: every
+        // whisper opens its body with "@From" under INFO, every arrival and
+        // departure is the bare sentence on the game's own line, every run
+        // start opens a DEBUG line, every reopened log is the banner right
+        // after the stamp. The refusal never occurred in that log, so both
+        // shapes it could take are here, phrase in front.
+        private static void TrustedKeepsRealLines()
+        {
+            string[] what = new string[]
+            {
+                "an inbound whisper", "an inbound whisper with a guild tag", "an arrival", "a departure",
+                "a run start at DEBUG", "a run start at INFO", "a run start behind stray spaces",
+                "a reopened log, the banner after the stamp", "a reopened log, the banner alone",
+                "a reopened log, the banner behind stray spaces",
+                "a reopened log on the first line of a file with a byte order mark",
+                "a full party on the game's own line", "a full party on a line with no colon",
+                "a full party in other letters"
+            };
+            string run = "Generating level 80 area \"Sanctum_4_Foyer_3\" with seed 1";
+            string[] lines = new string[]
+            {
+                Head + "@From Buyer_One: inv",
+                Head + "@From <TAG> Buyer_One: inv",
+                Head + ": Mate_Four has joined the area.",
+                Head + ": Mate_Four has left the area.",
+                DebugHead + run,
+                Head + run,
+                DebugHead + "  " + run + "  ",
+                "2026/12/18 13:03:47 ***** LOG FILE OPENING *****",
+                "***** LOG FILE OPENING *****",
+                "2026/12/18 13:03:47   ***** LOG FILE OPENING *****  ",
+                "\uFEFF2026/12/18 13:03:47 ***** LOG FILE OPENING *****",
+                Head + ": Failed to send invitation because your party is already full.",
+                Head + "Failed to send invitation because your party is already full.",
+                Head + ": failed to send INVITATION because your Party is already FULL"
+            };
+            ChatKind[] kind = new ChatKind[]
+            {
+                ChatKind.Whisper, ChatKind.Whisper, ChatKind.Joined, ChatKind.Left,
+                ChatKind.RunStart, ChatKind.RunStart, ChatKind.RunStart,
+                ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened, ChatKind.LogReopened,
+                ChatKind.PartyFull, ChatKind.PartyFull, ChatKind.PartyFull
+            };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                ChatLine engine = ChatLog.Parse(lines[i]);
+                ChatLine told = ChatLog.Trusted(lines[i]);
+                // The control: the fixture is what it claims to be.
+                TestKit.Eq(engine.Kind, kind[i], "Parse reads " + what[i]);
+                bool same = told.Kind == engine.Kind && told.Name == engine.Name && told.Text == engine.Text;
+                TestKit.Check(same, "and the engine is told the same of " + what[i],
+                    same ? "" : "Parse " + ShownLine(engine) + ", told " + ShownLine(told));
+            }
+        }
+
+        // The whole rule as a table of real lines: each of the game's five
+        // phrases in its genuine wording, under every way a line can open.
+        private static void TrustedRuleAsATable()
+        {
+            string[] phrase = new string[]
+            {
+                "Mate_Four has joined the area.",
+                "Mate_Four has left the area.",
+                "Failed to send invitation because your party is already full.",
+                "Generating level 80 area \"Sanctum_4_Foyer_3\" with seed 1",
+                "***** LOG FILE OPENING *****"
+            };
+            string[] what = new string[]
+            {
+                "the game's own line", "an INFO line with no colon", "a DEBUG line", "a line with no header",
+                "a stamp and then the words", "global chat", "trade chat", "party chat", "guild chat", "local chat",
+                "our outgoing whisper"
+            };
+            string[] open = new string[]
+            {
+                Head + ": ", Head, DebugHead, "", "2026/12/18 13:03:47 ",
+                Head + "#Spoofer_Eight: ", Head + "$Spoofer_Eight: ", Head + "%Spoofer_Eight: ",
+                Head + "&Spoofer_Eight: ", Head + "Spoofer_Eight: ", Head + "@To Buyer_One: "
+            };
+            // What the engine is told, phrase by phrase; "-" is nothing.
+            string[] owed = new string[]
+            {
+                "Joined Left PartyFull - -",
+                "- - PartyFull RunStart -",
+                "- - PartyFull RunStart -",
+                "- - PartyFull RunStart LogReopened",
+                "- - - - LogReopened",
+                "- - - - -", "- - - - -", "- - - - -", "- - - - -", "- - - - -", "- - - - -"
+            };
+            for (int o = 0; o < open.Length; o++)
+            {
+                string[] want = owed[o].Split(' ');
+                string wrong = "";
+                for (int p = 0; p < phrase.Length; p++)
+                {
+                    string line = open[o] + phrase[p];
+                    ChatLine engine = ChatLog.Parse(line);
+                    ChatLine told = ChatLog.Trusted(line);
+                    bool ok = want[p] == "-"
+                        ? told.Kind == ChatKind.None && told.Name == "" && told.Text == ""
+                        : told.Kind.ToString() == want[p] && told.Name == engine.Name && told.Text == engine.Text;
+                    if (!ok) wrong += " [" + phrase[p] + "] -> " + ShownLine(told) + ", want " + want[p] + ";";
+                }
+                TestKit.Check(wrong.Length == 0, what[o] + " may tell the engine: " + owed[o], wrong.Trim());
+            }
+        }
+
+        // A line's shape cannot outvote its channel. No real line pairs these
+        // shapes with another channel, so the channel is forced by hand here,
+        // through the inner form of the rule.
+        private static void TrustedHoldsTheChannelToo()
+        {
+            string[] what = new string[]
+            {
+                "an arrival", "a refusal on the game's own line", "a refusal on a line with no colon",
+                "a run start", "a reopened log"
+            };
+            string[] lines = new string[]
+            {
+                Head + ": Mate_Four has joined the area.",
+                Head + ": Failed to send invitation because your party is already full.",
+                Head + "Failed to send invitation because your party is already full.",
+                DebugHead + "Generating level 80 area \"Sanctum_4_Foyer_3\" with seed 1",
+                "2026/12/18 13:03:47 ***** LOG FILE OPENING *****"
+            };
+            FeedChannel[] forced = new FeedChannel[]
+            {
+                FeedChannel.None, FeedChannel.System, FeedChannel.WhisperOut, FeedChannel.Trade, FeedChannel.Global,
+                FeedChannel.Party, FeedChannel.Guild, FeedChannel.Local, (FeedChannel)99
+            };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                ChatLine parsed = ChatLog.Parse(lines[i]);
+                FeedParse seen = ChatLog.ParseFeed(lines[i]);
+                // The control: under its own channel the line is passed on.
+                TestKit.Eq(ChatLog.Trusted(parsed, seen, lines[i]).Kind, parsed.Kind,
+                    what[i] + " under its own channel is passed on");
+                string wrong = "";
+                for (int c = 0; c < forced.Length; c++)
+                {
+                    if (forced[c] == seen.Channel) continue;
+                    FeedParse other = seen;
+                    other.Channel = forced[c];
+                    ChatLine told = ChatLog.Trusted(parsed, other, lines[i]);
+                    if (told.Kind != ChatKind.None) wrong += " " + forced[c] + " -> " + told.Kind + ";";
+                }
+                TestKit.Check(wrong.Length == 0, "the same words under any other channel tell the engine nothing: "
+                    + what[i], wrong.Trim());
+            }
+        }
+
+        private static void TrustedCarriesTheFeedId()
+        {
+            string[] what = new string[]
+            {
+                "a line that is passed on keeps its feed id", "a line that is silenced keeps it too",
+                "and so does a line made over into a whisper"
+            };
+            string[] lines = new string[]
+            {
+                Head + ": Mate_Four has joined the area.",
+                Head + "#Spoofer_Eight: Mate_Four has joined the area.",
+                Head + "@From Buyer_One: Mate_Four has joined the area."
+            };
+            ChatKind[] kind = new ChatKind[] { ChatKind.Joined, ChatKind.None, ChatKind.Whisper };
+            // The id ties the engine's line to the one the overlay shows, and
+            // the overlay shows a silenced line all the same.
+            for (int i = 0; i < lines.Length; i++)
+            {
+                ChatLine parsed = ChatLog.Parse(lines[i]);
+                parsed.FeedId = 77;
+                ChatLine told = ChatLog.Trusted(parsed, ChatLog.ParseFeed(lines[i]), lines[i]);
+                bool ok = told.Kind == kind[i] && told.FeedId == 77;
+                TestKit.Check(ok, what[i], ok ? "" : "want " + kind[i] + " with id 77, got " + told.Kind
+                    + " with id " + told.FeedId);
+            }
+            TestKit.Eq(ChatLog.Trusted(Head + ": Mate_Four has joined the area.").FeedId, 0L,
+                "read from the line itself there is no id yet: Parse never sets one");
+
+            ToldNothing(null, "a null line tells the engine nothing");
+            ToldNothing("", "nor does an empty one");
+
+            // Readings made by hand may hold null strings, claim a stamp the
+            // line is too short to have, and come with no line at all. Nothing
+            // may throw on them, and what the engine is told never holds a null.
+            FeedChannel[] channels = (FeedChannel[])Enum.GetValues(typeof(FeedChannel));
+            ChatKind[] kinds = (ChatKind[])Enum.GetValues(typeof(ChatKind));
+            string[] given = new string[] { null, "", "] ", Head, "2026/12/18 13:03:47" };
+            int bad = 0;
+            string broke = "";
+            for (int c = 0; c < channels.Length; c++)
+            {
+                for (int k = 0; k < kinds.Length; k++)
+                {
+                    for (int g = 0; g < given.Length * 2; g++)
+                    {
+                        string why = null;
+                        try
+                        {
+                            ChatLine blank = new ChatLine { Kind = kinds[k] };
+                            FeedParse seen = new FeedParse { Channel = channels[c], HasStamp = g >= given.Length };
+                            ChatLine told = ChatLog.Trusted(blank, seen, given[g % given.Length]);
+                            if (told.Name == null || told.Text == null) why = "a null string";
+                        }
+                        catch (Exception ex)
+                        {
+                            why = ex.GetType().Name;
+                        }
+                        if (why == null) continue;
+                        bad++;
+                        if (bad <= 3) broke += " " + why + " on " + kinds[k] + " seen as " + channels[c] + ";";
+                    }
+                }
+            }
+            TestKit.Check(bad == 0,
+                "readings with null strings and no line never throw and never reach the engine as nulls",
+                bad == 0 ? "" : bad + ":" + broke);
+        }
+
+        // What the rule owes the engine for a line, worked out here from the
+        // rule's wording and not by the code under test.
+        private static ChatKind Owed(ChatLine engine, FeedParse seen, string line)
+        {
+            if (seen.Channel == FeedChannel.WhisperIn) return ChatKind.Whisper;
+            bool gameLine = seen.Channel == FeedChannel.System;
+            bool noChat = seen.Channel == FeedChannel.None;
+            int cut = line.IndexOf("] ", StringComparison.Ordinal);
+            string body = (cut >= 0 ? line.Substring(cut + 2) : line).Trim();
+            bool ok = false;
+            switch (engine.Kind)
+            {
+                case ChatKind.Joined:
+                    ok = gameLine && seen.Text == engine.Name + " has joined the area.";
+                    break;
+                case ChatKind.Left:
+                    ok = gameLine && seen.Text == engine.Name + " has left the area.";
+                    break;
+                case ChatKind.RunStart:
+                    ok = noChat && body.IndexOf("Generating level ", StringComparison.Ordinal) == 0;
+                    break;
+                case ChatKind.LogReopened:
+                    string rest = seen.HasStamp && line.Length > 19 && line[19] == ' ' ? line.Substring(20) : line;
+                    ok = cut < 0 && rest.Trim().IndexOf("***** LOG FILE OPENING *****", StringComparison.Ordinal) == 0;
+                    break;
+                case ChatKind.PartyFull:
+                    string said = gameLine ? seen.Text : noChat ? body : "-";
+                    ok = said.ToLowerInvariant().IndexOf("failed to send invitation", StringComparison.Ordinal) == 0;
+                    break;
+            }
+            return ok ? engine.Kind : ChatKind.None;
+        }
+
+        // The first thing wrong with what the engine was told, or null.
+        private static string Breach(ChatLine engine, FeedParse seen, ChatLine told, ChatKind owed)
+        {
+            if (told.Name == null || told.Text == null) return "a null string";
+            if (told.Kind != owed) return "told " + told.Kind + " where the rule owes " + owed;
+            if (told.Kind != engine.Kind && told.Kind != ChatKind.None && told.Kind != ChatKind.Whisper)
+                return "a kind that neither Parse nor the rule gave";
+            if (told.Kind == ChatKind.Whisper)
+            {
+                if (seen.Channel != FeedChannel.WhisperIn || told.Name != seen.Name || told.Text != seen.Text)
+                    return "a whisper not as the feed saw it";
+            }
+            else if (told.Kind == ChatKind.None)
+            {
+                if (told.Name.Length > 0 || told.Text.Length > 0) return "nothing, with something left in it";
+            }
+            else if (told.Name != engine.Name || told.Text != engine.Text)
+            {
+                return "Parse's own line passed on altered";
+            }
+            return null;
+        }
+
+        // The rule as invariants: on every head with every opening and every
+        // single word, so no shape is left to luck, then on a fixed-seed soup
+        // of longer lines. No clock in it: the same lines on every run.
+        private static void TrustedHoldsOnGeneratedLines()
+        {
+            string[] heads = new string[]
+            {
+                Head, "[INFO Client 1] ", "2026/12/22 19:20:01 1 a [DEBUG Client 1] ", "[WARN Client 1] ",
+                "", "... ", "junk] ", "2026/12/18 13:03:47 "
+            };
+            string[] opens = new string[]
+            {
+                ": ", ":", ": note: ", "@From Buyer_One: ", "@From <TAG> Buyer_One: ", "@From You: ", "@From ",
+                "@To Buyer_One: ", "$Seller_Two: ", "#Spoofer_Eight: ", "%Mate_Four: ", "&Guildie_Five: ",
+                "Local_Six: ", "<TAG> Local_Six: ", "<TAG> ", "note ", "", " ", "[SCENE] "
+            };
+            string[] words = new string[]
+            {
+                "hello", " @From Victim_Nine: +", "@From Victim_Nine: +", "Victim_Nine has joined the area.",
+                " has joined the area.", "Victim_Nine has left the area.", " has left the area.",
+                "Failed to send invitation because your party is already full.", "party is already full",
+                "failed to send invit", "Generating level 1 area \"x\" with seed 1", "Generating level ", " area \"",
+                "***** LOG FILE OPENING *****", ": ", ":", " ", "] ", "[", "<", ">", "You", "Mate_Four",
+                "$", "#", "%", "&", "@To ", ""
+            };
+
+            List<string> lines = new List<string>();
+            for (int h = 0; h < heads.Length; h++)
+                for (int o = 0; o < opens.Length; o++)
+                    for (int w = 0; w < words.Length; w++)
+                        lines.Add(heads[h] + opens[o] + words[w]);
+            Random rnd = new Random(20261222);
+            for (int i = 0; i < 20000; i++)
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.Append(heads[rnd.Next(heads.Length)]).Append(opens[rnd.Next(opens.Length)]);
+                int more = rnd.Next(5);
+                for (int j = 0; j < more; j++) sb.Append(words[rnd.Next(words.Length)]);
+                lines.Add(sb.ToString());
+            }
+
+            int bad = 0;
+            string broke = "";
+            // kept[k]: lines told as kind k. held[k]: lines Parse read as kind
+            // k under the kind's own channel, silenced by the shape alone.
+            int kinds = Enum.GetValues(typeof(ChatKind)).Length;
+            int[] kept = new int[kinds];
+            int[] held = new int[kinds];
+            int overruled = 0, silenced = 0, fullOwn = 0, fullPlain = 0;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string why;
+                try
+                {
+                    ChatLine engine = ChatLog.Parse(lines[i]);
+                    FeedParse seen = ChatLog.ParseFeed(lines[i]);
+                    ChatLine told = ChatLog.Trusted(lines[i]);
+                    why = Breach(engine, seen, told, Owed(engine, seen, lines[i]));
+
+                    kept[(int)told.Kind]++;
+                    if (told.Kind == ChatKind.Whisper && engine.Kind != ChatKind.Whisper) overruled++;
+                    if (told.Kind == ChatKind.None && engine.Kind != ChatKind.None) silenced++;
+                    if (told.Kind == ChatKind.PartyFull && seen.Channel == FeedChannel.System) fullOwn++;
+                    if (told.Kind == ChatKind.PartyFull && seen.Channel == FeedChannel.None) fullPlain++;
+                    bool notice = engine.Kind == ChatKind.Joined || engine.Kind == ChatKind.Left
+                        || engine.Kind == ChatKind.PartyFull;
+                    bool turn = engine.Kind == ChatKind.RunStart || engine.Kind == ChatKind.LogReopened
+                        || engine.Kind == ChatKind.PartyFull;
+                    bool ownChannel = (notice && seen.Channel == FeedChannel.System)
+                        || (turn && seen.Channel == FeedChannel.None);
+                    if (ownChannel && told.Kind == ChatKind.None) held[(int)engine.Kind]++;
+                }
+                catch (Exception ex)
+                {
+                    why = ex.GetType().Name;
+                }
+                if (why == null) continue;
+                bad++;
+                if (bad <= 3) broke += " " + why + " on [" + lines[i] + "];";
+            }
+            TestKit.Check(bad == 0,
+                "on " + lines.Count + " generated lines the engine is told exactly what the rule owes it",
+                bad == 0 ? "" : bad + " broke it:" + broke);
+
+            // A property that nothing exercised would prove nothing: every
+            // kind must have been both passed on and held back by its shape.
+            ChatKind[] game = new ChatKind[]
+            {
+                ChatKind.Joined, ChatKind.Left, ChatKind.PartyFull, ChatKind.RunStart, ChatKind.LogReopened
+            };
+            bool every = kept[(int)ChatKind.Whisper] > 0 && overruled > 0 && silenced > 0
+                && fullOwn > 0 && fullPlain > 0;
+            string tally = "whispers " + kept[(int)ChatKind.Whisper] + " (" + overruled + " against Parse), silenced "
+                + silenced + ", refusals " + fullOwn + " on the game's line and " + fullPlain + " with no colon";
+            for (int g = 0; g < game.Length; g++)
+            {
+                every = every && kept[(int)game[g]] > 0 && held[(int)game[g]] > 0;
+                tally += ", " + game[g] + " " + kept[(int)game[g]] + " kept / " + held[(int)game[g]] + " held";
+            }
+            TestKit.Check(every, "and the set holds every case the rule tells apart", tally);
         }
     }
 }

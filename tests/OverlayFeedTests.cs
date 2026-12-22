@@ -295,6 +295,12 @@ namespace PoeChatMacro
             TheFeedTellsItsListenersOnTheUiThreadOnly();
             TheEchoNamesTheCharacter();
             ABrokenFeedDoesNotStopTheWatcher();
+            AStrangersWordsDoNotReachTheEngine();
+            AWhisperStaysAWhisperWhateverItSays();
+            TheGamesOwnLinesStillReachTheEngine();
+            WithAutoInviteOffHearLineFeedsOnlyTheOverlay();
+            DistrustIsWrittenDownWithoutTheWords();
+            TheLoopHearsEveryLineThroughHearLine();
         }
 
         // ---------------------------------------------------------------
@@ -448,7 +454,7 @@ namespace PoeChatMacro
             }
 
             string loop = CodeOnly(Body(src, "private void WatcherLoop(") ?? "");
-            bool seen = loop.IndexOf("OfferLine(") >= 0;
+            bool seen = loop.IndexOf("HearLine(") >= 0;
             TestKit.Ok(seen, "the scanner still sees the watcher loop");
 
             // The question, and the block that is its answer: from the brace
@@ -1453,9 +1459,9 @@ namespace PoeChatMacro
             int built = code.IndexOf("BuildUi(cfg);");
             TestKit.Ok(made >= 0 && built > made,
                 "before the UI is built - building it can start the watcher that feeds it");
-            string loop = CodeOnly(Body(src, "private void WatcherLoop(") ?? "");
-            int offered = loop.IndexOf("parsed.FeedId = FeedOffer(");
-            int toEngine = loop.IndexOf("OfferLine(parsed");
+            string hear = CodeOnly(Body(src, "internal void HearLine(") ?? "");
+            int offered = hear.IndexOf("parsed.FeedId = FeedOffer(");
+            int toEngine = hear.IndexOf("OfferLine(parsed");
             TestKit.Ok(offered >= 0 && toEngine > offered,
                 "and the watcher gives the feed line's id to the line it hands the engine");
         }
@@ -1625,6 +1631,485 @@ namespace PoeChatMacro
                 SetF(f, "feed", real);
                 Retire(f);
             }
+        }
+
+        // ================================================================
+        // What the engine may be told. Parse finds its phrases anywhere in a
+        // line, so a stranger could say them in a public channel and be
+        // believed: "@From Victim: +" in global chat was an invite for anybody
+        // he cared to name, and the game's own sentences - an arrival, a full
+        // party, a level load, the log's opening banner - stopped the cycle or
+        // wiped what the engine knew. HearLine is the one place a line of the
+        // log goes through, so everything below goes through it, with no
+        // watcher thread: the auto-invite is marked on by its field alone.
+        // ================================================================
+
+        private static string DebugLine(int second, string message)
+        {
+            return "2026/12/22 19:20:" + second.ToString("00")
+                + " 123456789 3ef23181 [DEBUG Client 15528] " + message;
+        }
+
+        // An engine, a counting stand-in for the gateway (a plus is a buyer,
+        // anything else is noise), and the auto-invite marked ON. Marked, not
+        // switched: no click, no StartWatcher, and an empty log path - so no
+        // watcher thread exists on this form and no poll can run behind it.
+        private static InviteEngine ArmedEngine(MainForm f, int[] calls)
+        {
+            InviteEngine e = PlantEngine(f, null);
+            SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
+            {
+                Interlocked.Increment(ref calls[0]);
+                return t.IndexOf('+') >= 0 ? "BUY" : "JUNK";
+            }));
+            SetF(f, "gameLogPath", "");
+            SetF(f, "inviteOn", true);
+            return e;
+        }
+
+        // The engine's state, read the way the form reads it: under its lock.
+        private static int ArrivedIn(MainForm f, InviteEngine e)
+        {
+            lock (F(f, "engineLock")) { return e.Arrived; }
+        }
+
+        private static int RememberedOf(MainForm f, InviteEngine e, string name, DateTime now)
+        {
+            lock (F(f, "engineLock")) { return e.ContextFor(name, now).Length; }
+        }
+
+        private static bool FullIn(MainForm f, InviteEngine e)
+        {
+            lock (F(f, "engineLock")) { return e.PartyFull; }
+        }
+
+        // One real whisper through HearLine, waited out: back when the
+        // decision feed has its row, so the engine has finished with it.
+        private static bool HearWhisper(MainForm f, string raw, DateTime now)
+        {
+            DecisionLog decisions = (DecisionLog)F(f, "decisions");
+            int rows = decisions.Count;
+            f.HearLine(raw, now);
+            return WaitFor(delegate() { return decisions.Count > rows && PoolIdle(f); }, Patience);
+        }
+
+        // ---------------------------------------------------------------
+        // Each case has its control beside it: the very same line, handed to
+        // the engine the old way, DOES move it. Without the guard in HearLine
+        // every one of these would fail.
+        // ---------------------------------------------------------------
+        private static void AStrangersWordsDoNotReachTheEngine()
+        {
+            TestKit.Suite("Overlay feed: a stranger's words do not reach the engine");
+            DateTime now = DateTime.UtcNow;
+
+            // A whisper faked in global chat.
+            MainForm f = QuietForm();
+            try
+            {
+                int[] calls = new int[1];
+                InviteEngine e = ArmedEngine(f, calls);
+                DecisionLog decisions = (DecisionLog)F(f, "decisions");
+                string forged = LogLine(1, "#Villain_One: @From Victim_One: + let me into the four floor run");
+
+                f.HearLine(forged, now);
+                TestKit.Ok(WaitFor(delegate() { return PoolIdle(f); }, Patience), "no reader is busy with it");
+                TestKit.Eq(calls[0], 0, "a whisper faked in global costs no classifier call");
+                TestKit.Eq(e.InvitesSent, 0, "invites nobody");
+                TestKit.Eq(decisions.Count, 0, "leaves no row in the decision feed");
+                TestKit.Eq(Call(f, "InboxCount"), 0, "and nothing to type");
+                FeedLine[] shown = f.Feed.Snapshot();
+                TestKit.Eq(shown.Length, 1, "the overlay still shows the line, once");
+                if (shown.Length == 1)
+                {
+                    TestKit.Eq(shown[0].Channel, FeedChannel.Global, "as what it is: global chat");
+                    TestKit.Eq(shown[0].Name, "Villain_One", "from the one who said it");
+                    TestKit.Eq(shown[0].Text, "@From Victim_One: + let me into the four floor run",
+                        "with everything he said");
+                    TestKit.Eq(shown[0].State, FeedVerdict.None, "and no verdict awaited");
+                }
+
+                ChatLine old = ChatLog.Parse(forged);
+                TestKit.Ok(old.Kind == ChatKind.Whisper && old.Name == "Victim_One",
+                    "control: Parse does take it for a whisper from the victim");
+                Call(f, "OfferLine", old, now);
+                TestKit.Ok(WaitFor(delegate() { return e.InvitesSent == 1 && PoolIdle(f); }, Patience),
+                    "control: handed over the old way, the victim is invited");
+            }
+            finally { Retire(f); }
+
+            // The game's refusal, faked in trade chat.
+            f = QuietForm();
+            try
+            {
+                int[] calls = new int[1];
+                InviteEngine e = ArmedEngine(f, calls);
+                DecisionLog decisions = (DecisionLog)F(f, "decisions");
+                string forged = LogLine(2,
+                    "$Villain_Two: Failed to send invitation because your party is already full.");
+
+                f.HearLine(forged, now);
+                TestKit.Ok(!FullIn(f, e), "the game's refusal faked in trade does not fill the party");
+                TestKit.Eq(decisions.Count, 0, "and stops nothing: no 'party full' row");
+                TestKit.Eq(F(f, "stopPending"), false, "no stop is waiting");
+                FeedLine[] shown = f.Feed.Snapshot();
+                TestKit.Ok(shown.Length == 1 && shown[0].Channel == FeedChannel.Trade,
+                    "the overlay shows it as the trade chat it is");
+
+                ChatLine old = ChatLog.Parse(forged);
+                TestKit.Eq(old.Kind, ChatKind.PartyFull, "control: Parse does take it for the game's refusal");
+                Call(f, "ProcessLine", old, now);
+                TestKit.Ok(FullIn(f, e), "control: handed over the old way, the party is full");
+                TestKit.Eq(decisions.Count, 1, "control: and the cycle is told to stop");
+            }
+            finally { Retire(f); }
+
+            // An arrival, faked in global chat.
+            f = QuietForm();
+            try
+            {
+                int[] calls = new int[1];
+                InviteEngine e = ArmedEngine(f, calls);
+                // An arrival only counts for somebody who was invited.
+                TestKit.Ok(HearWhisper(f, LogLine(3, "@From Victim_Three: +"), now) && e.InvitesSent == 1,
+                    "somebody really was invited");
+                string forged = LogLine(4, "#Villain_Three: Victim_Three has joined the area.");
+
+                f.HearLine(forged, now.AddSeconds(1));
+                TestKit.Eq(ArrivedIn(f, e), 0, "an arrival faked in global counts nobody in");
+
+                ChatLine old = ChatLog.Parse(forged);
+                TestKit.Ok(old.Kind == ChatKind.Joined && old.Name == "Victim_Three",
+                    "control: Parse does take it for his arrival");
+                Call(f, "ProcessLine", old, now.AddSeconds(2));
+                TestKit.Eq(ArrivedIn(f, e), 1, "control: handed over the old way, he is counted in");
+            }
+            finally { Retire(f); }
+
+            // The log's banner and a level load, faked in global chat.
+            f = QuietForm();
+            try
+            {
+                int[] calls = new int[1];
+                InviteEngine e = ArmedEngine(f, calls);
+                string banner = LogLine(8, "#Villain_Four: ***** LOG FILE OPENING *****");
+                string load = LogLine(9, "#Villain_Four: Generating level 68 area \"x\" with seed 1");
+
+                // Something worth losing: a man who arrived, and what another said.
+                bool built = HearWhisper(f, LogLine(5, "@From Buyer_In: +"), now);
+                f.HearLine(LogLine(6, ": Buyer_In has joined the area."), now.AddSeconds(1));
+                built = HearWhisper(f, LogLine(7, "@From Buyer_Ctx: hello, are you the one selling"),
+                    now.AddSeconds(2)) && built;
+                TestKit.Ok(built && ArrivedIn(f, e) == 1 && RememberedOf(f, e, "Buyer_Ctx", now.AddSeconds(2)) == 1,
+                    "the engine holds an arrival and a buyer's words");
+
+                f.HearLine(banner, now.AddSeconds(3));
+                f.HearLine(load, now.AddSeconds(4));
+                TestKit.Eq(ArrivedIn(f, e), 1, "a banner and a level load faked in global do not empty the party count");
+                TestKit.Eq(RememberedOf(f, e, "Buyer_Ctx", now.AddSeconds(4)), 1, "nor wipe what the buyer said");
+
+                TestKit.Eq(ChatLog.Parse(banner).Kind, ChatKind.LogReopened,
+                    "control: Parse does take the banner for a reopened log");
+                Call(f, "ProcessLine", ChatLog.Parse(banner), now.AddSeconds(5));
+                TestKit.Ok(ArrivedIn(f, e) == 0 && RememberedOf(f, e, "Buyer_Ctx", now.AddSeconds(5)) == 0,
+                    "control: handed over the old way, it wipes both");
+
+                // The same again for the level load, on the state put back.
+                f.HearLine(LogLine(10, ": Buyer_In has joined the area."), now.AddSeconds(6));
+                built = HearWhisper(f, LogLine(11, "@From Buyer_Ctx: still here, are you there"), now.AddSeconds(7));
+                TestKit.Ok(built && ArrivedIn(f, e) == 1 && RememberedOf(f, e, "Buyer_Ctx", now.AddSeconds(7)) == 1,
+                    "(the arrival and the words are back)");
+                TestKit.Eq(ChatLog.Parse(load).Kind, ChatKind.RunStart,
+                    "control: Parse does take the other for a level load");
+                Call(f, "ProcessLine", ChatLog.Parse(load), now.AddSeconds(8));
+                TestKit.Ok(ArrivedIn(f, e) == 0 && RememberedOf(f, e, "Buyer_Ctx", now.AddSeconds(8)) == 0,
+                    "control: and it wipes both as well");
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // The other half of the same rule: a whisper is never the game
+        // speaking. Parse looks for an arrival before it looks for a whisper,
+        // so a buyer who whispers the game's own sentence was read as that
+        // sentence - with somebody else's name in it.
+        // ---------------------------------------------------------------
+        private static void AWhisperStaysAWhisperWhateverItSays()
+        {
+            TestKit.Suite("Overlay feed: a whisper stays a whisper, whatever it says");
+
+            MainForm f = QuietForm();
+            var hold = new ManualResetEvent(false);
+            try
+            {
+                InviteEngine e = PlantEngine(f, null);
+                // The reader is held on the one line this test is about, so
+                // the feed can be seen waiting for it.
+                SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
+                {
+                    if (t.IndexOf("joined the area") >= 0) hold.WaitOne(Patience);
+                    return t.IndexOf('+') >= 0 ? "BUY" : "JUNK";
+                }));
+                SetF(f, "gameLogPath", "");
+                SetF(f, "inviteOn", true);
+                DecisionLog decisions = (DecisionLog)F(f, "decisions");
+                DateTime now = DateTime.UtcNow;
+
+                TestKit.Ok(HearWhisper(f, LogLine(1, "@From Victim_Five: +"), now) && e.InvitesSent == 1,
+                    "somebody really was invited");
+
+                string sly = LogLine(2, "@From Buyer_One: Victim_Five has joined the area.");
+                ChatLine old = ChatLog.Parse(sly);
+                TestKit.Ok(old.Kind == ChatKind.Joined && old.Name == "Victim_Five",
+                    "control: Parse reads this whisper as the victim's arrival");
+
+                int rows = decisions.Count;
+                f.HearLine(sly, now.AddSeconds(1));
+                FeedLine[] shown = f.Feed.Snapshot();
+                FeedLine waiting = shown.Length == 2 ? shown[1] : null;
+                TestKit.Ok(waiting != null, "the whisper is in the feed");
+                if (waiting != null)
+                {
+                    TestKit.Eq(waiting.Channel, FeedChannel.WhisperIn, "as a whisper to me");
+                    TestKit.Eq(waiting.Name, "Buyer_One", "from the one who wrote it");
+                    TestKit.Eq(waiting.Text, "Victim_Five has joined the area.", "saying what he wrote");
+                    TestKit.Eq(waiting.State, FeedVerdict.Pending, "and waiting for a verdict like any other");
+                }
+
+                hold.Set();
+                TestKit.Ok(WaitFor(delegate() { return decisions.Count == rows + 1 && PoolIdle(f); }, Patience),
+                    "it is read as a whisper");
+                FeedLine done = waiting == null ? null : f.Feed.Find(waiting.Id);
+                TestKit.Ok(done != null && done.State == FeedVerdict.Decided && done.Label == ChatLabel.Junk,
+                    "and decided as one");
+                TestKit.Ok(decisions.Text.IndexOf("Buyer_One") >= 0, "under the name of the one who wrote it");
+                TestKit.Eq(ArrivedIn(f, e), 0, "nobody is counted in");
+
+                Call(f, "ProcessLine", old, now.AddSeconds(2));
+                TestKit.Eq(ArrivedIn(f, e), 1, "control: handed over the old way, the victim would have been");
+            }
+            finally
+            {
+                hold.Set();
+                Retire(f);
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // And the guard must cost the engine nothing it had: a whisper, an
+        // arrival, a level load (the client says that to itself, at DEBUG) and
+        // the log's opening banner (a line with no header at all) go through
+        // HearLine to the engine exactly as they went before.
+        // ---------------------------------------------------------------
+        private static void TheGamesOwnLinesStillReachTheEngine()
+        {
+            TestKit.Suite("Overlay feed: the game's own lines still reach the engine");
+
+            MainForm f = QuietForm();
+            try
+            {
+                int[] calls = new int[1];
+                InviteEngine e = ArmedEngine(f, calls);
+                DateTime now = DateTime.UtcNow;
+
+                TestKit.Ok(HearWhisper(f, LogLine(1, "@From Buyer_One: +"), now) && e.InvitesSent == 1,
+                    "a real whisper is read and invited");
+                TestKit.Eq(calls[0], 1, "for one classifier call");
+                FeedLine[] shown = f.Feed.Snapshot();
+                TestKit.Ok(shown.Length == 1 && shown[0].Channel == FeedChannel.WhisperIn
+                    && shown[0].State == FeedVerdict.Decided && shown[0].Label == ChatLabel.Buy,
+                    "and the overlay shows it with its verdict");
+
+                f.HearLine(LogLine(2, ": Buyer_One has joined the area."), now.AddSeconds(1));
+                TestKit.Eq(ArrivedIn(f, e), 1, "a real arrival is counted in");
+
+                TestKit.Ok(HearWhisper(f, LogLine(3, "@From Buyer_Two: hello, are you the one selling"),
+                    now.AddSeconds(2)) && RememberedOf(f, e, "Buyer_Two", now.AddSeconds(2)) == 1,
+                    "a buyer's words are remembered");
+
+                f.HearLine(DebugLine(4, "Generating level 68 area \"x\" with seed 1"), now.AddSeconds(3));
+                TestKit.Ok(ArrivedIn(f, e) == 0 && RememberedOf(f, e, "Buyer_Two", now.AddSeconds(3)) == 0,
+                    "a level load under the client's DEBUG header starts the run, as before");
+
+                f.HearLine(LogLine(5, ": Buyer_One has joined the area."), now.AddSeconds(4));
+                TestKit.Ok(HearWhisper(f, LogLine(6, "@From Buyer_Two: still here"), now.AddSeconds(5))
+                    && ArrivedIn(f, e) == 1 && RememberedOf(f, e, "Buyer_Two", now.AddSeconds(5)) == 1,
+                    "(the arrival and the words are back)");
+
+                f.HearLine("2026/12/22 19:21:00 ***** LOG FILE OPENING *****", now.AddSeconds(6));
+                TestKit.Ok(ArrivedIn(f, e) == 0 && RememberedOf(f, e, "Buyer_Two", now.AddSeconds(6)) == 0,
+                    "and so does the log's opening banner, on its line with no header");
+
+                TestKit.Eq(f.Feed.Count, 5, "the overlay saw the five that are chat, not the client's own two");
+
+                object last, said;
+                TestKit.Ok(TryF(f, "distrustLast", out last) && (string)last == ""
+                    && TryF(f, "distrustSaid", out said) && (DateTime)said == DateTime.MinValue,
+                    "and none of the game's own lines left a note of distrust");
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // With the auto-invite off the same road feeds the overlay and nothing
+        // else - the proof without a thread of what the tail tests show with one.
+        // ---------------------------------------------------------------
+        private static void WithAutoInviteOffHearLineFeedsOnlyTheOverlay()
+        {
+            TestKit.Suite("Overlay feed: with auto-invite off HearLine feeds only the overlay");
+
+            MainForm f = QuietForm();
+            try
+            {
+                int[] calls = new int[1];
+                InviteEngine e = ArmedEngine(f, calls);
+                SetF(f, "inviteOn", false);
+                DecisionLog decisions = (DecisionLog)F(f, "decisions");
+                DateTime now = DateTime.UtcNow;
+                string whisper = LogLine(1, "@From Buyer_One: + is there room in the four floor run");
+
+                f.HearLine(whisper, now);
+                f.HearLine(LogLine(2, ": Buyer_One has joined the area."), now);
+                TestKit.Ok(WaitFor(delegate() { return PoolIdle(f); }, Patience), "no reader is busy");
+                TestKit.Eq(calls[0], 0, "the whisper cost no classifier call");
+                TestKit.Eq(e.InvitesSent, 0, "nobody was invited");
+                TestKit.Eq(decisions.Count, 0, "the decision feed has no row");
+                TestKit.Eq(Call(f, "InboxCount"), 0, "nothing is waiting to be typed");
+
+                FeedLine[] shown = f.Feed.Snapshot();
+                TestKit.Eq(shown.Length, 2, "the overlay has both lines");
+                if (shown.Length == 2)
+                {
+                    TestKit.Ok(shown[0].Channel == FeedChannel.WhisperIn && shown[0].State == FeedVerdict.None
+                        && shown[0].Text == "+ is there room in the four floor run",
+                        "the whisper, whole, with no verdict awaited");
+                    TestKit.Eq(shown[1].Channel, FeedChannel.System, "and the game's notice");
+                }
+
+                SetF(f, "inviteOn", true);
+                TestKit.Ok(HearWhisper(f, whisper, now.AddSeconds(1)) && e.InvitesSent == 1,
+                    "control: with the auto-invite on, the same whisper is read and invited");
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // A line the engine was not allowed to take the way Parse read it is
+        // written down - a real line of the game in a shape nobody has seen
+        // yet must show itself, not vanish. But what is written is ours, word
+        // for word: the line may be a stranger's, composed to be read in the
+        // journal, and a flood of them must not fill it.
+        // ---------------------------------------------------------------
+        private static void DistrustIsWrittenDownWithoutTheWords()
+        {
+            TestKit.Suite("Overlay feed: distrust is written down, without the words");
+
+            string forged = LogLine(1, "#Villain_One: @From Victim_One: + come to my hideout now");
+            string note = MainForm.DistrustNote(forged, ChatKind.Whisper, ChatKind.None, 0);
+            TestKit.Ok(note.IndexOf("parse=Whisper") >= 0 && note.IndexOf("engine=None") >= 0
+                && note.IndexOf("channel=Global") >= 0 && note.IndexOf("header=INFO") >= 0
+                && note.IndexOf("skipped=0") >= 0,
+                "the note says how Parse read the line, what the engine was told, the channel and the header: " + note);
+            TestKit.Ok(note.IndexOf("Villain") < 0 && note.IndexOf("Victim") < 0,
+                "it names nobody");
+            TestKit.Ok(note.IndexOf("hideout") < 0 && note.IndexOf("come") < 0 && note.IndexOf("now") < 0
+                && note.IndexOf('+') < 0 && note.IndexOf('@') < 0,
+                "and repeats no word of the message");
+            TestKit.Ok(MainForm.DistrustNote(forged, ChatKind.Whisper, ChatKind.None, 7).EndsWith("skipped=7"),
+                "it carries how many went unwritten before it");
+
+            TestKit.Eq(MainForm.HeaderLevel(forged), "INFO", "the client's INFO header is called INFO");
+            TestKit.Eq(MainForm.HeaderLevel(DebugLine(2, "Generating level 68 area \"x\" with seed 1")), "DEBUG",
+                "its DEBUG header DEBUG");
+            TestKit.Eq(MainForm.HeaderLevel("2026/12/22 19:21:00 ***** LOG FILE OPENING *****"), "none",
+                "a line with no header has none");
+            TestKit.Eq(MainForm.HeaderLevel(null), "none", "nor has no line at all");
+            string bracketed = "#Villain_Two: [Victim_Two said] @From Victim_Two: +";
+            TestKit.Eq(MainForm.HeaderLevel(bracketed), "other",
+                "and what a player put in brackets is not repeated as a level");
+            TestKit.Ok(MainForm.DistrustNote(bracketed, ChatKind.Whisper, ChatKind.None, 0).IndexOf("Victim") < 0,
+                "so it cannot get into the note that way either");
+
+            string summary = Journal.Summarize(new string[] { Journal.Line(DateTime.Now, Journal.App, note) });
+            TestKit.Ok(summary.IndexOf("\u041e\u0448\u0438\u0431\u043e\u043a: 0") >= 0,
+                "the day's summary does not count such a note as an error");
+
+            MainForm f = QuietForm();
+            try
+            {
+                int[] calls = new int[1];
+                ArmedEngine(f, calls);
+                DateTime t0 = new DateTime(2026, 12, 22, 16, 20, 0, DateTimeKind.Utc);
+                object last, skipped, said;
+
+                f.HearLine(forged, t0);
+                bool have = TryF(f, "distrustLast", out last);
+                TestKit.Ok(have, "the form keeps the last note it wrote");
+                if (!have) return;
+                string first = (string)last;
+                TestKit.Eq(first, MainForm.DistrustNote(forged, ChatKind.Whisper, ChatKind.None, 0),
+                    "the first line the engine was not told as read is written down");
+
+                f.HearLine(LogLine(2, "$Villain_Two: Failed to send invitation because your party is already full."),
+                    t0.AddSeconds(1));
+                f.HearLine(LogLine(3, "#Villain_Three: Victim_Three has joined the area."), t0.AddMilliseconds(9999));
+                TryF(f, "distrustLast", out last);
+                TryF(f, "distrustSkipped", out skipped);
+                TestKit.Eq((string)last, first, "a second and a third inside ten seconds are not");
+                TestKit.Eq(skipped, 2, "they are counted instead");
+
+                f.HearLine(LogLine(4, "#Villain_Four: ***** LOG FILE OPENING *****"), t0.AddSeconds(10));
+                TryF(f, "distrustLast", out last);
+                TryF(f, "distrustSkipped", out skipped);
+                TryF(f, "distrustSaid", out said);
+                TestKit.Eq((string)last,
+                    MainForm.DistrustNote(LogLine(4, "#Villain_Four: ***** LOG FILE OPENING *****"),
+                        ChatKind.LogReopened, ChatKind.None, 2),
+                    "ten seconds on the next one is written, and says two went unwritten");
+                TestKit.Eq(skipped, 0, "and the count starts again");
+                TestKit.Eq(said, t0.AddSeconds(10), "from that moment");
+                TestKit.Eq(calls[0], 0, "none of the four reached the classifier");
+            }
+            finally { Retire(f); }
+        }
+
+        // ---------------------------------------------------------------
+        // Pinned in the source, because a second road past HearLine would be
+        // invisible to every test above: the loop must read no line itself.
+        // ---------------------------------------------------------------
+        private static void TheLoopHearsEveryLineThroughHearLine()
+        {
+            TestKit.Suite("Overlay feed: the loop hears every line through HearLine");
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string loop = CodeOnly(Body(src, "private void WatcherLoop(") ?? "");
+            TestKit.Ok(loop.IndexOf("HearLine(") >= 0, "the watcher loop hands each line to HearLine");
+            TestKit.Ok(loop.IndexOf("PollInvites(") >= 0 && loop.IndexOf("PollPanel(") >= 0,
+                "and still polls where it always did");
+            TestKit.Ok(loop.IndexOf("ChatLog.Parse(") < 0 && loop.IndexOf("OfferLine(") < 0
+                && loop.IndexOf("ProcessLine(") < 0,
+                "it reads no line and tells the engine nothing by itself");
+
+            string hear = CodeOnly(Body(src, "internal void HearLine(") ?? "");
+            int trusted = hear.IndexOf("ChatLog.Trusted(");
+            int toEngine = hear.IndexOf("OfferLine(");
+            TestKit.Ok(trusted >= 0 && toEngine > trusted,
+                "HearLine asks what the engine may be told before it tells it anything");
+            TestKit.Ok(hear.IndexOf("ChatLine parsed = ChatLog.Trusted(") >= 0 && hear.IndexOf("OfferLine(parsed") >= 0
+                && hear.IndexOf("ProcessLine(") < 0,
+                "and what it hands over is that answer, never Parse's own reading");
+
+            // The note goes into the journal as APP. The day's summary counts
+            // every ERROR line as a failure of ours, and a forgery is not one.
+            string note = CodeOnly(Body(src, "private void NoteDistrust(") ?? "");
+            TestKit.Ok(note.IndexOf("J(Journal.App,") >= 0 && note.IndexOf("Journal.Error") < 0,
+                "the note of distrust is journalled as APP, not as an error");
         }
     }
 }
