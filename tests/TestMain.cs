@@ -34,6 +34,7 @@ namespace PoeChatMacro
             PromoteTests.RunAll();
             InviteNoticeTests.RunAll();
             FeedTests.RunAll();
+            E2EScenarios.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0
