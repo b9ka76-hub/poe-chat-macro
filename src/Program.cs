@@ -5246,6 +5246,13 @@ namespace PoeChatMacro
         // "Найти мой чат": asks the bot who wrote to it last - him, because he
         // was just told to - and sends one test message, so he finds out here
         // and not in the middle of a run that nothing works.
+        // One at a time. Telegram allows a bot only one getUpdates in flight,
+        // and this button used to start a thread per press: two presses close
+        // together collided, and the owner's own journal caught the second one
+        // coming back as "Conflict: terminated by other getUpdates request".
+        // He read that as a second program using his bot. It was this button.
+        private volatile bool tgChatBusy;
+
         private void FindTgChat()
         {
             string token = inpTgToken != null ? inpTgToken.Text : tgToken;
@@ -5255,10 +5262,18 @@ namespace PoeChatMacro
                 SayTg("Telegram: сначала вставь токен бота.");
                 return;
             }
+            if (tgChatBusy)
+            {
+                SayTg("Telegram: уже ищу, подожди.");
+                return;
+            }
+            tgChatBusy = true;
 
             SayTg("Telegram: ищу чат...");
             var t = new Thread(delegate()
             {
+                try
+                {
                 string error;
                 if (!Tg.FindChat(token, Tg.TimeoutMs, out error))
                 {
@@ -5292,6 +5307,8 @@ namespace PoeChatMacro
                 }
                 catch (ObjectDisposedException) { }
                 catch (InvalidOperationException) { }
+                }
+                finally { tgChatBusy = false; }
             });
             t.IsBackground = true;
             t.Start();
