@@ -3781,21 +3781,24 @@ namespace PoeChatMacro
         private void RefreshMacroChips()
         {
             if (macroChips == null) return;
+            string[] caps = new string[macroChips.Length];
+            bool[] filled = new bool[macroChips.Length];
             for (int i = 0; i < macroChips.Length; i++)
             {
-                bool filled = false;
                 foreach (MacroVariant v in macros[i].Variants)
-                    if (v.Steps.Trim().Length > 0) { filled = true; break; }
-                macroChips[i].Variant = i == activeMacro
-                    ? ShadVariant.Primary
-                    : (filled ? ShadVariant.Outline : ShadVariant.Ghost);
+                    if (v.Steps.Trim().Length > 0) { filled[i] = true; break; }
 
                 string name = macros[i].Name.Trim();
-                macroChips[i].Text = name.Length > 0
+                caps[i] = name.Length > 0
                     ? name
                     : (i + 1).ToString(CultureInfo.InvariantCulture);
-                macroChips[i].Invalidate();
             }
+            caps = FitChips(caps, activeMacro);
+
+            int x = Kit.PadX;
+            for (int i = 0; i < macroChips.Length; i++)
+                PaintChip(macroChips[i], caps[i], i == activeMacro, filled[i], ref x, MsgChipsY);
+            PaintVariantChips();
         }
 
         // A macro is a one-shot sequence: it does not touch the channel number,
@@ -4313,10 +4316,16 @@ namespace PoeChatMacro
 
         private void RefreshTiming()
         {
-            if (lblTiming == null || inpSteps == null || numCycle == null) return;
+            RefreshPreview();
+            if (inpSteps == null || numCycle == null) return;
 
             List<Step> st = ParseSteps(inpSteps.Text);
-            if (st.Count == 0) { lblTiming.Text = "шагов нет - считать нечего."; return; }
+            if (st.Count == 0)
+            {
+                if (lblTiming != null) lblTiming.Text = "шагов нет - считать нечего.";
+                if (roundEstimate != null) roundEstimate.SetParts("шагов нет - считать нечего.");
+                return;
+            }
 
             // The engine replaces the LAST step's own delay with the channel gap,
             // so one lap on its own does not include that gap.
@@ -4331,15 +4340,17 @@ namespace PoeChatMacro
             int gap = numCycle.Value + numJitter.Value / 2;
             double ten = 10.0 * lap + 9.0 * gap;   // nine gaps sit between ten laps
 
-            lblTiming.Text = string.Format(CultureInfo.InvariantCulture,
-                "1 круг   ~ {0}   (без паузы между каналами){1}10 кругов ~ {2}   (плюс 9 пауз по {3})",
-                FormatSpan(lap), "\r\n", FormatSpan(ten), FormatSpan(gap));
+            // The legacy label is parked with Advanced; the Messages page reads the same numbers.
+            if (lblTiming != null)
+                lblTiming.Text = string.Format(CultureInfo.InvariantCulture,
+                    "1 круг   ~ {0}   (без паузы между каналами){1}10 кругов ~ {2}   (плюс 9 пауз по {3})",
+                    FormatSpan(lap), "\r\n", FormatSpan(ten), FormatSpan(gap));
+            if (roundEstimate != null) roundEstimate.SetParts(EstimateParts(lap, gap));
         }
         private void RefreshChips()
         {
             if (chips == null) return;
 
-            int contentW = Ui.ContentW(ClientSize.Width, false);
             string[] caps = new string[chips.Length];
             for (int i = 0; i < chips.Length; i++)
             {
@@ -4350,37 +4361,14 @@ namespace PoeChatMacro
                     ? name
                     : "Slot " + (i + 1).ToString(CultureInfo.InvariantCulture);
             }
+            caps = FitChips(caps, activePreset);
 
-            // Chips never wrap and the pitch is fixed, so a name too long for
-            // the row is shortened ON SCREEN. The stored name is untouched.
-            for (int guard = 0; guard < 400 && ChipRowWidth(caps) > contentW; guard++)
-            {
-                int widest = 0;
-                for (int i = 1; i < caps.Length; i++)
-                    if (Ui.ChipW(caps[i]) > Ui.ChipW(caps[widest])) widest = i;
-                string cut = Shorten(caps[widest]);
-                if (cut == caps[widest]) break;
-                caps[widest] = cut;
-            }
-
-            int x = Ui.PageX;
+            // The active slot is the only box; the others are text, Ink when the
+            // slot holds an advert and Faint when it is empty (docs/REDESIGN.md 8).
+            int x = Kit.PadX;
             for (int i = 0; i < chips.Length; i++)
-            {
-                bool filled = presets[i].Text.Trim().Length > 0;
-                bool active = i == activePreset;
-
-                // The selected chip is a raised surface, not the accent: the
-                // page's one accent is the Save button.
-                chips[i].Variant = active
-                    ? ShadVariant.Secondary
-                    : (filled ? ShadVariant.Outline : ShadVariant.Ghost);
-
-                chips[i].Text = caps[i];
-                chips[i].Visible = true;
-                chips[i].SetBounds(x, BasicChipsY, Ui.ChipW(caps[i]), Ui.ChipH);
-                x = chips[i].Right + Ui.Gap4;
-                chips[i].Invalidate();
-            }
+                PaintChip(chips[i], caps[i], i == activePreset,
+                          presets[i].Text.Trim().Length > 0, ref x, MsgChipsY);
         }
 
         private static int ChipRowWidth(string[] caps)
