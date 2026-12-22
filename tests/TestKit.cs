@@ -1,5 +1,9 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Reflection;
+using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
@@ -48,6 +52,212 @@ namespace PoeChatMacro
         public static string Join(List<string> xs)
         {
             return xs == null ? "null" : string.Join("|", xs.ToArray());
+        }
+
+        // ==================================================================
+        // The redesigned window (docs/REDESIGN.md sections 5, 8 and 15).
+        //
+        // The wiring suite reaches a control by its private field name. These
+        // say WHERE it lives without the two lookups that went blind under
+        // the redesign: a direct-child Controls.Contains, which is false as
+        // soon as a row sits in a container, and a position, which moves with
+        // every layout. They only read the form; nothing here shows it.
+        // ==================================================================
+
+        private const BindingFlags AnyField = BindingFlags.Instance | BindingFlags.Static
+            | BindingFlags.NonPublic | BindingFlags.Public;
+
+        // A field of o, instance or static, by name. A missing one is an
+        // error that names it, the way the suites' own F() reports it.
+        private static object FieldOf(object o, string name)
+        {
+            FieldInfo fi = o.GetType().GetField(name, AnyField);
+            if (fi == null) throw new Exception("no field " + name + " on " + o.GetType().Name);
+            return fi.GetValue(o);
+        }
+
+        /// <summary>The shell's page table in tab order, caption -> page panel
+        /// (MainForm.shellPages; ShellPage.Caption and ShellPage.Panel in Shell.cs).</summary>
+        public static List<KeyValuePair<string, Panel>> ShellPageTable(Form f)
+        {
+            var table = new List<KeyValuePair<string, Panel>>();
+            IEnumerable pages = FieldOf(f, "shellPages") as IEnumerable;
+            if (pages == null) return table;
+            foreach (object p in pages)
+                table.Add(new KeyValuePair<string, Panel>((string)FieldOf(p, "Caption"), FieldOf(p, "Panel") as Panel));
+            return table;
+        }
+
+        /// <summary>The page panel whose tab says caption ("Session", "Messages", "Settings");
+        /// null when no tab does.</summary>
+        public static Panel ShellPage(Form f, string caption)
+        {
+            foreach (KeyValuePair<string, Panel> kv in ShellPageTable(f))
+                if (kv.Key == caption) return kv.Value;
+            return null;
+        }
+
+        /// <summary>Every page panel of the shell, in tab order.</summary>
+        public static List<Panel> ShellPagePanels(Form f)
+        {
+            var list = new List<Panel>();
+            foreach (KeyValuePair<string, Panel> kv in ShellPageTable(f))
+                if (kv.Value != null) list.Add(kv.Value);
+            return list;
+        }
+
+        /// <summary>The Settings sections in list order (MainForm.SettingsSections).</summary>
+        public static string[] SettingsSectionNames(Form f)
+        {
+            return FieldOf(f, "SettingsSections") as string[] ?? new string[0];
+        }
+
+        /// <summary>The panel of the Settings section called name ("Party and screen");
+        /// null when there is no such section.</summary>
+        public static Panel SettingsSection(Form f, string name)
+        {
+            string[] names = SettingsSectionNames(f);
+            Panel[] panels = FieldOf(f, "settingsPanels") as Panel[];
+            int i = Array.IndexOf(names, name);
+            return i < 0 || panels == null || i >= panels.Length ? null : panels[i];
+        }
+
+        /// <summary>True when c sits anywhere under ancestor, however deep. Replaces
+        /// page.Controls.Contains(c), which only sees direct children.</summary>
+        public static bool IsDescendant(Control c, Control ancestor)
+        {
+            if (c == null || ancestor == null) return false;
+            for (Control p = c.Parent; p != null; p = p.Parent)
+                if (p == ancestor) return true;
+            return false;
+        }
+
+        /// <summary>Every control under root, depth first, root excluded - the insides of a
+        /// composite control included. Parts is the walk a layout check wants.</summary>
+        public static List<Control> Descendants(Control root)
+        {
+            var all = new List<Control>();
+            if (root == null) return all;
+            foreach (Control c in root.Controls)
+            {
+                all.Add(c);
+                all.AddRange(Descendants(c));
+            }
+            return all;
+        }
+
+        /// <summary>The controls a page is built from: depth first through the boxes a builder
+        /// lays rows into (IsBox), never into a composite control's own insides (the TextBox of a
+        /// ShadInput, the label over an empty pane).</summary>
+        public static List<Control> Parts(Control root)
+        {
+            var all = new List<Control>();
+            if (root == null) return all;
+            foreach (Control c in root.Controls)
+            {
+                all.Add(c);
+                if (IsBox(c)) all.AddRange(Parts(c));
+            }
+            return all;
+        }
+
+        /// <summary>A plain container a builder puts controls into (a Panel, a ShadCard), as opposed
+        /// to a control that owns its children (ShadInput, ShadNumeric).</summary>
+        public static bool IsBox(Control c)
+        {
+            return c is Panel && !(c is ShadInput) && !(c is ShadNumeric);
+        }
+
+        /// <summary>c's rectangle in the coordinates of ancestor, one of its parents.</summary>
+        public static Rectangle BoundsIn(Control c, Control ancestor)
+        {
+            Rectangle r = c.Bounds;
+            for (Control p = c.Parent; p != null && p != ancestor; p = p.Parent)
+                r.Offset(p.Left, p.Top);
+            return r;
+        }
+
+        private static MethodInfo getState;
+
+        /// <summary>The control's OWN Visible setting. Control.Visible reads false for every child
+        /// of a form that was never shown - every form these suites build - so it cannot tell a
+        /// parked or switched-off view from a live one. WinForms keeps the setting per control as
+        /// a state bit (STATE_VISIBLE = 0x2); this reads that bit.</summary>
+        public static bool OwnVisible(Control c)
+        {
+            if (getState == null)
+                getState = typeof(Control).GetMethod("GetState", BindingFlags.Instance | BindingFlags.NonPublic,
+                    null, new Type[] { typeof(int) }, null);
+            if (getState == null) throw new Exception("Control.GetState is gone: cannot read a control's own Visible bit");
+            return (bool)getState.Invoke(c, new object[] { 0x2 });
+        }
+
+        /// <summary>The help badge that belongs to owner: of the badges in owner's parent, the
+        /// nearest one to its right whose middle lies within owner's row (Kit.Help puts it 6 px
+        /// after). Null when the owner has none.</summary>
+        public static HelpBadge BadgeBeside(Control owner)
+        {
+            if (owner == null || owner.Parent == null) return null;
+            HelpBadge best = null;
+            foreach (Control c in owner.Parent.Controls)
+            {
+                HelpBadge hb = c as HelpBadge;
+                if (hb == null || hb.Left <= owner.Left) continue;
+                int mid = hb.Top + hb.Height / 2;
+                if (mid < owner.Top - 4 || mid > owner.Bottom + 4) continue;
+                if (best == null || Math.Abs(hb.Left - owner.Right) < Math.Abs(best.Left - owner.Right)) best = hb;
+            }
+            return best;
+        }
+
+        /// <summary>The first help badge under root whose bubble text contains text; null when none.</summary>
+        public static HelpBadge BadgeMentioning(Control root, string text)
+        {
+            foreach (Control c in Descendants(root))
+            {
+                HelpBadge hb = c as HelpBadge;
+                if (hb != null && hb.Help != null && hb.Help.IndexOf(text, StringComparison.Ordinal) >= 0) return hb;
+            }
+            return null;
+        }
+
+        /// <summary>The first ShadButton under root whose caption is exactly caption; null when none.</summary>
+        public static ShadButton ButtonUnder(Control root, string caption)
+        {
+            foreach (Control c in Descendants(root))
+            {
+                ShadButton b = c as ShadButton;
+                if (b != null && b.Text == caption) return b;
+            }
+            return null;
+        }
+
+        /// <summary>The guard every loop over controls ends with. A loop that asserts per child goes
+        /// green while checking nothing once the children move into a container it does not enter;
+        /// this line goes red instead.</summary>
+        public static void Walked(int seen, int atLeast, string what)
+        {
+            Check(seen >= atLeast, what + ": the walk saw " + seen + " controls",
+                seen >= atLeast ? "" : "want at least " + atLeast + " - the loop checked next to nothing");
+        }
+
+        /// <summary>Where a control lives, in words, for messages: "Session", "Settings > Telegram",
+        /// or where it is instead when it is not on a page of the shell.</summary>
+        public static string WhereIs(Form f, Control c)
+        {
+            if (c == null) return "nowhere: the field is null";
+            foreach (KeyValuePair<string, Panel> kv in ShellPageTable(f))
+            {
+                if (!IsDescendant(c, kv.Value)) continue;
+                string[] names = SettingsSectionNames(f);
+                Panel[] panels = FieldOf(f, "settingsPanels") as Panel[];
+                if (panels != null)
+                    for (int i = 0; i < panels.Length && i < names.Length; i++)
+                        if (IsDescendant(c, panels[i])) return kv.Key + " > " + names[i];
+                return kv.Key;
+            }
+            if (c.Parent == null) return "no parent at all";
+            return "outside the shell's pages, in a " + c.Parent.GetType().Name;
         }
     }
 }
