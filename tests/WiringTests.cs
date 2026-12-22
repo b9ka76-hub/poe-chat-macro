@@ -4,6 +4,7 @@ using System.Net;
 using System.Text;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -79,8 +80,9 @@ namespace PoeChatMacro
             AFailedEditIsTriedAgain();
             ScreenSettingsSurvive();
             ScreenButtonsWaitForTheGame();
-            PartyCounterOnBasic();
-            BasicIsBuiltToTheScale();
+            PartyCounterReachesTheRail();
+            PagesAreBuiltToTheScale();
+            EveryControlLivesWhereTheContractSaysIt();
             TenBuyersAtOnce();
             OnePersonStaysInOrder();
             RowsDoNotCrossOver();
@@ -93,7 +95,10 @@ namespace PoeChatMacro
             NothingIsClickedBlind();
             AMissedStepStopsAndSaysSo();
             ScrollingPagesMeasureTheirOwnContent();
-            NothingClipsAtAnyWidth();
+            NothingClipsTheWindow();
+            CollapseNeverEnablesStart();
+            HotkeysIgnoreTheCollapse();
+            NothingIsLitWhileStopped();
             JournalShapesSurviveTheSummary();
             PicturesAreCappedAndTheCapSaysSo();
             QuestionsOldProfileAndCheckbox();
@@ -234,8 +239,8 @@ namespace PoeChatMacro
                 ShadCheck box = (ShadCheck)F(f, "chkTgQuestions");
                 TestKit.Ok(box != null && !box.Checked, "the checkbox exists and is off");
                 TestKit.Eq(box.Text, "Questions to Telegram", "its caption is English, as the control rule says");
-                Panel adv = (Panel)F(f, "pageAdvanced");
-                TestKit.Ok(adv.Controls.Contains(box), "it sits on the Advanced page, in the TELEGRAM section");
+                TestKit.Ok(TestKit.IsDescendant(box, TestKit.SettingsSection(f, "Telegram")),
+                    "it sits in Settings, in the Telegram section, found in " + TestKit.WhereIs(f, box));
                 Click(box);
                 TestKit.Ok((bool)F(f, "tgQuestions"), "clicking it turns the feature on");
                 Settings snap = (Settings)Call(f, "CaptureSettings");
@@ -671,16 +676,20 @@ namespace PoeChatMacro
         // a redesign rewrites. Wire a button straight to its handler again and
         // this goes red: the work would have run, or refused, immediately.
         // ---------------------------------------------------------------
-        private static ShadButton FindButton(Control root, string caption)
+        // The LIVE button first. While the redesign is built, the legacy
+        // builders still run and park their pages, so the first match in the
+        // form can be a parked twin wired by the old code - green, and proving
+        // nothing about the button he presses. The shell's pages are searched
+        // first; the whole form is the fallback, so the three are found
+        // wherever they live.
+        private static ShadButton FindButton(Form f, string caption)
         {
-            foreach (Control c in root.Controls)
+            foreach (Panel page in TestKit.ShellPagePanels(f))
             {
-                ShadButton b = c as ShadButton;
-                if (b != null && b.Text == caption) return b;
-                ShadButton deeper = FindButton(c, caption);
-                if (deeper != null) return deeper;
+                ShadButton b = TestKit.ButtonUnder(page, caption);
+                if (b != null) return b;
             }
-            return null;
+            return TestKit.ButtonUnder(f, caption);
         }
 
         private static void ScreenButtonsWaitForTheGame()
@@ -1363,9 +1372,8 @@ namespace PoeChatMacro
             TestKit.Ok(btn != null, "the button exists");
             TestKit.Ok(lbl != null, "the status label exists");
 
-            Panel adv = (Panel)F(f, "pageAdvanced");
-            TestKit.Ok(adv != null && adv.Controls.Contains(btn),
-                "it sits on the Advanced page");
+            TestKit.Ok(TestKit.IsDescendant(btn, TestKit.SettingsSection(f, "Updates")),
+                "it sits in Settings, in the Updates section, found in " + TestKit.WhereIs(f, btn));
             TestKit.Ok(btn != null && btn.Text == "Check for updates", "and says so");
 
             // Pressing it mid-run must decline instead of restarting.
@@ -1409,32 +1417,36 @@ namespace PoeChatMacro
                 TestKit.Ok(box != null, "the switch exists");
                 TestKit.Ok(!box.Checked, "and the game is not the only judge by default");
 
-                Panel adv = (Panel)F(f, "pageAdvanced");
-                TestKit.Ok(adv.Controls.Contains(box), "it sits on the Advanced page");
+                Panel sec = TestKit.SettingsSection(f, "Party and screen");
+                TestKit.Ok(TestKit.IsDescendant(box, sec),
+                    "it sits in Settings, in the Party and screen section, found in "
+                        + TestKit.WhereIs(f, box));
 
-                // It must fit the page it sits on: a control under the page's
-                // bottom edge is simply not there for the owner. The window
-                // grows to the tab's own height when the tab is picked, so
-                // measure the page the way he sees it.
-                foreach (Control c in f.Controls)
-                    if (c is ShadTabs) ((ShadTabs)c).SelectedIndex = 1;
-                int lowest = 0;
-                foreach (Control c in adv.Controls)
-                    if (c.Bottom > lowest) lowest = c.Bottom;
-                TestKit.Ok(box.Bottom <= adv.ClientSize.Height,
-                    "the switch is on screen without scrolling, bottom " + box.Bottom
-                        + " of " + adv.ClientSize.Height);
-                // The page is already as tall as the screen allows, so what is
-                // below the fold has to be reachable by scrolling.
-                TestKit.Ok(lowest <= adv.ClientSize.Height || F(f, "advScroll") != null,
-                    "and the rest of the page is reachable, lowest " + lowest);
-                TestKit.Ok(!adv.AutoScroll,
-                    "and no native scrollbar is created to paint a white column");
+                // It must fit the section it sits in: a control under the
+                // bottom edge is simply not there for the owner. The window is
+                // one fixed size now, so the section is exactly what he sees.
+                if (TestKit.IsDescendant(box, sec))
+                {
+                    Rectangle at = TestKit.BoundsIn(box, sec);
+                    TestKit.Ok(at.Bottom <= sec.ClientSize.Height,
+                        "the switch is on screen without scrolling, bottom " + at.Bottom
+                            + " of " + sec.ClientSize.Height);
+                    // What is below the fold has to be reachable by scrolling,
+                    // on the section's own themed bar - never the whole page.
+                    int lowest = LowestChild(sec);
+                    TestKit.Ok(lowest <= sec.ClientSize.Height || ScrollOf(sec) != null,
+                        "and the rest of the section is reachable, lowest " + lowest);
+                    TestKit.Ok(!sec.AutoScroll,
+                        "and no native scrollbar is created to paint a white column");
 
-                // Nothing may sit on top of it.
-                ShadButton upd = (ShadButton)F(f, "btnUpdate");
-                TestKit.Ok(!box.Bounds.IntersectsWith(upd.Bounds),
-                    "it does not overlap the update button");
+                    // Nothing may sit on top of it.
+                    Control onTop = null;
+                    foreach (Control c in box.Parent.Controls)
+                        if (c != box && !(c is ShadScroll) && TestKit.OwnVisible(c)
+                            && c.Bounds.IntersectsWith(box.Bounds)) onTop = c;
+                    TestKit.Ok(onTop == null, "nothing sits on top of it"
+                        + (onTop == null ? "" : ", but " + Who(f, onTop) + " does"));
+                }
 
                 // The click has to reach both the mirror field and a live engine.
                 InviteConfig live = new InviteConfig();
@@ -2117,11 +2129,12 @@ namespace PoeChatMacro
             finally { f.Dispose(); }
         }
 
-        // He asked for the count where he actually looks - on Basic, next to
-        // the clock - and for it to say FULL PARTY when the round is done.
-        private static void PartyCounterOnBasic()
+        // He asked for the count where he actually looks - next to the clock,
+        // on the rail now (docs/REDESIGN.md section 6) - and for it to say
+        // FULL PARTY when the round is done.
+        private static void PartyCounterReachesTheRail()
         {
-            TestKit.Suite("The party counter on Basic");
+            TestKit.Suite("The party counter reaches the rail");
 
             Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
             try
@@ -2130,6 +2143,9 @@ namespace PoeChatMacro
                 TestKit.Ok(lbl != null, "the counter exists");
                 Call(f, "RefreshDecisionPane");
                 TestKit.Eq(lbl.Text, "", "with no engine it says nothing at all");
+                RailView rail = (RailView)F(f, "rail");
+                TestKit.Ok(rail.Model.InParty < 0,
+                    "and the rail shows no party block, got " + rail.Model.InParty);
 
                 Vocabulary v = Vocabulary.Default();
                 InviteConfig cfg = new InviteConfig();
@@ -2146,16 +2162,21 @@ namespace PoeChatMacro
                 // about the party, and the program does not have one - it
                 // would read 0/5 with five people standing in the hideout.
                 TestKit.Eq(lbl.Text, "", "a round that has heard nothing claims nothing");
+                TestKit.Ok(rail.Model.InParty < 0, "nor does the rail, got " + rail.Model.InParty);
 
                 // The screen reports three.
                 e.SeeParty(3, DateTime.UtcNow);
                 Call(f, "RefreshDecisionPane");
                 TestKit.Eq(lbl.Text, "пати 3/5", "three on screen is three on his screen");
+                TestKit.Eq(rail.Model.InParty, 3, "the rail counts the same three");
+                TestKit.Eq(rail.Model.Slots, 5, "of five slots");
+                TestKit.Ok(!rail.Model.PartyFull, "and does not call three of five full");
 
                 // And the fifth.
                 e.SeeParty(5, DateTime.UtcNow);
                 Call(f, "RefreshDecisionPane");
                 TestKit.Eq(lbl.Text, "ПАТИ ПОЛНАЯ", "the fifth says it in words");
+                TestKit.Ok(rail.Model.PartyFull, "and the rail calls it full, which is what lights it");
 
                 // With no screen watching it falls back to the arrivals count,
                 // which is what everybody who has not calibrated will see.
@@ -2188,115 +2209,234 @@ namespace PoeChatMacro
                 TestKit.Eq(lbl.Text, "зашло 1",
                     "a stale reading does not keep standing there as the party");
 
-                // It lives in the status card now, on the same mono line as
-                // the state, with the clock to its right. The card is two
-                // lines and no more, so nothing here may overlap anything.
+                // The status card is gone (docs/REDESIGN.md section 6). The
+                // five labels stay fields the engine writes - everything above
+                // reads them - but none of them is a thing on a page any more:
+                // the rail paints the party and the clock, the status bar the
+                // last message and the gateway health.
                 Call(f, "LayoutPages");
-                Label fill = (Label)F(f, "lblFill");
+                string[] names = { "lblState", "lblParty", "lblFill", "lblDetail", "lblHealth" };
+                List<Panel> pages = TestKit.ShellPagePanels(f);
+                foreach (string name in names)
+                {
+                    Control one = (Control)F(f, name);
+                    bool onPage = false;
+                    foreach (Panel p in pages) if (TestKit.IsDescendant(one, p)) onPage = true;
+                    TestKit.Ok(!onPage, name + " is not a label on a page any more, found in "
+                        + TestKit.WhereIs(f, one));
+                }
                 Label health = (Label)F(f, "lblHealth");
-                Label state = (Label)F(f, "lblState");
-                Label detail = (Label)F(f, "lblDetail");
-                ShadCard card = (ShadCard)F(f, "statusCard");
-                TestKit.Ok(card.Controls.Contains(lbl) && card.Controls.Contains(fill)
-                        && card.Controls.Contains(health),
-                    "the three diagnostics sit in the one status card");
-                TestKit.Ok(!lbl.Bounds.IntersectsWith(fill.Bounds), "it does not sit on the clock");
-                TestKit.Ok(!lbl.Bounds.IntersectsWith(state.Bounds), "nor on the state");
-                TestKit.Ok(state.Right <= lbl.Left && lbl.Right <= fill.Left,
-                    "line one reads left to right: state, party, clock");
-                TestKit.Ok(detail.Right <= health.Left,
-                    "line two reads left to right: last message, gateway health");
-                TestKit.Eq(lbl.Top, state.Top, "the party is on line one");
-                TestKit.Eq(health.Top, detail.Top, "the health is on line two");
-                TestKit.Ok(health.Top > state.Top, "and there are exactly two lines");
+                StatusBarView bar = (StatusBarView)F(f, "statusBar");
+                Call(f, "RefreshDecisionPane");
+                TestKit.Eq(bar.Health, health.Text,
+                    "the status bar shows the gateway health the engine wrote");
 
-                // The auto-scroll switch is the section head's trailing
-                // control now, not a fourth thing pinned into a diagnostic row.
+                // The auto-scroll switch is the Decisions head's trailing
+                // control, on Session, flush right to the content edge.
                 ShadCheck follow = (ShadCheck)F(f, "chkFollow");
-                Panel basic = (Panel)F(f, "pageBasic");
-                TestKit.Ok(basic.Controls.Contains(follow),
-                    "the auto-scroll switch is on the page, not in the card");
-                TestKit.Ok(follow.Right <= basic.ClientSize.Width - 16,
-                    "flush right to the content edge");
+                Panel session = TestKit.ShellPage(f, "Session");
+                TestKit.Ok(TestKit.IsDescendant(follow, session),
+                    "the auto-scroll switch is on Session, found in " + TestKit.WhereIs(f, follow));
+                if (TestKit.IsDescendant(follow, session))
+                    TestKit.Ok(TestKit.BoundsIn(follow, session).Right <= Kit.ClientW - Kit.PadX,
+                        "flush right to the content edge, ends at "
+                            + TestKit.BoundsIn(follow, session).Right + " of " + (Kit.ClientW - Kit.PadX));
             }
             finally { f.Dispose(); }
         }
 
-        // docs/FRONTEND.md is the contract for the Basic tab. Three things
-        // about it are worth pinning in a test, because each one is a complaint
-        // the owner made out loud and each one drifts back silently.
-        private static void BasicIsBuiltToTheScale()
+        // docs/REDESIGN.md section 4.4 is the scale. What is worth pinning is
+        // what drifts back silently, each one a complaint made out loud: a
+        // row control off the 28 px row, a check box too small to hit, a
+        // caption wider than its own box, a sized pane that is an empty black
+        // rectangle, a native scrollbar. The old Basic-only rules (one accent,
+        // a fill pane, a left-edge whitelist) went with the accent, the fill
+        // pane and the label-above layout; these walk every page instead.
+        private static void PagesAreBuiltToTheScale()
         {
-            TestKit.Suite("Basic is built to the layout scale");
+            TestKit.Suite("The pages are built to the scale");
 
             Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
             try
             {
                 Call(f, "LayoutPages");
-                Panel pg = (Panel)F(f, "pageBasic");
-
-                // One accent per page, and it is the primary action. The old
-                // page had Start filled blurple AND the selected pool chip.
-                int accents = 0;
-                ShadButton primary = null;
-                foreach (Control c in pg.Controls)
+                foreach (KeyValuePair<string, Panel> kv in TestKit.ShellPageTable(f))
                 {
-                    ShadButton b = c as ShadButton;
-                    if (b == null) continue;
-                    if (b.Variant == ShadVariant.Primary && b.Height >= Theme.ControlHeight)
+                    TestKit.Eq(kv.Value.Bounds, new Rectangle(0, Kit.PageTop, Kit.ClientW, Kit.PageH),
+                        kv.Key + " is exactly the page band, 560 x 398 under the rail");
+                    TestKit.Ok(!kv.Value.AutoScroll, kv.Key + " does not scroll as a page");
+
+                    var off = new List<string>();
+                    int seen = 0;
+                    foreach (Control c in TestKit.Parts(kv.Value))
                     {
-                        accents++;
-                        primary = b;
+                        seen++;
+                        string bad = OffScale(c);
+                        if (bad != null) off.Add(Who(f, c) + " " + bad);
                     }
+                    TestKit.Check(off.Count == 0, kv.Key + ": every control is on the scale",
+                        string.Join("; ", off.ToArray()));
+                    TestKit.Walked(seen, PartsFloor(kv.Key), kv.Key);
                 }
-                TestKit.Eq(accents, 1, "exactly one accent-filled control on Basic");
-                TestKit.Eq(primary.Text, "Save",
-                    "and it is the primary action, which says Save");
-                TestKit.Eq(primary.Height, Theme.ControlHeightLg,
-                    "the one 36 px control on the page");
 
-                // Every pane taller than 80 px says what will appear in it.
-                // An empty black rectangle is not shippable.
-                ShadInput log = (ShadInput)F(f, "inpDecisions");
-                ShadInput pool = (ShadInput)F(f, "inpMessage");
-                TestKit.Ok(log.Height > 80 && pool.Height > 80, "both panes are sized panes");
-                TestKit.Ok(EmptyText(log).Length > 0,
-                    "the empty decision log says what will appear there");
-                TestKit.Ok(EmptyText(log).IndexOf("Start") >= 0,
-                    "and names the button that makes it appear, got '" + EmptyText(log) + "'");
-                TestKit.Ok(EmptyText(pool).IndexOf("{t}") >= 0,
-                    "the empty pool explains the placeholders, got '" + EmptyText(pool) + "'");
-
-                // Every left edge is the page gutter or the right column.
-                int contentW = Ui.ContentW(pg.ClientSize.Width, false);
-                int colRightX = Ui.ColRightX(contentW);
-                foreach (Control c in pg.Controls)
+                // The one big pane says what will appear in it, and names the
+                // button that makes it appear.
+                FeedList feed = F(f, "feed") as FeedList;
+                TestKit.Ok(feed != null, "the decision feed exists");
+                if (feed != null)
                 {
-                    if (c is ShadScroll) continue;
-                    bool ok = c.Left == Ui.PageX
-                           || c.Left == colRightX
-                           || c.Left == Ui.IndentX
-                           || c.Left == Ui.PageX + Ui.CheckTextStart   // a description
-                           || c.Right == Ui.PageX + contentW          // packed right
-                           || c is ShadButton                          // text-sized row
-                           || c is HelpBadge;                          // after its caption
-                    TestKit.Ok(ok, "left edge of " + c.GetType().Name + " is " + c.Left);
+                    TestKit.Ok(!string.IsNullOrEmpty(feed.EmptyText),
+                        "the empty decision feed says what will appear there");
+                    TestKit.Ok(feed.EmptyText != null && feed.EmptyText.IndexOf("Start") >= 0,
+                        "and names the button that makes it appear, got '" + feed.EmptyText + "'");
+                }
+            }
+            finally { f.Dispose(); }
+        }
+
+        // What is off the scale about one control, or null when nothing is.
+        private static string OffScale(Control c)
+        {
+            ShadInput inp = c as ShadInput;
+            bool row = c is ShadButton || c is ShadNumeric || c is ShadSelect || c is HotkeyBox
+                       || c is ShadSegmented || (inp != null && !inp.Inner.Multiline);
+            if (row && c.Height != Kit.RowH)
+                return "is " + c.Height + " px tall, not the " + Kit.RowH + " px row";
+            ShadCheck chk = c as ShadCheck;
+            if (chk != null && chk.Height < Kit.CheckH)
+                return "is a " + chk.Height + " px hit target, under " + Kit.CheckH;
+            if (chk != null && Kit.CheckGlyphW + Kit.TextW(chk.Text, Theme.FontBody) > chk.Width)
+                return "cuts its caption: " + (Kit.CheckGlyphW + Kit.TextW(chk.Text, Theme.FontBody))
+                       + " px in " + chk.Width;
+            ShadButton b = c as ShadButton;
+            if (b != null && b.Glyph == ButtonGlyph.None && string.IsNullOrEmpty(b.Hint)
+                && Kit.TextW(b.Text, Theme.FontBodyMedium) + 8 > b.Width)
+                return "cuts its caption: " + Kit.TextW(b.Text, Theme.FontBodyMedium) + " px of text in " + b.Width;
+            if (inp != null && inp.Inner.Multiline && c.Height > 80 && EmptyText(inp).Length == 0)
+                return "is a " + c.Height + " px pane that says nothing while it is empty";
+            FeedList list = c as FeedList;
+            if (list != null && c.Height > 80 && string.IsNullOrEmpty(list.EmptyText))
+                return "is a " + c.Height + " px list that says nothing while it is empty";
+            Panel box = c as Panel;
+            if (box != null && box.AutoScroll) return "creates a native scrollbar";
+            return null;
+        }
+
+        // How many controls a walk of each page must at least see. Well under
+        // what docs/REDESIGN.md section 8 puts there (Session about 20,
+        // Messages about 40 with Macros, Settings well over 60): enough to
+        // prove the walk entered the rows instead of stopping at a container.
+        private static int PartsFloor(string page)
+        {
+            if (page == "Session") return 12;
+            if (page == "Messages") return 15;
+            if (page == "Settings") return 40;
+            return 1;
+        }
+
+        // ---------------------------------------------------------------
+        // docs/REDESIGN.md section 8: where every control goes. Field names
+        // never change, so a control a page builder forgot to re-create does
+        // not vanish - it stays alive and wired on a parked, hidden legacy
+        // page, and nothing but this test notices that he cannot see it.
+        // `inpCommand` / `inpLang` are left out on purpose: section 8 puts them
+        // on Messages, the approved mockup in Settings > Chat and timing.
+        // ---------------------------------------------------------------
+        private static readonly string[,] Homes =
+        {
+            { "chkInvite", "Session" }, { "numSlots", "Session" }, { "inpAskPrice", "Session" },
+            { "btnReset", "Session" }, { "helpDecisions", "Session" }, { "chkFollow", "Session" },
+            { "feed", "Session" }, { "inpQueue", "Session" }, { "inpPending", "Session" },
+            { "selTopic", "Session" },
+
+            { "inpName", "Messages" }, { "btnDup", "Messages" }, { "btnCopy", "Messages" },
+            { "btnClear", "Messages" }, { "inpMessage", "Messages" }, { "numTradeStart", "Messages" },
+            { "numMaxTrade", "Messages" }, { "chkRotate", "Messages" }, { "chkManual", "Messages" },
+            { "inpMacroName", "Messages" }, { "hkMacro", "Messages" }, { "inpMacroSteps", "Messages" },
+
+            { "selProfile", "Settings > Profile" }, { "inpProfileName", "Settings > Profile" },
+
+            { "inpTag", "Settings > Chat and timing" }, { "numCycle", "Settings > Chat and timing" },
+            { "numOpenDelay", "Settings > Chat and timing" }, { "numPreSend", "Settings > Chat and timing" },
+            { "numJitter", "Settings > Chat and timing" }, { "numCharDelay", "Settings > Chat and timing" },
+            { "numCounter", "Settings > Chat and timing" }, { "numCounterStep", "Settings > Chat and timing" },
+            { "inpSteps", "Settings > Chat and timing" },
+
+            { "chkClipboard", "Settings > Typing and window" }, { "chkClear", "Settings > Typing and window" },
+            { "chkClose", "Settings > Typing and window" }, { "chkFocus", "Settings > Typing and window" },
+            { "inpWindow", "Settings > Typing and window" }, { "hkStart", "Settings > Typing and window" },
+            { "hkStop", "Settings > Typing and window" }, { "chkTop", "Settings > Typing and window" },
+
+            { "chkGameFull", "Settings > Party and screen" }, { "chkScreen", "Settings > Party and screen" },
+            { "lblScreen", "Settings > Party and screen" }, { "chkResume", "Settings > Party and screen" },
+            { "chkInviteBack", "Settings > Party and screen" }, { "inpSocialKey", "Settings > Party and screen" },
+            { "chkPromote", "Settings > Party and screen" }, { "inpRunner", "Settings > Party and screen" },
+
+            { "inpLogPath", "Settings > Auto-invite" }, { "selModel", "Settings > Auto-invite" },
+            { "inpApiKey", "Settings > Auto-invite" }, { "chkApi", "Settings > Auto-invite" },
+            { "inpIgnore", "Settings > Auto-invite" }, { "lblVocab", "Settings > Auto-invite" },
+            { "btnVocab", "Settings > Auto-invite" },
+
+            { "chkTg", "Settings > Telegram" }, { "inpTgToken", "Settings > Telegram" },
+            { "chkTgDaily", "Settings > Telegram" }, { "chkTgQuestions", "Settings > Telegram" },
+            { "btnTgUpload", "Settings > Telegram" }, { "lblTg", "Settings > Telegram" },
+
+            { "btnUpdate", "Settings > Updates" }, { "lblUpdate", "Settings > Updates" }
+        };
+
+        // The buttons a builder keeps in locals: found by caption, on the pages only.
+        private static readonly string[,] ButtonHomes =
+        {
+            { "Hand over the party", "Session" }, { "Make a topic", "Session" },
+            { "Run now", "Messages" }, { "Base template", "Messages" },
+            { "Save as", "Settings > Profile" }, { "Delete", "Settings > Profile" },
+            { "Calibrate", "Settings > Party and screen" }, { "Calibrate invites", "Settings > Party and screen" },
+            { "Browse", "Settings > Auto-invite" }, { "Show", "Settings > Auto-invite" },
+            { "Find my chat", "Settings > Telegram" }, { "How to set up", "Settings > Telegram" }
+        };
+
+        private static void EveryControlLivesWhereTheContractSaysIt()
+        {
+            TestKit.Suite("Every control lives where the contract says it");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                for (int i = 0; i < Homes.GetLength(0); i++)
+                {
+                    // A renamed field is a red line here, not an exception that
+                    // ends the whole run.
+                    string where;
+                    try { where = TestKit.WhereIs(f, F(f, Homes[i, 0]) as Control); }
+                    catch (Exception ex) { where = ex.Message; }
+                    TestKit.Eq(where, Homes[i, 1], Homes[i, 0] + " lives in " + Homes[i, 1]);
                 }
 
-                // And the page ends on the budget: nothing slides out of view,
-                // because Basic carries a primary action and may not scroll.
-                int lowest = 0;
-                foreach (Control c in pg.Controls)
-                    if (!(c is ShadScroll) && c.Bottom > lowest) lowest = c.Bottom;
-                // Against the budget the window REALLY has, not a constant that
-                // was 25 px looser than the page and made this assertion weaker
-                // than it reads.
-                int budget = Ui.ContentBudget(f.ClientSize.Height);
-                TestKit.Eq(budget, pg.Height,
-                    "the page is exactly the budget tall");
-                TestKit.Ok(lowest <= budget,
-                    "Basic lands on the budget, lowest " + lowest + " of " + budget);
-                TestKit.Ok(!pg.AutoScroll, "and it does not scroll");
+                // The slot chips, the macro chips and the RU / EN template pair.
+                string[] sets = { "chips", "macroChips", "variantButtons" };
+                foreach (string name in sets)
+                {
+                    Control[] set = F(f, name) as Control[];
+                    TestKit.Ok(set != null && set.Length > 0, name + " exist");
+                    if (set == null) continue;
+                    var away = new List<string>();
+                    foreach (Control c in set)
+                    {
+                        string where = TestKit.WhereIs(f, c);
+                        if (where != "Messages") away.Add(OneLine(c == null ? "null" : c.Text) + " in " + where);
+                    }
+                    TestKit.Check(away.Count == 0, "every one of " + name + " lives in Messages",
+                        string.Join("; ", away.ToArray()));
+                }
+
+                List<Panel> pages = TestKit.ShellPagePanels(f);
+                for (int i = 0; i < ButtonHomes.GetLength(0); i++)
+                {
+                    ShadButton b = null;
+                    foreach (Panel p in pages) if (b == null) b = TestKit.ButtonUnder(p, ButtonHomes[i, 0]);
+                    TestKit.Eq(b == null ? "on no page" : TestKit.WhereIs(f, b), ButtonHomes[i, 1],
+                        "the \"" + ButtonHomes[i, 0] + "\" button lives in " + ButtonHomes[i, 1]);
+                }
             }
             finally { f.Dispose(); }
         }
@@ -2311,8 +2451,6 @@ namespace PoeChatMacro
             return "";
         }
 
-        private static Panel adv0(Form f) { return (Panel)F(f, "pageAdvanced"); }
-
         private static void TelegramIsWired()
         {
             TestKit.Suite("Telegram notice");
@@ -2326,19 +2464,19 @@ namespace PoeChatMacro
                 TestKit.Ok(box != null && token != null && status != null,
                     "switch, token box and status line exist");
                 TestKit.Ok(!box.Checked, "and it is off until he turns it on");
-                // The memo must be a button on the page, not only a bubble.
-                bool memo = false;
-                foreach (Control c in adv0(f).Controls)
-                    if (c is ShadButton && ((ShadButton)c).Text == "How to set up") memo = true;
-                TestKit.Ok(memo, "the how-to button is on the page");
+                // The memo must be a button in the section, not only a bubble.
+                Panel tgSection = TestKit.SettingsSection(f, "Telegram");
+                TestKit.Ok(TestKit.ButtonUnder(tgSection, "How to set up") != null,
+                    "the how-to button is in the Telegram section");
 
                 TestKit.Ok(status.Text.IndexOf("токен") >= 0,
                     "the status says the token is missing, got '" + status.Text + "'");
 
-                Panel adv = (Panel)F(f, "pageAdvanced");
-                TestKit.Ok(adv.Controls.Contains(box), "it sits on the Advanced page");
-                TestKit.Ok(F(f, "advScroll") != null,
-                    "which scrolls, on the themed bar, because it no longer fits a screen");
+                TestKit.Ok(TestKit.IsDescendant(box, tgSection),
+                    "it sits in Settings, in the Telegram section, found in " + TestKit.WhereIs(f, box));
+                TestKit.Ok(tgSection != null
+                        && (LowestChild(tgSection) <= tgSection.ClientSize.Height || ScrollOf(tgSection) != null),
+                    "and all of the section is reachable: it fits, or scrolls on its own themed bar");
 
                 // No token: the button says so and never touches the network.
                 Call(f, "FindTgChat");
@@ -2697,6 +2835,21 @@ namespace PoeChatMacro
             return File.Exists(path) ? File.ReadAllText(path) : null;
         }
 
+        // Every file of the form, one after another: MainForm is partial since
+        // the redesign (Program.cs, Shell.cs, Page.*.cs). Null without a tree.
+        private static string FormSrc()
+        {
+            string dir = Path.Combine(TestsDir(), ".." + Path.DirectorySeparatorChar + "src");
+            if (!Directory.Exists(dir)) return null;
+            StringBuilder all = new StringBuilder();
+            foreach (string file in Directory.GetFiles(dir, "*.cs"))
+            {
+                string text = File.ReadAllText(file);
+                if (text.IndexOf("partial class MainForm") >= 0) all.Append(text).Append('\n');
+            }
+            return all.ToString();
+        }
+
         // The text of one method body, from its signature to the brace that
         // closes it. Good enough for this file: no method here nests a type.
         private static string Body(string src, string signature)
@@ -2810,6 +2963,19 @@ namespace PoeChatMacro
         {
             TestKit.Suite("The watcher thread keeps off the UI");
 
+            // The box he types into is the one that is wired. The redesign
+            // re-creates inpWindow on a page of its own, and a handler left on
+            // the parked twin would keep the source line below alive while the
+            // visible box remembered nothing.
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "Path of Exile 2";
+                TestKit.Eq(F(f, "wantedTitle"), "Path of Exile 2",
+                    "typing in the live box remembers the new title");
+            }
+            finally { f.Dispose(); }
+
             string src = Src("Program.cs");
             if (src == null)
             {
@@ -2861,7 +3027,10 @@ namespace PoeChatMacro
             }
             TestKit.Ok(src.IndexOf("volatile string wantedTitle") >= 0,
                 "and that field is volatile, so the watcher sees the new one");
-            TestKit.Ok(src.IndexOf("inpWindow.Inner.TextChanged") >= 0,
+            // A page builder wires its box in its own file now (MainForm is
+            // partial: Shell.cs, Page.*.cs), so every file of the form counts.
+            string form = FormSrc() ?? src;
+            TestKit.Ok(form.IndexOf("inpWindow.Inner.TextChanged") >= 0,
                 "typing in the box remembers the new title");
             string remember = Body(src, "private void RememberWantedTitle(");
             TestKit.Ok(remember != null, "RememberWantedTitle exists");
@@ -3303,7 +3472,10 @@ namespace PoeChatMacro
                 f = (Form)Activator.CreateInstance(typeof(MainForm), true);
 
                 ShadCheck box = (ShadCheck)F(f, "chkInviteBack");
-                TestKit.Ok(box != null, "the switch is on the Advanced page");
+                TestKit.Ok(box != null, "the switch exists");
+                TestKit.Ok(TestKit.IsDescendant(box, TestKit.SettingsSection(f, "Party and screen")),
+                    "the switch is in Settings, in the Party and screen section, found in "
+                        + TestKit.WhereIs(f, box));
                 TestKit.Ok(box != null && !box.Checked, "and it is off when he opens it");
 
                 ShadInput key = (ShadInput)F(f, "inpSocialKey");
@@ -3311,15 +3483,9 @@ namespace PoeChatMacro
 
                 // The memo. He reads these before he trusts a switch, and this
                 // is the one switch that moves his mouse.
-                HelpBadge memo = null;
-                Control page = (Control)F(f, "pageAdvanced");
-                if (page != null && box != null)
-                    foreach (Control c in page.Controls)
-                    {
-                        HelpBadge hb = c as HelpBadge;
-                        if (hb != null && hb.Left > box.Left && hb.Top >= box.Top - 4
-                            && hb.Top <= box.Bottom) memo = hb;
-                    }
+                // Found by ownership - the badge on the switch's own row - not
+                // by a page and a position that the next layout moves.
+                HelpBadge memo = TestKit.BadgeBeside(box);
                 TestKit.Ok(memo != null, "the switch carries a help badge");
                 TestKit.Ok(memo != null && memo.Help.IndexOf("\u043c\u044b\u0448\u044c") >= 0,
                     "which says the program moves the mouse");
@@ -3670,115 +3836,401 @@ namespace PoeChatMacro
         // ---------------------------------------------------------------
         private static void ScrollingPagesMeasureTheirOwnContent()
         {
-            TestKit.Suite("Scrolling pages measure their own content");
+            TestKit.Suite("Scrolling sections measure their own content");
 
             Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
             try
             {
                 Call(f, "LayoutPages");
-
-                string[] pages = { "pageAdvanced", "pageInvites" };
-                string[] bars = { "advScroll", "invScroll" };
-                for (int i = 0; i < pages.Length; i++)
+                int walked = 0, bars = 0;
+                foreach (KeyValuePair<string, Panel> kv in TestKit.ShellPageTable(f))
                 {
-                    Panel pg = (Panel)F(f, pages[i]);
-                    ShadScroll bar = (ShadScroll)F(f, bars[i]);
-                    int lowest = LowestChild(pg);
+                    // A page never scrolls as a whole (docs/REDESIGN.md section
+                    // 5): a section that cannot fit scrolls inside itself.
+                    TestKit.Ok(ScrollOf(kv.Value) == null && !kv.Value.AutoScroll,
+                        kv.Key + " does not scroll as a page");
+                    foreach (Control c in TestKit.Parts(kv.Value))
+                    {
+                        walked++;
+                        ShadScroll bar = c as ShadScroll;
+                        Panel owner = bar == null ? null : bar.Parent as Panel;
+                        if (owner == null) continue;
+                        bars++;
+                        string name = TestKit.WhereIs(f, bar);
+                        int lowest = LowestChild(owner);
 
-                    TestKit.Eq(bar.ContentHeight, lowest + Ui.Gap16,
-                        pages[i] + " reports the height it really has, lowest child "
-                            + lowest + " plus the bottom gutter");
+                        TestKit.Ok(bar.ContentHeight >= lowest && bar.ContentHeight <= lowest + Kit.Gap16,
+                            name + " reports the height it really has: " + bar.ContentHeight
+                                + " for a lowest child at " + lowest + ", a bottom gutter of at most " + Kit.Gap16);
 
-                    // And that height is enough to bring the lowest child into
-                    // view: content - view is how far the bar will ever travel.
-                    int reach = pg.Height + ShadScroll.MaxOffset(bar.ContentHeight, pg.Height);
-                    TestKit.Ok(reach >= lowest,
-                        pages[i] + " scrolls all the way to its lowest child, reach "
-                            + reach + " of " + lowest);
+                        // And that height is enough to bring the lowest child into
+                        // view: content - view is how far the bar will ever travel.
+                        int reach = owner.Height + ShadScroll.MaxOffset(bar.ContentHeight, owner.Height);
+                        TestKit.Ok(reach >= lowest,
+                            name + " scrolls all the way to its lowest child, reach " + reach + " of " + lowest);
 
-                    // And it scrolls with the themed bar only: Invites turned
-                    // AutoScroll back on at the end of its own build, which is
-                    // the native white column down the right edge.
-                    TestKit.Ok(!pg.AutoScroll,
-                        pages[i] + " creates no native scrollbar");
+                        // And with the themed bar only: Invites once turned
+                        // AutoScroll back on at the end of its own build, which is
+                        // the native white column down the right edge.
+                        TestKit.Ok(!owner.AutoScroll, name + " creates no native scrollbar");
+                    }
                 }
+                TestKit.Walked(walked, 60, "the pages, for their scrolling sections");
+                if (bars == 0)
+                    TestKit.Skip("a section that scrolls", "every page and section fits its 398 px: no bar to measure");
             }
             finally { f.Dispose(); }
         }
 
-        // ---------------------------------------------------------------
-        // Every control packed from the right edge was placed at build time,
-        // against the width the constructor asked for rather than the width
-        // the window got. Narrow the window and they walk off the page.
-        // docs/FRONTEND.md rule 13: width-dependent placement is recomputed
-        // at layout time, never frozen.
-        // ---------------------------------------------------------------
-        private static void NothingClipsAtAnyWidth()
+        // The themed bar a box scrolls on (Ui.Scroll puts it among the box's
+        // own children), or null when the box does not scroll.
+        private static ShadScroll ScrollOf(Control box)
         {
-            TestKit.Suite("Nothing clips at any width");
+            if (box == null) return null;
+            foreach (Control c in box.Controls)
+            {
+                ShadScroll bar = c as ShadScroll;
+                if (bar != null) return bar;
+            }
+            return null;
+        }
+
+        // A control in words for a message: its field name when it has one,
+        // else its class and caption.
+        private static string Who(Form f, Control c)
+        {
+            if (c == null) return "null";
+            foreach (FieldInfo fi in typeof(MainForm).GetFields(BindingFlags.Instance
+                | BindingFlags.NonPublic | BindingFlags.Public))
+                if (typeof(Control).IsAssignableFrom(fi.FieldType) && ReferenceEquals(fi.GetValue(f), c))
+                    return fi.Name;
+            return c.GetType().Name + " '" + OneLine(c.Text) + "'";
+        }
+
+        private static string Span(Rectangle r)
+        {
+            return "x " + r.Left + ".." + r.Right + ", y " + r.Top + ".." + r.Bottom;
+        }
+
+        // ---------------------------------------------------------------
+        // The window is one size now (docs/REDESIGN.md section 5): 560 x 518,
+        // the chrome 36, the rail 60, a page 398, the status bar 24 - and it
+        // never grows to make room. So every control has to lie inside the
+        // box it is drawn in at the one size there is, and no two controls in
+        // a box may overlap: a help badge laid over its own heading was a
+        // shipped defect (section 13.4), and a panel lying over a control
+        // swallows its clicks. The width sweep went with the resizable
+        // window; the rule it guarded (FRONTEND.md rule 13) is checked here.
+        // ---------------------------------------------------------------
+        private static void NothingClipsTheWindow()
+        {
+            TestKit.Suite("Nothing clips the window");
 
             Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
             try
             {
-                int[] widths = { Ui.MinClientWidth(), 674, 681, 900 };
-                string[] names = { "pageBasic", "pageAdvanced", "pageMacros", "pageInvites" };
-                bool[] scrolls = { false, true, false, true };
+                Call(f, "LayoutPages");
+                TestKit.Eq(f.ClientSize, new Size(Kit.ClientW, Kit.ClientH),
+                    "the window is the one fixed size, 560 x 518");
 
-                for (int wi = 0; wi < widths.Length; wi++)
+                // The bands: the same on every tab, siblings of the pages.
+                RailView rail = (RailView)F(f, "rail");
+                StatusBarView status = (StatusBarView)F(f, "statusBar");
+                TestKit.Eq(rail.Bounds, new Rectangle(0, Kit.ChromeH, Kit.ClientW, Kit.RailH),
+                    "the rail sits under the chrome");
+                TestKit.Eq(status.Bounds, new Rectangle(0, Kit.ClientH - Kit.StatusH, Kit.ClientW, Kit.StatusH),
+                    "the status bar is the bottom line");
+                string[] levers = { "btnStart", "btnStop" };
+                Rectangle[] spots = { RailView.StartRect, RailView.StopRect };
+                for (int i = 0; i < levers.Length; i++)
                 {
-                    int cw = widths[wi];
-                    f.ClientSize = new System.Drawing.Size(cw, f.ClientSize.Height);
-                    Call(f, "LayoutPages");
-                    string at = " at client width " + cw;
-
-                    for (int pi = 0; pi < names.Length; pi++)
-                    {
-                        Panel pg = (Panel)F(f, names[pi]);
-                        int right = Ui.PageX + Ui.ContentW(cw, scrolls[pi]);
-                        foreach (Control c in pg.Controls)
-                        {
-                            if (c is ShadScroll) continue;
-                            string who = names[pi] + ": " + c.GetType().Name + " '"
-                                       + OneLine(c.Text) + "'";
-                            TestKit.Ok(c.Left >= 0, who + " starts at " + c.Left + at);
-                            TestKit.Ok(c.Left < right, who + " starts at " + c.Left
-                                + ", past the content edge " + right + at);
-
-                            // A Label and a ShadCheck are a transparent box
-                            // around text that is far shorter than the box; a
-                            // box wider than its column paints nothing and
-                            // narrowing it would cut the words instead. They
-                            // are held to their LEFT edge only - unless they
-                            // were sized to the whole column, in which case
-                            // the column is exactly what they must be.
-                            bool textSized = (c is Label || c is ShadCheck)
-                                             && !(c.Left == Ui.PageX && c.Width > 400);
-                            if (textSized) continue;
-                            TestKit.Ok(c.Right <= right,
-                                who + " ends at " + c.Right + " of " + right + at);
-                        }
-                    }
-
-                    // The chrome is not on a page, and it is the row that sets
-                    // the minimum: the tab strip cannot shrink.
-                    Control tabs = null;
-                    foreach (Control c in f.Controls) if (c is ShadTabs) tabs = c;
-                    ShadButton lockBtn = (ShadButton)F(f, "btnLock");
-                    TestKit.Ok(tabs != null, "the tab strip is there" + at);
-                    TestKit.Ok(lockBtn.Left >= tabs.Right + Ui.Gap8,
-                        "Lock clears the tab strip, " + lockBtn.Left + " after "
-                            + tabs.Right + at);
-                    foreach (Control c in f.Controls)
-                    {
-                        ShadButton b = c as ShadButton;
-                        if (b == null) continue;
-                        TestKit.Ok(b.Right <= cw - Ui.PageX,
-                            "chrome button '" + b.Text + "' ends at " + b.Right
-                                + " of " + (cw - Ui.PageX) + at);
-                    }
+                    Control b = (Control)F(f, levers[i]);
+                    TestKit.Ok(b.Parent == rail, levers[i] + " is the rail's own button, found in "
+                        + (b.Parent == null ? "nothing" : b.Parent.GetType().Name));
+                    TestKit.Eq(b.Bounds, spots[i], levers[i] + " sits where the rail paints around it");
                 }
+
+                // The pages, every box in them, hidden views included.
+                foreach (KeyValuePair<string, Panel> kv in TestKit.ShellPageTable(f))
+                {
+                    TestKit.Eq(kv.Value.Bounds, new Rectangle(0, Kit.PageTop, Kit.ClientW, Kit.PageH),
+                        kv.Key + " fills the page band and no more");
+                    int seen = CheckBox(f, kv.Value, Kit.ClientW - Kit.PadX, kv.Key);
+                    TestKit.Walked(seen, PartsFloor(kv.Key), kv.Key + ", into its rows");
+                }
+
+                // The chrome: the name, the tabs, then the window buttons, in
+                // one 36 px row. The strip is found by its field, not by type.
+                Control tabs = F(f, "shellTabs") as Control;
+                TestKit.Ok(tabs is ShadTabs && tabs.Parent == f,
+                    "the tab strip is a ShadTabs and a direct child of the form");
+                if (tabs == null) return;
+                Rectangle t = TestKit.BoundsIn(tabs, f);
+                TestKit.Ok(t.Left >= 0 && t.Top >= 0 && t.Right <= Kit.ClientW && t.Bottom <= Kit.ChromeH,
+                    "the tab strip stays in the chrome row, " + Span(t));
+                Rectangle l = TestKit.BoundsIn((Control)F(f, "btnLock"), f);
+                TestKit.Ok(l.Left >= t.Right + Kit.Gap8,
+                    "the collapse button clears the tab strip, " + l.Left + " after " + t.Right);
+                int chrome = 0;
+                foreach (ShadButton b in ChromeButtons(f))
+                {
+                    chrome++;
+                    Rectangle r = TestKit.BoundsIn(b, f);
+                    TestKit.Ok(r.Left >= 0 && r.Top >= 0 && r.Right <= Kit.ClientW && r.Bottom <= Kit.ChromeH
+                               && !r.IntersectsWith(t),
+                        "chrome button " + Who(f, b) + " stays in the chrome row, clear of the tabs, " + Span(r));
+                }
+                TestKit.Walked(chrome, 3, "the chrome's window buttons (collapse, minimise, close)");
             }
             finally { f.Dispose(); }
+        }
+
+        // Everything in box lies inside it - across from 0 to right, down from
+        // 0 to its height unless it scrolls on its own themed bar - and no two
+        // of its shown controls overlap. A plain container is a box of its own
+        // and is entered, its edge carried over; a composite control (a
+        // ShadInput and its TextBox) is not. Hidden controls are held too: a
+        // switched-off view (the other Settings sections, Macros behind Pool)
+        // is still a view. Returns how many controls it looked at.
+        private static int CheckBox(Form f, Control box, int right, string where)
+        {
+            ShadScroll bar = ScrollOf(box);
+            bool scrolls = bar != null && ShadScroll.Needed(bar.ContentHeight, bar.ViewHeight);
+            if (scrolls) right = Math.Min(right, bar.Left);
+            int bottom = box.ClientSize.Height;
+            var outside = new List<string>();
+            var shown = new List<Control>();
+            int direct = 0, seen = 0;
+            foreach (Control c in box.Controls)
+            {
+                if (c is ShadScroll) continue;
+                direct++;
+                seen++;
+                int edge = TestKit.IsBox(c) ? box.ClientSize.Width : right;
+                bool across = c.Left >= 0 && c.Right <= edge;
+                bool down = c.Top >= 0 && (scrolls || c.Bottom <= bottom);
+                if (!across || !down) outside.Add(Who(f, c) + " at " + Span(c.Bounds));
+                if (TestKit.OwnVisible(c)) shown.Add(c);
+                if (TestKit.IsBox(c))
+                    seen += CheckBox(f, c, Math.Min(c.ClientSize.Width, right - c.Left), where + " > " + Who(f, c));
+            }
+            TestKit.Check(outside.Count == 0,
+                where + ": its " + direct + " controls lie inside x 0.." + right + ", y 0.."
+                    + (scrolls ? "its scroll" : bottom.ToString()),
+                string.Join("; ", outside.ToArray()));
+
+            var overlaps = new List<string>();
+            for (int i = 0; i < shown.Count; i++)
+                for (int j = i + 1; j < shown.Count; j++)
+                    if (shown[i].Bounds.IntersectsWith(shown[j].Bounds))
+                        overlaps.Add(Who(f, shown[i]) + " and " + Who(f, shown[j]));
+            TestKit.Check(overlaps.Count == 0,
+                where + ": no two of its " + shown.Count + " shown controls overlap",
+                string.Join("; ", overlaps.ToArray()));
+            return seen;
+        }
+
+        // The window buttons: whatever the title bar holds, and the collapse
+        // button wherever the shell put it.
+        private static List<ShadButton> ChromeButtons(Form f)
+        {
+            var list = new List<ShadButton>();
+            foreach (Control c in TestKit.Descendants(F(f, "titleBar") as Control))
+            {
+                ShadButton b = c as ShadButton;
+                if (b != null && TestKit.OwnVisible(b)) list.Add(b);
+            }
+            ShadButton lockBtn = F(f, "btnLock") as ShadButton;
+            if (lockBtn != null && !list.Contains(lockBtn)) list.Add(lockBtn);
+            return list;
+        }
+
+        // A click on the chevron. A handler that throws (one that needs a
+        // window handle, say) is a red line, not the end of the whole run.
+        private static bool Press(ShadButton b, string what)
+        {
+            try
+            {
+                Call(b, "OnClick", EventArgs.Empty);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Exception why = ex.InnerException ?? ex;
+                TestKit.Ok(false, what + " threw " + why.GetType().Name + ": " + why.Message);
+                return false;
+            }
+        }
+
+        private static void StopNow(Form f)
+        {
+            typeof(MainForm).GetMethod("StopMacro",
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                null, new Type[] { typeof(string) }, null)
+                .Invoke(f, new object[] { "Stopped." });
+        }
+
+        // ---------------------------------------------------------------
+        // docs/REDESIGN.md section 7: Lock became "collapse to the rail".
+        // Toggling the old Lock during a run re-enabled Start, and a click on
+        // it then reset the round (section 13.1). Hidden controls cannot be
+        // mis-clicked, so collapsing disables nothing: Start and Stop follow
+        // `running` alone, collapsed or not.
+        // ---------------------------------------------------------------
+        private static void CollapseNeverEnablesStart()
+        {
+            TestKit.Suite("Collapsing to the rail never enables Start");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ShadButton fold = (ShadButton)F(f, "btnLock");
+                ShadButton start = (ShadButton)F(f, "btnStart");
+                ShadButton stop = (ShadButton)F(f, "btnStop");
+                Control rail = (Control)F(f, "rail");
+                Control status = (Control)F(f, "statusBar");
+                Control tabs = F(f, "shellTabs") as Control;
+                List<Panel> pages = TestKit.ShellPagePanels(f);
+                Point corner = f.Location;
+
+                // A round in progress, left exactly as StartMacro leaves it.
+                SetF(f, "running", true);
+                start.Enabled = false;
+                stop.Enabled = true;
+
+                if (!Press(fold, "collapsing")) return;
+                TestKit.Ok((bool)F(f, "uiLocked"), "the chevron collapses the window");
+                TestKit.Eq(f.ClientSize, new Size(Kit.ClientW, Kit.CollapsedH), "to the chrome and the rail, 560 x 96");
+                TestKit.Eq(f.Location, corner, "and its top-left corner does not move");
+                int open = 0;
+                foreach (Panel p in pages) if (TestKit.OwnVisible(p)) open++;
+                TestKit.Eq(open, 0, "no page is left showing");
+                TestKit.Ok(!TestKit.OwnVisible(status), "the status bar is hidden");
+                TestKit.Ok(tabs == null || !TestKit.OwnVisible(tabs), "the tabs give way to the last typed line");
+                TestKit.Ok(TestKit.OwnVisible(rail) && TestKit.OwnVisible(start) && TestKit.OwnVisible(stop),
+                    "the rail stays, with Start and Stop on it");
+                TestKit.Ok(!start.Enabled, "collapsing during a run does not enable Start");
+                TestKit.Ok(stop.Enabled, "and Stop stays pressable");
+
+                if (!Press(fold, "expanding")) return;
+                TestKit.Ok(!(bool)F(f, "uiLocked"), "the chevron expands it again");
+                TestKit.Eq(f.ClientSize, new Size(Kit.ClientW, Kit.ClientH), "back to 560 x 518");
+                TestKit.Eq(f.Location, corner, "from the same corner");
+                open = 0;
+                foreach (Panel p in pages) if (TestKit.OwnVisible(p)) open++;
+                TestKit.Eq(open, 1, "exactly one page is back");
+                TestKit.Ok(TestKit.OwnVisible(status), "and so is the status bar");
+                TestKit.Ok(!start.Enabled,
+                    "expanding during a run does not enable Start either - its click would reset the round");
+                TestKit.Ok(stop.Enabled, "and Stop is still pressable");
+
+                // Stopped, the other way round: a collapse there and back
+                // leaves Start pressable and does not wake Stop.
+                StopNow(f);
+                TestKit.Ok(start.Enabled && !stop.Enabled, "Stop enables Start and puts Stop to sleep");
+                if (!Press(fold, "collapsing while stopped") || !Press(fold, "expanding while stopped")) return;
+                TestKit.Ok(start.Enabled, "a collapse there and back leaves Start pressable");
+                TestKit.Ok(!stop.Enabled, "and does not wake Stop");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // The global hotkeys keep working while the window is collapsed
+        // (docs/REDESIGN.md section 7). The form is never shown here, so the
+        // honest pin is the shape of the source: the WM_HOTKEY branch reads
+        // neither the collapse nor whether a control is shown or enabled.
+        private static void HotkeysIgnoreTheCollapse()
+        {
+            TestKit.Suite("The hotkeys ignore the collapse");
+
+            string src = Src("Program.cs");
+            if (src == null)
+            {
+                TestKit.Skip("Program.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+            string proc = Body(src, "protected override void WndProc(");
+            TestKit.Ok(proc != null, "WndProc is in the source");
+            if (proc == null) return;
+            int at = proc.IndexOf("if (m.Msg == WM_HOTKEY)");
+            TestKit.Ok(at >= 0, "and it handles WM_HOTKEY");
+            if (at < 0) return;
+            string branch = CodeOnly(proc.Substring(at));
+            TestKit.Ok(branch.IndexOf("uiLocked") < 0, "the hotkey branch never reads the collapse");
+            TestKit.Ok(branch.IndexOf(".Visible") < 0 && branch.IndexOf(".Enabled") < 0,
+                "nor whether a control is shown or enabled");
+            TestKit.Ok(branch.IndexOf("StartMacro()") >= 0 && branch.IndexOf("StopAll()") >= 0,
+                "and F8 still starts a run, F9 still stops everything");
+        }
+
+        // ---------------------------------------------------------------
+        // The colour law (docs/REDESIGN.md section 4.2): Live means "happening
+        // right now", so a stopped window holds no Live at all, and Await is
+        // painted only by the rail, never by a control. This is the control
+        // half of "zero Live pixels when stopped": the lit lever is
+        // ShadVariant.Primary from now on, so a button made with a bare
+        // `new ShadButton()` - whose variant still defaults to Primary - would
+        // glow on a stopped window.
+        // ---------------------------------------------------------------
+        private static void NothingIsLitWhileStopped()
+        {
+            TestKit.Suite("Nothing is lit while stopped");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                RailView rail = (RailView)F(f, "rail");
+                Call(f, "RefreshDecisionPane");
+                TestKit.Ok(!rail.Model.IsLive, "a window that never ran is not live, got " + rail.Model.Run);
+                CheckDark(f, "before any run");
+
+                StopNow(f);
+                TestKit.Ok(!rail.Model.IsLive, "after Stop the rail is dark, got " + rail.Model.Run);
+                CheckDark(f, "after Stop");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // Every control of the window he sees: the pages, the rail, the status
+        // bar and the chrome. Parked legacy pages are not part of it.
+        private static List<Control> LiveWindow(Form f)
+        {
+            var all = new List<Control>();
+            foreach (Panel p in TestKit.ShellPagePanels(f))
+            {
+                all.Add(p);
+                all.AddRange(TestKit.Parts(p));
+            }
+            string[] bands = { "rail", "statusBar", "titleBar", "shellTabs", "btnLock" };
+            foreach (string name in bands)
+            {
+                Control c = F(f, name) as Control;
+                if (c == null || all.Contains(c)) continue;
+                all.Add(c);
+                foreach (Control d in TestKit.Descendants(c)) if (!all.Contains(d)) all.Add(d);
+            }
+            return all;
+        }
+
+        private static void CheckDark(Form f, string when)
+        {
+            int live = Theme.P.Live.ToArgb(), wait = Theme.P.Await.ToArgb();
+            var lit = new List<string>();
+            List<Control> all = LiveWindow(f);
+            foreach (Control c in all)
+            {
+                ShadButton b = c as ShadButton;
+                if (b != null && b.Variant == ShadVariant.Primary) lit.Add(Who(f, c) + " is the lit lever");
+                Color caption = b != null ? b.TextColor : Color.Empty;   // a copy: TextColor is a field of a Control
+                if (caption.ToArgb() == live) lit.Add(Who(f, c) + " has a Live caption");
+                if (c.ForeColor.ToArgb() == live || c.BackColor.ToArgb() == live)
+                    lit.Add(Who(f, c) + " is painted Live");
+                if (c.ForeColor.ToArgb() == wait || c.BackColor.ToArgb() == wait)
+                    lit.Add(Who(f, c) + " is painted Await, which only the rail paints");
+            }
+            TestKit.Check(lit.Count == 0, when + ": nothing in the window is lit",
+                string.Join("; ", lit.ToArray()));
+            TestKit.Walked(all.Count, 60, when + ": the window he sees");
         }
         // The price lives in one place or it drifts. Written after the owner
         // said on 2026-12-22 that he charges 4, while the program's field
