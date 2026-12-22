@@ -6971,35 +6971,59 @@ namespace PoeChatMacro
         }
 
         // The calibration line is one short line most of the time and three
-        // long ones right after a refusal. Reserving three lines left an empty
-        // hole in the middle of the section, so the label takes the height it
-        // needs and everything below it moves with it.
+        // long ones right after a refusal. Reserving the most it can need left
+        // an empty hole in the middle of the section, so the label takes the
+        // height its text needs and every control below it moves with it.
+        // Whichever panel holds lblScreen is the one re-laid: the parked legacy
+        // page while BuildAdvanced runs, then the Settings section "Party and
+        // screen" (Page.SettingsMore.cs), which scrolls once the release
+        // window's rows make it taller than the page.
         private void FitScreenNote()
         {
-            if (lblScreen == null || pageAdvanced == null) return;
+            if (lblScreen == null || lblScreen.IsDisposed) return;
+            Control host = lblScreen.Parent;
+            if (host == null) return;
 
-            int want = TextRenderer.MeasureText(
-                lblScreen.Text, lblScreen.Font,
-                new Size(lblScreen.Width, int.MaxValue),
-                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 4;
-
-            if (want < 20) want = 20;
-            if (want > ScreenNoteLines * 18) want = ScreenNoteLines * 18;
+            // At 380 px the longest messages measured - a refusal is the error,
+            // " | " and PartyPanel.Describe's numbers - take three lines. The
+            // fourth is room for a longer error, so the tail that says WHY (the
+            // part he pastes into chat) is never the part that is cut.
+            const int maxLines = 4;
+            int line = NoteLineH(lblScreen.Font);
+            int want = TextRenderer.MeasureText(lblScreen.Text, lblScreen.Font,
+                new Size(lblScreen.Width, int.MaxValue), NoteFlags).Height;
+            if (want < line) want = line;
+            if (want > maxLines * line) want = maxLines * line;
 
             int delta = want - lblScreen.Height;
-            if (delta == 0) return;
+            if (delta != 0)
+            {
+                int below = lblScreen.Bottom;
+                lblScreen.Height = want;
+                foreach (Control c in host.Controls)
+                    if (c != lblScreen && !(c is ShadScroll) && c.Top >= below) c.Top += delta;
+            }
 
-            int below = lblScreen.Bottom;
-            lblScreen.Height = want;
-            foreach (Control c in pageAdvanced.Controls)
-                if (c != lblScreen && c.Top >= below) c.Top += delta;
+            ShadScroll bar = null;
+            foreach (Control c in host.Controls)
+                if (c is ShadScroll) { bar = (ShadScroll)c; break; }
+            if (bar == null) return;
 
-            // The page just got taller (or shorter) and the scrollbar does not
+            // The panel just got taller (or shorter) and the scrollbar does not
             // know. Without this the owner cannot reach what moved: a one-line
             // reading is visible, the three-line one a calibration actually
             // writes falls past the last reachable pixel, and the line looks
             // dead - "works, then stops working", in his words, on 2026-12-22.
-            if (advScroll != null) advScroll.AfterLayoutMeasured(PageBottomGutter);
+            int gutter = bar == advScroll ? PageBottomGutter : Kit.PadY;
+            bar.AfterLayoutMeasured(gutter);
+            if (bar != partyScroll) return;     // the parked legacy page: as before
+            PinPartyRight(bar);
+
+            // Reachable is not enough: the note is what he looks at after a
+            // press, so a note that grew past the visible part is brought into view.
+            int hidden = lblScreen.Bottom + gutter - host.ClientSize.Height;
+            if (hidden > 0) bar.ScrollBy(hidden);
+            else if (lblScreen.Top < 0) bar.ScrollBy(lblScreen.Top);
         }
 
         private void SayScreen(string text)
@@ -7015,6 +7039,11 @@ namespace PoeChatMacro
                 }
                 lblScreen.Text = "Экран: " + text;
                 FitScreenNote();
+                // The note lives in Settings, but "Hand over the party" is on
+                // Session: the status bar is on every page, so whatever a screen
+                // button reports is seen from where it was pressed. Pinned, so
+                // routine chatter cannot push it out (docs/REDESIGN.md 5.2).
+                if (statusBar != null) statusBar.SayPinned(lblScreen.Text, 12000);
             }
             catch (ObjectDisposedException) { }
             catch (InvalidOperationException) { }

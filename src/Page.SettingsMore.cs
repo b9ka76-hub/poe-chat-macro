@@ -1,15 +1,493 @@
 ﻿// Settings sections Party and screen / Auto-invite / Telegram. Contract: docs/REDESIGN.md section 8 (Settings)
 // and section 3 (the three screen buttons go through AfterSwitchToGame; lblScreen stays next to them and grows).
-// FOUNDATION STUB, owned by the Settings-B agent for the sprint. Page.Settings.cs calls these three methods.
+// Reference pixels: docs/redesign/mock/4-settings.png - these sections follow the grammar its Chat and timing
+// section shows: labels on the left in Dim Medium, fields on the right edge, one 28 px row every 30 px.
+//
+// Each builder RE-CREATES the controls it owns with Kit helpers, assigning the SAME fields the legacy
+// BuildAdvanced / BuildInvites assign, and wires them with the legacy handler code: the same calls and the same
+// field reads, so nothing behaves differently. Every "?" text is the legacy one, verbatim; a helper sentence
+// that used to sit under a control now opens its bubble. Coordinates are relative to the section panel
+// (x 0..Kit.SectionW, first row at Kit.PadY). Page.Settings.cs calls the three builders.
 
+using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
     internal sealed partial class MainForm
     {
-        private void BuildSettingsParty(Panel s) { Kit.Head(s, "Party and screen (stub)", 0, Kit.PadY); }
-        private void BuildSettingsInvite(Panel s) { Kit.Head(s, "Auto-invite (stub)", 0, Kit.PadY); }
-        private void BuildSettingsTelegram(Panel s) { Kit.Head(s, "Telegram (stub)", 0, Kit.PadY); }
+        // A wide field (a path, a key, a token, the model) starts here, past the longest label in front of one
+        // ("Classifier model", 97 px) and a 16 px gap, so the wide fields of these sections share one left edge.
+        private const int SettingsWideX = 112;
+        // A runner's account is "Name#1234": about twenty characters, and still clear of its 188 px caption when
+        // the section scrolls and the field steps left of the bar.
+        private const int RunnerFieldW = 144;
+        // How the screen note and the Telegram note wrap: the flags a Label draws a word-wrapped text with.
+        private const TextFormatFlags NoteFlags =
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
+
+        // Party and screen scrolls inside its own panel once it is taller than the page. Today it is not (it ends
+        // near y 313 of 398, or 358 with the screen note at its longest), but the release window adds rows here.
+        private ShadScroll partyScroll;
+        // Its controls whose right edge is the section's: while the section scrolls, the bar takes a column at
+        // that edge, and these step left of it instead of lying under the thumb.
+        private readonly List<Control> partyPinned = new List<Control>();
+
+        private static int NoteLineH(Font f)
+        {
+            return TextRenderer.MeasureText("Ag", f, new Size(int.MaxValue, int.MaxValue), NoteFlags).Height;
+        }
+
+        // ------------------------------------------------------------------ Party and screen
+
+        // One row after another, each from the y the previous one left. A new row is one more block here:
+        // nothing below it is laid out by hand, and FitScreenNote moves whatever sits under the screen note.
+        private void BuildSettingsParty(Panel s)
+        {
+            int right = Kit.SectionW;
+            int y = Kit.PadY;
+            partyPinned.Clear();
+
+            // ---- what counts as a full party
+            chkGameFull = Kit.Check(s, "Full party = only the game says so", 0, y);
+            chkGameFull.Checked = onlyGameFull;
+            chkGameFull.CheckedChanged += delegate
+            {
+                onlyGameFull = chkGameFull.Checked;
+                SyncEngineConfig();
+            };
+            Kit.Help(s, chkGameFull,
+                "Что считать полной пати.\r\n\r\n"
+                + "Выключено (как было): программа считает свои инвайты и "
+                + "на пятом (сколько стоит в Slots на вкладке Invites) "
+                + "останавливает спам и инвайты.\r\n\r\n"
+                + "Включено: счёт инвайтов больше ничего не останавливает. "
+                + "Программа зовёт дальше, пока игра сама не ответит "
+                + "\"your party is already full\" - только это и считается "
+                + "полной пати.\r\n\r\n"
+                + "Зачем: пять инвайтов - это не пять человек. Кто-то "
+                + "отказался, кто-то не нажал, и ты остаёшься с неполной "
+                + "пати и макросом, который считает, что всё готово.\r\n\r\n"
+                + "Каждого зовёт по одному разу, так что лишних инвайтов "
+                + "одному и тому же человеку не будет. Таймер и строка "
+                + "PARTY FULL тоже ждут слова игры.",
+                460);
+            y += Kit.ListPitch;
+
+            // ---- the party panel, read off the screen
+            chkScreen = Kit.Check(s, "Count the party off the screen", 0, y);
+            chkScreen.Checked = screenOn;
+            chkScreen.CheckedChanged += delegate { screenOn = chkScreen.Checked; };
+            Kit.Help(s, chkScreen,
+                "Считает людей в пати прямо по панели участников в левом "
+                + "верхнем углу экрана. Это надёжнее лога: в панели виден "
+                + "и тот, кого ты позвал руками, и сразу видно, когда "
+                + "кто-то вышел.\r\n\r\n"
+                + "Работает только в оконном и безрамочном режиме. В "
+                + "эксклюзивном полноэкранном снимок экрана приходит "
+                + "чёрным - программа это поймёт и скажет, а не будет "
+                + "считать, что пати пустая.\r\n\r\n"
+                + "Калибровка: собери пати хотя бы из двух человек и нажми "
+                + "\"Calibrate\". Программа сама найдёт, где стоят "
+                + "строки и какой между ними шаг - под твой монитор и твой "
+                + "масштаб интерфейса. Повтори её, если поменяешь "
+                + "разрешение или масштаб.\r\n\r\n"
+                + "Тебя самого в панели нет, поэтому полная пати из шести - "
+                + "это пять строк. Больше пяти в Slots экран показать не "
+                + "сможет.",
+                480);
+            y += Kit.ListPitch;
+
+            // The click puts THIS window in front, so the work waits for the game (docs/REDESIGN.md section 3).
+            var btnCal = Kit.Button(s, "Calibrate", KitButton.Quiet, 0, y, 0);
+            btnCal.Click += delegate { AfterSwitchToGame("калибровка", CalibratePanel); };
+            y += Kit.RowH + Kit.Gap4;
+
+            // Every vision and hand-over message lands here, right under the button that asked for it. It starts
+            // one line tall; FitScreenNote gives it the lines its text needs and moves every row below with it.
+            lblScreen = Kit.Note(s, ScreenStatus(), 0, y, right, NoteLineH(Theme.FontBodyMedium));
+            y = Kit.Bottom(lblScreen) + Kit.Gap4;
+
+            chkResume = Kit.Check(s, "Refill when somebody leaves", 0, y);
+            chkResume.Checked = resumeOnLeave;
+            chkResume.CheckedChanged += delegate
+            {
+                resumeOnLeave = chkResume.Checked;
+                SyncEngineConfig();
+            };
+            Kit.Help(s, chkResume,
+                "Если кто-то вышел посреди круга - снова включить спам и "
+                + "звать следующего.\r\n\r\n"
+                + "По умолчанию - нет: набрали пятерых, остановились. С "
+                + "галочкой макрос продолжает круг с того места, где он "
+                + "стоял: таймер, счётчики и сообщение в Telegram остаются "
+                + "от того же круга, нового не начинается.\r\n\r\n"
+                + "Работает по панели участников, так что галочка выше - "
+                + "\"Count the party off the screen\" - должна быть включена: "
+                + "уход из пати в логе чата не виден.",
+                460);
+            y += Kit.ListPitch;
+
+            // ---- inviting back the people who invite us: the switch that moves the mouse, off until he says so
+            chkInviteBack = Kit.Check(s, "Invite back whoever invites me", 0, y);
+            chkInviteBack.Checked = inviteBackOn;
+            chkInviteBack.CheckedChanged += delegate { inviteBackOn = chkInviteBack.Checked; };
+            Kit.Help(s, chkInviteBack,
+                "Кто-то зовёт тебя в пати - программа зовёт его в ответ, к "
+                + "себе. Принимать его приглашение нельзя: ты окажешься в ЕГО "
+                + "пати и перестанешь быть лидером.\r\n\r\n"
+                + "КАК ЭТО РАБОТАЕТ ТЕПЕРЬ: программа читает плашку "
+                + "приглашения справа (SENT A PARTY INVITE), берёт с неё ник "
+                + "персонажа и печатает в чат /invite ник - той же очередью, "
+                + "что и ответы покупателям, не останавливая спам. Мышь не "
+                + "трогает, соц. панель не открывает, калибровка не нужна. "
+                + "Одного и того же игрока зовёт не чаще раза в две минуты.\r\n\r\n"
+                + "Всё, что ниже про клики, - запасной путь, он включается "
+                + "только если чтение экрана выключено (нет model.bin).\r\n\r\n"
+                + "Делает это руками, как ты: жмёт клавишу соц. панели, "
+                + "правый клик по строке в \"Invitation Received\", "
+                + "\"INVITE TO PARTY\". Ничьё имя при этом не читается - "
+                + "программа узнаёт только четыре постоянные надписи самой "
+                + "игры.\r\n\r\n"
+                + "Это единственное место, где программа двигает мышь. "
+                + "Работает только пока идёт круг и игра - активное окно; "
+                + "курсор возвращается на место после каждой попытки, даже "
+                + "неудачной. Если ты переключился из игры - курсор твой, его "
+                + "не трогают.\r\n\r\n"
+                + "Ни один клик не идёт в заданную точку: программа кликает "
+                + "только туда, где прямо сейчас нашла нужную надпись. Не "
+                + "нашла - закрывает панель и пишет в ленту решений, что "
+                + "именно не нашлось.\r\n\r\n"
+                + "На 1920x1080 работает сразу. На другом разрешении нажми "
+                + "\"Calibrate invites\" один раз без приглашения на "
+                + "экране и второй раз - когда приглашение висит.",
+                470);
+            y += Kit.ListPitch;
+
+            Kit.Caption(s, "Social panel key", 0, y);
+            inpSocialKey = Kit.Input(s, right - Kit.FieldW, y, Kit.FieldW, null);
+            inpSocialKey.Text = socialKey;
+            inpSocialKey.Inner.TextChanged += delegate { socialKey = inpSocialKey.Text; };
+            partyPinned.Add(inpSocialKey);
+            y += Kit.ListPitch;
+
+            var btnCalInv = Kit.Button(s, "Calibrate invites", KitButton.Quiet, 0, y, 0);
+            btnCalInv.Click += delegate { AfterSwitchToGame("калибровка приглашений", CalibrateInvites); };
+            y += Kit.ListPitch;
+
+            // ---- handing the party over to the runner (the button itself is on Session)
+            chkPromote = Kit.Check(s, "Hand the party over to the runner", 0, y);
+            chkPromote.Checked = promoteOn;
+            chkPromote.CheckedChanged += delegate { promoteOn = chkPromote.Checked; };
+            Kit.Help(s, chkPromote,
+                "Пати собрана, бегун приглашён пятым - программа делает его "
+                + "главой пати, а дальше ты пишешь в чат, кому платить, и "
+                + "ливаешь сам.\r\n\r\n"
+                + "Впиши ниже АККАУНТ бегуна - то, что стоит в скобках во "
+                + "второй строке меню участника: (Имя#1234). Можно целиком, "
+                + "можно только часть до решётки. Ник персонажа не подойдёт: "
+                + "его строку в меню программа прочитать не может, плашка "
+                + "подогнана под него вплотную. Не совпало - в журнале будет "
+                + "написано, какой аккаунт она там увидела.\r\n\r\n"
+                + "Как она это делает: правый клик по строке участника, потом "
+                + "ЧИТАЕТ надпись на плашке и аккаунт в шапке меню. Жмёт "
+                + "только если на кнопке написано ровно PROMOTE TO LEADER, "
+                + "дважды подряд, и в шапке стоит твой бегун. Любое другое "
+                + "чтение - меню закрывается, в журнал пишется, что именно "
+                + "прочиталось.\r\n\r\n"
+                + "Почему так строго: KICK FROM PARTY - соседняя кнопка, на "
+                + "45 пикселей ниже. Клик по позиции когда-нибудь выкинул бы "
+                + "покупателя из пати, поэтому по позиции она не кликает "
+                + "никогда.\r\n\r\n"
+                + "После клика она ждёт до 5 секунд, пока игра сама напишет "
+                + "\"... has become a leader of your party\", и говорит, "
+                + "подтвердилось или нет.\r\n\r\n"
+                + "Проверено на трёх твоих кадрах: кнопка найдена чтением на "
+                + "обоих кадрах меню, чужая надпись не принята ни разу, "
+                + "оповещение о смене главы прочитано. В живой игре ещё ни "
+                + "разу не запускалось - первый раз нажми сам, в хайдауте, и "
+                + "смотри на экран.",
+                470);
+            y += Kit.ListPitch;
+
+            Kit.Caption(s, "Runner's account (Name#1234)", 0, y);
+            inpRunner = Kit.Input(s, right - RunnerFieldW, y, RunnerFieldW, null);
+            inpRunner.Text = runnerNick;
+            inpRunner.Inner.TextChanged += delegate { runnerNick = inpRunner.Text; };
+            partyPinned.Add(inpRunner);
+
+            // The bar measures the rows above; FitScreenNote sizes the note and tells the bar what that did.
+            partyScroll = Ui.Scroll(s);
+            FitScreenNote();
+        }
+
+        // FitScreenNote calls this each time the bar has just learnt the section's height. The note is pinned too,
+        // by its width: a narrower note can need one more line, so it is fitted again - which settles at once,
+        // because a taller section still needs the bar.
+        private void PinPartyRight(ShadScroll bar)
+        {
+            int edge = ShadScroll.Needed(bar.ContentHeight, bar.ViewHeight) ? bar.Left - Kit.Gap4 : Kit.SectionW;
+            foreach (Control c in partyPinned) c.Left = edge - c.Width;
+            int noteW = edge - lblScreen.Left;
+            if (lblScreen.Width == noteW) return;
+            lblScreen.Width = noteW;
+            FitScreenNote();
+        }
+
+        // ------------------------------------------------------------------ Auto-invite
+
+        private void BuildSettingsInvite(Panel s)
+        {
+            int right = Kit.SectionW;
+            int y = Kit.PadY;
+
+            // The caption used to carry "(Path of Exile\logs\Client.txt)": the placeholder shows exactly that.
+            Kit.Caption(s, "Game log", 0, y);
+            var btnBrowse = Kit.Button(s, "Browse", KitButton.Quiet, 0, y, 0);
+            btnBrowse.Left = right - btnBrowse.Width;
+            btnBrowse.Click += delegate { BrowseLog(); };
+            inpLogPath = Kit.Input(s, SettingsWideX, y, btnBrowse.Left - Kit.Gap8 - SettingsWideX,
+                "C:\\...\\Path of Exile\\logs\\Client.txt");
+            inpLogPath.Text = gameLogPath;
+            inpLogPath.Inner.TextChanged += delegate { gameLogPath = inpLogPath.Text; };
+            y += Kit.ListPitch;
+
+            Kit.Caption(s, "Classifier model", 0, y);
+            selModel = Kit.Select(s, SettingsWideX, y, right - SettingsWideX, null);
+            selModel.SetItems(ApiModels);
+            selModel.SelectedItem = apiModel;
+            if (selModel.SelectedIndex < 0)
+            {
+                // A model from a profile this build does not list is still his
+                // choice: show it rather than silently swapping it out.
+                var merged = new List<string>(ApiModels);
+                merged.Insert(0, apiModel);
+                selModel.SetItems(merged.ToArray());
+                selModel.SelectedItem = apiModel;
+            }
+            selModel.SelectedChanged += delegate
+            {
+                if (selModel.SelectedItem.Length == 0) return;
+                apiModel = selModel.SelectedItem;
+                RebuildModel();
+            };
+            y += Kit.ListPitch;
+
+            // The caption's parenthesis moves into its bubble (docs/REDESIGN.md section 8, this very example).
+            Label keyCaption = Kit.Caption(s, "API key", 0, y);
+            Kit.Help(s, keyCaption, "Stored in the config file, never in the repo.", 320);
+            var btnShowKey = Kit.Button(s, "Show", KitButton.Text, 0, y, Kit.ButtonW("Show", KitButton.Text));
+            btnShowKey.Left = right - btnShowKey.Width;
+            inpApiKey = Kit.Input(s, SettingsWideX, y, btnShowKey.Left - Kit.Gap8 - SettingsWideX, null);
+            inpApiKey.Text = apiKey;
+            inpApiKey.Inner.UseSystemPasswordChar = true;
+            // After the password style, as the legacy page did: switching it rebuilds the box, cue banner and all.
+            inpApiKey.SetPlaceholder("sk-...");
+            inpApiKey.Inner.TextChanged += delegate
+            {
+                apiKey = inpApiKey.Text;
+                RebuildModel();
+            };
+            btnShowKey.Click += delegate
+            {
+                bool hidden = inpApiKey.Inner.UseSystemPasswordChar;
+                inpApiKey.Inner.UseSystemPasswordChar = !hidden;
+                btnShowKey.Text = hidden ? "Hide" : "Show";
+                btnShowKey.Invalidate();
+            };
+            y += Kit.ListPitch;
+
+            // Fits on one line in the detail column, and it has no bubble to give its parenthesis to: kept whole.
+            chkApi = Kit.Check(s, "Use the model to sort whispers (off = the built-in word list)", 0, y);
+            chkApi.Checked = apiOn;
+            chkApi.CheckedChanged += delegate
+            {
+                apiOn = chkApi.Checked;
+                RebuildModel();
+            };
+            y += Kit.ListPitch;
+
+            // A multi-line pane takes its label above (docs/REDESIGN.md section 4.4), on a 20 px line as in the mock.
+            // "- one name per line" left the caption for the pane's empty state.
+            y += 2;
+            Label ignoreCaption = Kit.Caption(s, "Never invite these", 0, y);
+            ignoreCaption.Height = Kit.HeadH;
+            y += Kit.HeadH + 2;
+            int paneH = 3 * NoteLineH(Theme.FontBody) + 2 * Kit.Gap8;     // three names
+            inpIgnore = Kit.Pane(s, 0, y, right, paneH, false, false);
+            inpIgnore.Text = ignoreList;
+            inpIgnore.Inner.TextChanged += delegate
+            {
+                ignoreList = inpIgnore.Text;
+                SyncEngineConfig();
+            };
+            PaneHint(inpIgnore, "one name per line");
+            y += paneH + Kit.Gap12;
+
+            // ---- the vocabulary: his topics, his words, edited in one place. The badge is placed after the head
+            // by the kit, so it can no longer sit on top of "nobody" (docs/REDESIGN.md section 13, bug 4).
+            Label vocabHead = Kit.Head(s, "Answers and keywords - your words, nobody else's", 0, y);
+            Kit.Help(s, vocabHead,
+                "Нейросеть не сочиняет текст. Она только определяет, О ЧЁМ спросили, "
+                + "а в чат уходит та строка, которую ты написал сам.\r\n\r\n"
+                + "Edit topics and words открывает редактор, где лежит всё, по чему "
+                + "программа принимает решения:\r\n\r\n"
+                + "ТЕМЫ ВОПРОСОВ - можно добавлять свои, переименовывать и удалять. "
+                + "У темы есть ключевые слова (по ним её узнают) и два ответа - русский "
+                + "и английский. Язык выбирается по сообщению покупателя: есть кириллица "
+                + "- уходит русская строка.\r\n\r\n"
+                + "СПИСКИ СЛОВ - по каким словам сообщение считается заявкой на инвайт, "
+                + "мусором, благодарностью или продажей тебе вещи. Пиши корень, а не "
+                + "слово целиком: 'мест' ловит и 'место', и 'места', и 'есть ещё место'.\r\n\r\n"
+                + "Оставишь ответ пустым - на эту тему автоответа не будет, сообщение "
+                + "уйдёт в 'Needs an answer' и ответишь руками.",
+                480);
+            y += Kit.HeadStep;
+
+            btnVocab = Kit.Button(s, "Edit topics and words", KitButton.Quiet, 0, y, 0);
+            btnVocab.Left = right - btnVocab.Width;
+            btnVocab.Click += delegate { EditVocabulary(""); };
+            lblVocab = Kit.Caption(s, "", 0, y);
+            lblVocab.Width = btnVocab.Left - Kit.Gap8;
+            RefreshVocabLine();
+        }
+
+        // What an empty pane says. EM_SETCUEBANNER does nothing on a multi-line box, so this is a label laid over
+        // the box, gone the moment there is anything in it or the caret is in it. The kit has no pane placeholder.
+        private static void PaneHint(ShadInput pane, string text)
+        {
+            var hint = new Label
+            {
+                Text = text,
+                Font = Theme.FontBodyMedium,
+                ForeColor = Theme.P.Faint,
+                BackColor = pane.Inner.BackColor,     // whatever the kit fills the box with
+                AutoSize = false,
+                UseMnemonic = false,
+                TextAlign = ContentAlignment.TopLeft,
+                Cursor = Cursors.IBeam
+            };
+            EventHandler place = delegate { hint.Bounds = pane.Inner.Bounds; };
+            EventHandler show = delegate { hint.Visible = pane.Inner.TextLength == 0 && !pane.Inner.Focused; };
+            hint.Click += delegate { pane.Inner.Focus(); };
+            pane.Controls.Add(hint);
+            hint.BringToFront();
+            pane.Layout += delegate { place(null, EventArgs.Empty); };
+            pane.Inner.TextChanged += show;
+            pane.Inner.GotFocus += show;
+            pane.Inner.LostFocus += show;
+            pane.PerformLayout();
+            place(null, EventArgs.Empty);
+            show(null, EventArgs.Empty);
+        }
+
+        // ------------------------------------------------------------------ Telegram
+
+        private void BuildSettingsTelegram(Panel s)
+        {
+            int right = Kit.SectionW;
+            int y = Kit.PadY;
+
+            chkTg = Kit.Check(s, "Telegram when the party is full", 0, y);
+            chkTg.Checked = tgOn;
+            chkTg.CheckedChanged += delegate { tgOn = chkTg.Checked; };
+            Kit.Help(s, chkTg,
+                "Пишет тебе в Telegram одну строку, когда пати собралась: "
+                + "\"Пати собрана за 1:12\". Ников в нём нет. Вопросы "
+                + "покупателей - отдельная галочка ниже.\r\n\r\n"
+                + "Как настроить, один раз:\r\n"
+                + "1) в Telegram найди @BotFather, /newbot, он выдаст токен "
+                + "вида 8123456789:AAH...;\r\n"
+                + "2) вставь токен сюда;\r\n"
+                + "3) напиши своему боту любое сообщение (иначе он не имеет "
+                + "права тебе писать);\r\n"
+                + "4) нажми \"Find my chat\" - программа сама подхватит "
+                + "твой чат и пришлёт проверочное сообщение.\r\n\r\n"
+                + "Телефон получит уведомление, даже если Telegram на компе "
+                + "закрыт. Токен лежит в poe-chat-macro.json рядом с ключом "
+                + "gateway и в обновлениях не передаётся.",
+                480);
+            y += Kit.ListPitch;
+
+            Kit.Caption(s, "Bot token", 0, y);
+            inpTgToken = Kit.Input(s, SettingsWideX, y, right - SettingsWideX, "8123456789:AAH...");
+            inpTgToken.Text = tgToken;
+            inpTgToken.Inner.TextChanged += delegate { tgToken = inpTgToken.Text; };
+            y += Kit.ListPitch;
+
+            var btnTgChat = Kit.Button(s, "Find my chat", KitButton.Quiet, 0, y, 0);
+            btnTgChat.Click += delegate { FindTgChat(); };
+            // The memo, because the help bubble is only found by somebody who already knows to look under the
+            // question mark. It sits beside the button, not under it.
+            var btnTgHelp = Kit.Button(s, "How to set up", KitButton.Text, Kit.Right(btnTgChat) + Kit.Gap8, y, 0);
+            btnTgHelp.Click += delegate
+            {
+                MessageBox.Show(this, Tg.Howto, "Telegram: как настроить",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            y += Kit.ListPitch;
+
+            chkTgDaily = Kit.Check(s, "Daily summary in Telegram", 0, y);
+            chkTgDaily.Checked = tgDaily;
+            chkTgDaily.CheckedChanged += delegate { tgDaily = chkTgDaily.Checked; };
+            Kit.Help(s, chkTgDaily,
+                "Вчерашние цифры одним сообщением, без звука. Только числа." + "\r\n\r\n"
+                + "Раз в сутки бот присылает одно сообщение с цифрами за "
+                + "прошлый день: сколько личных сообщений прочитано, кого "
+                + "позвали, сколько пати собрано и за какое время, сколько "
+                + "ошибок. Приходит без звука - это вчерашние цифры, будить "
+                + "ими не нужно.\r\n\r\n"
+                + "В сообщении только числа: ни ников, ни текста сообщений. "
+                + "Работает, когда включена галочка про Telegram выше и "
+                + "запущен авто-инвайт.",
+                480);
+            y += Kit.ListPitch;
+
+            chkTgQuestions = Kit.Check(s, "Questions to Telegram", 0, y);
+            chkTgQuestions.Checked = tgQuestions;
+            chkTgQuestions.CheckedChanged += delegate
+            {
+                tgQuestions = chkTgQuestions.Checked;
+                if (tgQuestions) EnsureTgPoller(); else StopTgPoller();
+            };
+            Kit.Help(s, chkTgQuestions,
+                "Вопрос покупателя приходит в чат бота с тремя кнопками." + "\r\n\r\n"
+                + "Когда покупатель написал вопрос, на который у программы нет "
+                + "готового ответа, бот присылает его текст в твой чат и три "
+                + "кнопки:\r\n"
+                + "- Ответить и позвать: напиши ответ в чат бота, программа "
+                + "шепнёт его игроку и сразу позовёт в пати;\r\n"
+                + "- Позвать: позвать без ответа;\r\n"
+                + "- Игнор: ничего не делать.\r\n\r\n"
+                + "После нажатия вопрос удаляется (и твой ответ тоже), остаётся "
+                + "одна строка \"Ответил и позвал ...\", она исчезает через "
+                + "минуту. Если не вышло (пати уже полная, нет окна игры) - "
+                + "строка про неудачу придёт с уведомлением и тоже исчезнет "
+                + "через минуту. Без нажатия вопрос удаляется через 5 минут."
+                + "\r\n\r\n"
+                + "Работает только пока макрос запущен и включена галочка про "
+                + "Telegram выше. Пока идёт раунд, бот постоянно слушает чат, "
+                + "поэтому \"Find my chat\" в это время не работает.",
+                480);
+            y += Kit.ListPitch;
+
+            btnTgUpload = Kit.Button(s, "Upload log", KitButton.Quiet, 0, y, 0);
+            btnTgUpload.Click += delegate { UploadLog(); };
+            Kit.Help(s, btnTgUpload,
+                "Отправляет в чат бота сегодняшний журнал (с шапкой) и, "
+                + "если есть, архив с картинками калибровок за сегодня.\r\n\r\n"
+                + "ВНИМАНИЕ: в журнале ники других игроков и их сообщения. "
+                + "Файл уходит только в твой собственный чат с ботом - "
+                + "дальше его пересылаешь сам, кому решишь. Токен бота и "
+                + "ключ gateway в журнал не попадают.",
+                480);
+            y += Kit.RowH + Kit.Gap4;
+
+            // What the bot setup last said. Three lines: TgStatus's longest sentence takes two at this width,
+            // and what FindTgChat and UploadLog report can run longer. Nothing sits below it.
+            lblTg = Kit.Note(s, TgStatus(), 0, y, right, 3 * NoteLineH(Theme.FontBodyMedium));
+        }
     }
 }
