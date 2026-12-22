@@ -45,6 +45,8 @@ namespace PoeChatMacro
 
             AnOldProfileReadsAsOff();
             TheRunnerFieldReachesTheSetting();
+            RefillOnlyDuringARun();
+            AStoppedRunIsNotResumed();
             NoFieldListensToThePanel();
             TheButtonWaitsForTheGame();
             OnBothRealFrames();
@@ -324,6 +326,98 @@ namespace PoeChatMacro
                 TestKit.Ok(!old.PromoteOffsetKnown, "старый профиль: сдвиг меню не выучен");
                 TestKit.Eq(old.PromoteDy, 0, "и ноль в нём не означает выученный ноль");
             }
+        }
+
+        // ---- "Refill when somebody leaves" acts only while a run is on ----
+        //
+        // His words, 2026-12-22: the refill must work only during F8. Seen
+        // twice in his journal of 1.14.0: he pressed Stop, and 0.3 s later the
+        // panel read 0, the engine re-opened the round and the spam started
+        // again on its own. A stop the ENGINE asked for (the party filled) is
+        // exactly when the refill must still work; a stop HE made is not.
+        private static int Kinds(List<InviteAction> acts, ActionKind kind)
+        {
+            int n = 0;
+            for (int i = 0; i < acts.Count; i++) if (acts[i].Kind == kind) n++;
+            return n;
+        }
+
+        private static void RefillOnlyDuringARun()
+        {
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 4;
+            cfg.OnlyGameFull = true;
+            cfg.ResumeOnLeave = true;
+            Vocabulary v = cfg.Voc;
+            InviteEngine e = new InviteEngine(cfg, delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            DateTime t0 = new DateTime(2026, 12, 22, 22, 0, 0);
+            e.NewRound(t0);
+
+            List<InviteAction> full = e.SeeParty(4, t0.AddSeconds(2), true);
+            TestKit.Eq(Kinds(full, ActionKind.StopCycle), 1, "четверо на экране - пати полная, спам стоп");
+
+            List<InviteAction> stopped = e.SeeParty(0, t0.AddSeconds(4), false);
+            TestKit.Eq(Kinds(stopped, ActionKind.ResumeCycle), 0,
+                       "он сам остановил запуск - панель опустела, но спам НЕ возобновляется");
+            TestKit.Ok(e.PartyFull, "и круг не открывается заново за его спиной");
+
+            List<InviteAction> live = e.SeeParty(2, t0.AddSeconds(6), true);
+            TestKit.Eq(Kinds(live, ActionKind.ResumeCycle), 1,
+                       "а во время запуска кто-то вышел - рефил работает, как раньше");
+
+            e.SeeParty(4, t0.AddSeconds(8));
+            TestKit.Eq(Kinds(e.SeeParty(3, t0.AddSeconds(10)), ActionKind.ResumeCycle), 1,
+                       "старый вызов без признака ведёт себя как во время запуска");
+        }
+
+        private static void AStoppedRunIsNotResumed()
+        {
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+                FieldInfo runOn = f.GetType().GetField("runOn", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo pending = f.GetType().GetField("stopPending", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo worker = f.GetType().GetField("workerRunning", BindingFlags.Instance | BindingFlags.NonPublic);
+                MethodInfo resume = f.GetType().GetMethod("ResumeMacro", BindingFlags.Instance | BindingFlags.NonPublic);
+                MethodInfo stopAll = f.GetType().GetMethod("StopAll", BindingFlags.Instance | BindingFlags.NonPublic);
+                TestKit.Ok(runOn != null && pending != null && worker != null && resume != null && stopAll != null,
+                           "у формы есть признак запуска");
+                if (runOn == null || pending == null || worker == null || resume == null || stopAll == null) return;
+
+                // No real sender may start in a test: "alive" is faked.
+                worker.SetValue(f, true);
+
+                runOn.SetValue(f, false);
+                pending.SetValue(f, true);
+                resume.Invoke(f, new object[] { "0 of 4 on screen" });
+                TestKit.Eq(pending.GetValue(f), true,
+                           "после его остановки просьба движка возобновить спам отклоняется");
+
+                runOn.SetValue(f, true);
+                resume.Invoke(f, new object[] { "3 of 4 on screen" });
+                TestKit.Eq(pending.GetValue(f), false, "во время запуска возобновление проходит");
+
+                worker.SetValue(f, false);
+                stopAll.Invoke(f, null);
+                TestKit.Eq(runOn.GetValue(f), false, "Stop и F9 гасят признак запуска");
+
+                // F8 pressed while running stops the run too: the toggle branch
+                // in WndProc has to clear the flag before it stops.
+                string model = GameEyesTests.ModelPath();
+                string root = model.Length == 0 ? "" : Path.GetDirectoryName(Path.GetFullPath(model));
+                string path = root.Length == 0 ? "" : Path.Combine(Path.Combine(root, "src"), "Program.cs");
+                if (path.Length > 0 && File.Exists(path))
+                {
+                    string src = File.ReadAllText(path);
+                    TestKit.Ok(src.IndexOf("else if (running) { runOn = false; StopMacro(); }", StringComparison.Ordinal) >= 0,
+                               "повторное F8 тоже гасит признак запуска");
+                    TestKit.Ok(src.IndexOf("engine.SeeParty(count, now, runOn)", StringComparison.Ordinal) >= 0,
+                               "панель передаёт движку, идёт ли запуск");
+                }
+                else TestKit.Skip("F8 и панель по исходнику", "не нашёл src\\Program.cs");
+            }
+            finally { if (f != null) f.Dispose(); }
         }
 
         // ---- a field that is typed into has to reach its setting ---------

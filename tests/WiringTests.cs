@@ -756,6 +756,7 @@ namespace PoeChatMacro
                 SetF(f, "inviteOn", true);
                 SetF(f, "inviteSlots", 4);
                 SetF(f, "gameLogPath", @"C:\poe\logs\Client.txt");
+                SetF(f, "characterName", "Seller_One");
                 SetF(f, "ignoreList", "Friend1\r\nFriend2");
                 SetF(f, "apiKey", "sk-test-not-a-real-key");
                 SetF(f, "apiModel", "deepseek-v4-pro-0813");
@@ -775,6 +776,7 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.InviteSlots, 4, "CaptureSettings keeps InviteSlots");
                 TestKit.Eq(snap.GameLogPath, @"C:\poe\logs\Client.txt",
                     "CaptureSettings keeps GameLogPath");
+                TestKit.Eq(snap.CharacterName, "Seller_One", "CaptureSettings keeps CharacterName");
                 TestKit.Eq(snap.IgnoreList, "Friend1\r\nFriend2",
                     "CaptureSettings keeps IgnoreList");
                 TestKit.Eq(snap.ApiKey, "sk-test-not-a-real-key",
@@ -805,6 +807,7 @@ namespace PoeChatMacro
                 TestKit.Eq(F(f, "inviteSlots"), 4, "BuildUi restores inviteSlots");
                 TestKit.Eq(F(f, "gameLogPath"), @"C:\poe\logs\Client.txt",
                     "BuildUi restores gameLogPath");
+                TestKit.Eq(F(f, "characterName"), "Seller_One", "BuildUi restores characterName");
                 TestKit.Eq(F(f, "ignoreList"), "Friend1\r\nFriend2",
                     "BuildUi restores ignoreList");
                 TestKit.Eq(F(f, "apiKey"), "sk-test-not-a-real-key",
@@ -2123,6 +2126,12 @@ namespace PoeChatMacro
                 // Resuming a round must not start a new one: the clock, the
                 // counters and the Telegram message belong to the round that
                 // is still running.
+                // A run is on, and a sender is faked alive so that no real
+                // one is launched: this test used to start a real sender with
+                // the built-in window title and no sink, which could type into
+                // the game if it happened to be in front.
+                SetF(f, "runOn", true);
+                SetF(f, "workerRunning", true);
                 SetF(f, "stopPending", true);
                 Call(f, "ResumeMacro", "3 of 5 on screen");
                 TestKit.Ok(!(bool)F(f, "stopPending"), "resuming clears the pending stop");
