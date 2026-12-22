@@ -105,9 +105,60 @@ namespace PoeChatMacro
             Buy("погнали");
             Buy("поехали");
 
+            // --- the evening of 2026-12-22, from his own whispers ----------
+            // Russian typed without switching the keyboard layout. The
+            // tokeniser keeps letters, digits and '+' and nothing else, so the
+            // bracket a layout slip puts in front of "хочу" falls away by itself.
+            Buy("uj");
+            Buy("ujnjd");
+            Buy("byd");
+            Buy("bydfqn");
+            Buy("gfnb");
+            Buy("vtcn");
+            Buy("lfdfq");
+            Buy("jxe");
+            Buy("[jxe");
+            // A buyer asking to be run through. One of these was missed and
+            // invited by hand.
+            Buy("своди");
+            Buy("сводишь?");
+            Buy("сводить будешь");
+            // "ещё раз можно" asks for a second run. The bare "еще раз" is
+            // the one that arrived with "спс" behind it - thanks again, not a
+            // request - so only the whole phrase counts.
+            Buy("еще раз можно");
+            Buy("ещё раз можно?");
+            Junk("еще раз");
+            // Junk is read before the buy words, so a postponement beats the
+            // "давай" inside it.
+            Junk("давай в другой раз");
+            // Weak agreement: it counts on its own, never inside a sentence.
+            Buy("возьмешь?");
+            Buy("возьмёшь?");
+            Buy("возьмете?");
+            Buy("супер");
+            Buy("отлично");
+            Buy("норм");
+            Buy("ага");
+            Buy("ладно");
+            // "понял" is not agreement to join - it is what somebody says
+            // after being told the price, and he says it himself.
+            NotBuy("понял");
+            NotBuy("норм а когда начало сегодня");
+            // A refusal is written with the same short words, so the first
+            // token decides: "не"/"нет" in front switches the weak list off.
+            NotBuy("не иду");
+            NotBuy("не норм");
+            NotBuy("не супер");
+            NotBuy("не ладно");
+            NotBuy("нет ок");
+
             // --- QUESTION: answered from the owner's own text, never invited -
             Question("44 уровнем можно идти?", "level");
             Question("на 21 лвл можно?", "level");
+            // The ending is "-ень", so neither "уровн" nor a padded " ур" reached it and
+            // this was answered by nobody. The stem that catches it is "уровен".
+            Question("уровень важно какой?", "level");
             Question("это же 3 вознесение получится?", "points");
             Question("через сколько будет?", "when");
             Question("не понимаю ты пройдешь испытание за 3 дивана ?", "price");
@@ -214,7 +265,7 @@ namespace PoeChatMacro
             Vocabulary saved = Vocabulary.Default().Copy().Repaired();
             TestKit.Ok(Classifier.ByWords(saved, null, "\u0442\u044b \u0434\u0443\u0440\u0430\u043a?").Topic != "level",
                 "\"\u0442\u044b \u0434\u0443\u0440\u0430\u043a?\" is not a question about the level");
-            TestKit.Eq(Classifier.ByWords(saved, null, "\u043a\u0430\u043a\u043e\u0439 \u0443\u0440 \u043d\u0443\u0436\u0435\u043d?").Topic, "level",
+            TestKit.Eq(Classifier.ByWords(saved, null, "\u043a\u0430\u043a\u043e\u0439 \u0443\u0440\u043e\u0432\u0435\u043d\u044c \u043d\u0443\u0436\u0435\u043d?").Topic, "level",
                 "while a real level question still lands");
         }
 

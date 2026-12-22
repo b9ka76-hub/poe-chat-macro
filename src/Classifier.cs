@@ -116,7 +116,15 @@ namespace PoeChatMacro
           // sentence it is agreement with something else. On its own, after a
           // price he just quoted, it means "yes, invite me" - which is how it
           // turns up in his log.
-          "ок", "ok", "окей", "okay" };
+          "ок", "ok", "окей", "okay",
+          // Plain agreement, measured on an evening of his own whispers:
+          // alone, after a price he has just quoted, each of these means
+          // "yes, invite me". In a sentence they mean nothing of the kind,
+          // which is what the two-word limit is for - and a "не" in front
+          // reverses every one of them, which is what NegatedStart is for.
+          // "понял" is NOT here: it acknowledges the price and no more.
+          "возьмешь", "возьмёшь", "возьмете",
+          "супер", "отлично", "норм", "ага", "ладно" };
 
         public static Vocabulary Default()
         {
@@ -137,7 +145,10 @@ namespace PoeChatMacro
                 // which is the same non-request outcome.)
                 // "не прини" is not a typo: the refusal people actually type
                 // is "не принимай", and "не прими" does not occur inside it.
-                "не кидай", "не зови", "не прими", "не прини", "не надо", "не нужно"
+                "не кидай", "не зови", "не прими", "не прини", "не надо", "не нужно",
+                // A postponement, and it has to win over the "давай" it is
+                // usually written with: "давай в другой раз" is a no.
+                "в другой раз"
             };
 
             // Gear and uniques carry a possessive or a base-type word; the
@@ -166,6 +177,12 @@ namespace PoeChatMacro
             // as junk and ignored.
             "давай", "погнали", "поехали",
                 "готов", "ready", "запиши", "собираеш", "хочу",
+                // Asking to be run through. One of these was read as nothing
+                // and the buyer had to be invited by hand.
+                "своди", "сводит", "сводиш",
+                // A second run, as the whole phrase only. The bare "еще раз"
+                // is what somebody wrote with "спс" behind it - thanks again.
+                "еще раз можно", "ещё раз можно",
                 // Measured on 1451 real whispers from a seller's own log
                 // (2026-11-26..12-20): these were being ignored. Each one is
                 // somebody asking to be let in, in his own words.
@@ -177,11 +194,22 @@ namespace PoeChatMacro
                 // His advert asks buyers to link currency, so the link is the request.
                 "orb", "divine", "exalt", "annul", "дивайн"
             };
-            v.BuyWords = new string[] { "го", "go", "+" };
+            // Whole words only, so the English-layout spellings below cannot
+            // hide inside an English sentence. They are what a buyer types
+            // when he forgets to switch the keyboard: uj = "го",
+            // ujnjd = "готов", byd = "инв", bydfqn = "инвайт", gfnb = "пати",
+            // vtcn = "мест", lfdfq = "давай", jxe = "хочу". The bracket a slip
+            // puts in front of "jxe" is dropped by the tokeniser on its own.
+            v.BuyWords = new string[]
+            { "го", "go", "+",
+              "uj", "ujnjd", "byd", "bydfqn", "gfnb", "vtcn", "lfdfq", "jxe" };
 
             v.Topics = new List<TopicDef>();
             v.Topics.Add(new TopicDef("level",
-                new string[] { "уровн", "лвл", "lvl", "level", " ур", "ур." },
+                // "уровен" instead of the padded " ур" and "ур.": it needs no
+                // trick to stay out of "дурак", and it also catches
+                // "уровень важно какой?", which the old list missed.
+                new string[] { "уровн", "уровен", "лвл", "lvl", "level" },
                 "да, с любого уровня", "yes, any level"));
             v.Topics.Add(new TopicDef("points",
                 new string[] { "вознесен", "очк", "поинт", "point", "ascend", "ascens" },
@@ -445,7 +473,8 @@ namespace PoeChatMacro
                 return new Verdict(ChatLabel.Haggle, TopicId.None);
 
             bool buying = HasAnyPart(low, voc.BuyParts) || HasAnyWord(words, voc.BuyWords)
-                || (words.Count <= 2 && HasAnyWord(words, Vocabulary.WeakBuyWords));
+                || (words.Count <= 2 && !NegatedStart(words)
+                    && HasAnyWord(words, Vocabulary.WeakBuyWords));
 
             string subject = TopicOf(voc, low);
 
@@ -543,6 +572,16 @@ namespace PoeChatMacro
             for (int i = 0; i < parts.Length; i++)
                 if (low.IndexOf(parts[i], StringComparison.Ordinal) >= 0) return true;
             return false;
+        }
+
+        // "не норм", "не супер", "не ладно", "нет ок": the weak words are
+        // the same words a refusal is written with, and in two tokens the
+        // first one settles it. Only the weak path is guarded - "не кидай"
+        // and its kin are refusals the junk list already names outright.
+        private static bool NegatedStart(List<string> words)
+        {
+            if (words.Count == 0) return false;
+            return words[0] == "не" || words[0] == "нет";
         }
 
         private static bool HasAnyWord(List<string> words, string[] wanted)
