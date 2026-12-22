@@ -73,17 +73,38 @@ Two other Claude sessions work on this code base at the same time.
   captions exactly; do not touch that test's assertions.
 - **`lblScreen`** ("Экран: ...") carries every vision and hand-over message. It stays next to the Calibrate
   buttons and must be able to grow to 2-3 lines without sliding out of view (today: `FitScreenNote` +
-  `advScroll.AfterLayoutMeasured`). Preserve the behaviour.
+  the Party and screen section's own scrollbar, `partyScroll`). Preserve the behaviour.
 - **Text inputs.** Subscribe to `inpX.Inner.TextChanged`, never to `inpX.TextChanged` (the outer event does
-  not fire on typing — that was a shipped bug). `PromoteTests.NoFieldListensToThePanel` scans the source for
-  `inpX.TextChanged +=`. Name every text-input field with the `inp` prefix.
+  not fire on typing — that was a shipped bug). `PromoteTests.NoFieldListensToThePanel` scans every
+  `src\*.cs` that declares `partial class MainForm` for `inpX.TextChanged +=`. Name every text-input field
+  with the `inp` prefix.
 - **Telegram.** One `getUpdates` per bot: a second program instance with the owner's token breaks his live
   bot. Nothing in this work runs with a token.
-- **The overlay window** (`feat/poe-overlay`, `C:\Users\user\Desktop\projects-overlay`) will append a fourth
+- **The overlay window** (`feat/poe-overlay`, `C:\Users\user\Desktop\projects-overlay`) appends a fourth
   tab, `Widgets`, with its own `BuildWidgets` in its own file, after our skeleton lands. Pages are therefore
-  registered in ONE table (name, panel, builder) so that adding a page is one line. It also adds
-  `Theme.FontLg`, two `Ui` tokens and new control classes at the END of `Controls.cs`: leave room, never
-  reorder those files' tails.
+  registered in ONE table (`Shell.cs RegisterPages`: caption, builder) so that adding a page is one line. It
+  also adds `Theme.FontLg` (10.5 pt Regular, through the shared family resolver), `Ui.LineHXs = 16`,
+  `Ui.BreakdownW = 420` and new control classes at the END of `Controls.cs`: leave room, never reorder those
+  files' tails. Its rules: `Widgets` is a section list like Settings, scrolls inside the page, shows a
+  "learned words" list of at least 4 rows; every hit target is at least 24 px; its three overlay windows
+  are resizable (feed rows 16 / 18 / 20 at 8 / 9 / 10.5 pt, compact rows, a scrollbar shown on hover). It
+  uses this palette, `KIT.md` and the read-out words of §11, never values of its own. On 2026-12-23 the
+  overlay window handed its work to the integrator (owner's decision): its drawn parts are built by the
+  integrator from `docs\overlay\HANDOFF.md` on `feat/poe-overlay`.
+- **`SettingsLoaded`.** The form raises `internal event EventHandler SettingsLoaded` at the end of a profile
+  load, after the pages are rebuilt (`Shell.cs`). Windows outside the form refresh from it instead of patching
+  `LoadProfile`. The palette never changes at runtime.
+- **Merge order** (agreed with both windows): the overlay's phase 1 and pixel-free cores and the integrator's
+  automation (any time) -> this redesign (after it has merged `feat/remote-pc-s1` and placed their new
+  controls) -> the overlay's drawn parts and `Widgets` (last, on this skeleton).
+- **The typing path belongs to the integrator.** This work does not edit `WorkerLoop`, `ServeInbox` or
+  `DrainInbox`. The integrator exposes ONE form method returning a snapshot struct - callable from the UI
+  thread any number of times, no side effects, its names in the integrator's commit subject: waits for the
+  game window; what runs (channel loop / one manual lap / one-shot macro / idle writer / nothing); "next
+  send not before" (a time or empty); lines waiting to be typed (its own counter, not `InboxCount()`); the
+  last typed line and when; typing held (`HoldTyping`) and why. The rail and the collapsed note read that
+  snapshot; until it lands they read `running` and `pendingStatus` (the HOOKs in `Shell.cs`). It does not
+  touch the tail of `PackStatusCard`: the `RailChanged()` call there is ours.
 - **Running things.** `tests\run-tests.cmd` shows a window, takes focus, registers the real F8/F9 and
   overwrites the clipboard. Never run it directly. Use `tools\quiet\` (isolated desktop) and
   `tools\shots\` (screenshots) — §16.
@@ -115,12 +136,16 @@ Two other Claude sessions work on this code base at the same time.
 Colour reports state. It never says "this is clickable".
 
 1. `Ledger` may touch only glyphs that are digits (and the `/` or `:` between them).
-2. `Live` may appear only while the sender is actually running. **When it is stopped the window contains
-   zero `Live` pixels.**
-3. `Await` may appear only in the rail, only while a question is actually open, and never in a list row
-   (a row stays on screen long after it stopped being true).
+2. `Live` may appear only while the sender is actually running, with one exception: `Пати полная` (the
+   state word and the party block of the rail) is `Live` while the engine says the party is full - that is
+   the round's result, happening now. **Stopped, with no full party, the window contains zero `Live`
+   pixels.** `Primary` is the lit Start and nothing else; an active chip or segment is `Secondary`.
+3. `Await` may appear in a live status read-out - the rail, the overlay's party strip - only while a
+   question is actually open, and never in a list or feed row (a row stays on screen long after it stopped
+   being true).
 4. `Fault` appears only while the fault is current.
-5. Hover and focus are a stroke step (`Line` -> `LineHi`) or a fill step (`Ground` -> `Raised`). No hue.
+5. Hover and focus are a stroke step (`Line` -> `LineHi`) or, on a text button, a text step (`Dim` ->
+   `Ink`). Never a hue, and never `Raised`: `Raised` means armed or active, not "under the cursor".
 6. There is no accent and no "primary" fill. The old `Primary` (indigo), `Success` (green) and
    `Destructive` (red) are deleted, not re-tinted.
 
@@ -245,7 +270,7 @@ State word:
 | Word | Colour | When |
 |---|---|---|
 | `Работает` | `Live` | the loop is running and sending |
-| `Ждёт окно игры` | `Ink` | the loop is running but blocked at the focus gate (needs the phase flag, §14) |
+| `Ждёт окно игры` | `Ink` | the loop is running but blocked at the focus gate (from the integrator's writer snapshot, §3, §14) |
 | `По кнопке` | `Ink` | idle, Manual mode on |
 | `Ожидание` | `Ink` | idle |
 | `Пати полная` | `Live` | the engine declared the party full |
@@ -265,7 +290,8 @@ enough.
 
 `lblState`, `lblParty`, `lblFill`, `lblDetail`, `lblHealth` stay as fields that the engine keeps writing
 exactly as today (tests read them); the rail and the status bar paint from the model and from those texts.
-They are no longer visible labels.
+They are no longer visible labels: `Shell.cs BuildStatusFields` makes them, with `inpDecisions` (the whole
+decision log as text), as objects that are never added to a container.
 
 ## 7. Collapse (the old Lock)
 
@@ -397,12 +423,28 @@ this redesign, complete list: `Работает`, `Ждёт окно игры`, 
 `вопросы`, `пати`, `канал`, `позвано`, `зашло`, `круг`, `все N каналов`, `с`, `мин`, `игра`,
 `Никто не ждёт`, and the feed actions in §10. Nothing else is translated in either direction.
 
+Shared with the overlay window (its read-outs use these words and colours, never its own). Colours: the
+state word `Работает` is `Live` only while really sending, every other state word `Ink`; `Пати полная` is
+`Live`; `вопросы N` is `Await` in any live status read-out and never in a list or feed row; digits are
+`Ledger` mono and the words beside them `Dim` Medium; `шлюз не отвечает` is `Fault`.
+
+| Word | Use |
+|---|---|
+| `очередь N` | the queue size |
+| `лички N за 5 мин`, `последняя 40 с назад` | whispers: the program's own word for a whisper is «личка» |
+| `шлюз отвечает` / `шлюз выключен` / `шлюз не отвечает` | the gateway: the heads of the existing health phrases |
+| `зашёл <ник> 12 с назад` / `вышел <ник> 12 с назад` | the last party event |
+| `сегодня: групп N` | Today. Not «кругов»: a «круг» is one pass over a channel |
+
+Open: the day summary on Telegram says «Шёпотов» where the window says «лички» (the owner decides); the
+hand-over words are to come from the integrator.
+
 ## 12. What the mockup shows that is not free
 
 | Thing | Needs |
 |---|---|
 | `вопросы N` | a side-effect-free count over `questions` (the value exists; it is shown nowhere on the PC today) |
-| `Ждёт окно игры` | a `volatile` phase flag set at the focus gate in `WorkerLoop` and cleared after it |
+| `Ждёт окно игры` | the integrator's writer snapshot (§3): "waits for the game window" |
 | the feed columns | §10 |
 | a fault on the Start lever | store the four results `RebindHotkeys` already computes |
 
@@ -419,9 +461,10 @@ Found but NOT ours: `inpSocialKey` / `inpRunner` deaf to typing — already fixe
 
 ## 14. Engine edits this redesign may make
 
-Only these, each as small as it can be: the phase flag in `WorkerLoop`; the structured entries in
-`DecisionLog`; the `RailChanged()` call at the tail of `PackStatusCard`; a read-only question count;
-storing `RebindHotkeys`' results. Anything else in the engine is out of scope — report it instead.
+Only these, each as small as it can be: the structured entries in `DecisionLog`; the `RailChanged()` call
+at the tail of `PackStatusCard`; a read-only question count; storing `RebindHotkeys`' results. No edit to
+`WorkerLoop`, `ServeInbox` or `DrainInbox`: what the typing path is doing is read from the integrator's
+writer snapshot (§3). Anything else in the engine is out of scope — report it instead.
 
 ## 15. Tests
 
@@ -442,8 +485,10 @@ wiring tests survive if names survive. Migrate in this order and keep the suite 
 Keep these RULES and re-point their inputs: nothing clips at any width; scrolling areas measure their own
 content; no native `AutoScroll`; placeholders on panes taller than 80 px; a page stays within its budget;
 `CaptureSettings` -> `BuildUi` round-trips; every font rule except the name table; the scrollbar maths; the
-seven source-shape pins. Traps: never name anything `panel` in `Program.cs`
-(`ThePanelShapeIsOnlyReadUnderItsLock`); the literal `inpWindow.Inner.TextChanged` must survive.
+seven source-shape pins. The source-shape tests read every `src\*.cs` that declares `partial class
+MainForm` (`WiringTests.Src` / `FormSrc`), not `Program.cs` alone. Traps: never name anything `panel` in a
+file of the form (`ThePanelShapeIsOnlyReadUnderItsLock`); the literal `inpWindow.Inner.TextChanged` must
+survive (it lives in `Page.Settings.cs`).
 
 Add: zero `Live` pixels when stopped (render the form through the harness and count); the six fixes in §13.
 
@@ -457,6 +502,12 @@ Add: zero `Live` pixels when stopped (render the form through the harness and co
 - Pictures: `tools\shots\shots.ps1 -Src <tree> -Out <dir> -Label <name>` renders every tab of the real form
   to PNG without showing anything. **A UI change is not done until its PNG has been looked at next to the
   mockup.** Green tests are not evidence about pixels.
+- Fonts ship as files: `fonts\*.ttf` and their OFL texts go into the release archive by an explicit list
+  (the integrator adds ours), and the self-updater copies everything in the archive over the folder, so a
+  self-update must deliver `fonts\*.ttf` too.
+- Hand-off to the integrator: branch + hash; "full tests green after merging `feat/remote-pc-s1` at
+  <their hash>", the PASS count and every SKIP; the list of controls that moved or changed caption; the
+  real-window screenshots shown to the owner (paths); what was verified live and what was not.
 - Done, for any phase: builds with zero warnings from our files; the quiet suite is no redder than the
   baseline in `STATE.md`; fresh PNGs exist and have been compared with `docs/redesign/mock/`; `STATE.md`
   says what changed, what was verified and how, and what is still open.

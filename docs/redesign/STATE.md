@@ -1,7 +1,9 @@
 # Redesign — state
 
 Branch `feat/poe-redesign`, worktree `C:\Users\user\Desktop\projects-redesign`, forked from `c4bf699`
-(`feat/remote-pc-s1`). Contract: `docs/REDESIGN.md`. Approved mockup: `docs/redesign/mock/`.
+(`feat/remote-pc-s1`). The 2026-12-23 sprint ran in ten worktrees `C:\Users\user\Desktop\rd\<name>`
+(branches `rd/<name>`, all from `rd/base` `e1ac436`) and was integrated on `rd/int`
+(`C:\Users\user\Desktop\rd\int`). Contract: `docs/REDESIGN.md`. Approved mockup: `docs/redesign/mock/`.
 Research that stays OUTSIDE the repo (too big to mirror): `C:\Users\user\Desktop\projects\poe-redesign\facts\`
 (`ui-inventory.md` - every control; `live-state.md` - what the engine knows at runtime;
 `test-blast-radius.md` - what each test pins), fonts in `...\poe-redesign\fonts\`.
@@ -10,13 +12,60 @@ Research that stays OUTSIDE the repo (too big to mirror): `C:\Users\user\Desktop
 
 | Phase | State | Verified how |
 |---|---|---|
-| A - tools, baseline, hardened test lookups | tools and baseline done; test lookups are being migrated in the redesign sprint (branch rd/tests) | probe exit 0; two green quiet runs at `63ecf49`, see Baseline |
-| B - tokens, fonts, repainted kit on the old layout, KIT.md | not started | - |
-| C0 - skeleton: window, chrome, rail, status bar, collapse, empty pages | not started | - |
-| C1 - Session page | not started | - |
-| C2 - Messages page | not started | - |
-| C3 - Settings page | not started | - |
-| D - integration, feed, tests, FRONTEND.md | not started | - |
+| A - tools, baseline, hardened test lookups | done: tools `7858bd8`..`63ecf49`, baseline `73a80a4`, the suite pointed at the new window `b8dfa27` (rd/tests) | probe exit 0; two green quiet runs at `63ecf49`, see Baseline |
+| B - tokens, fonts, repainted kit, KIT.md | done: `6c7f2f6` (IBM Plex Sans + Martian Mono, one palette), `83640f9` (kit + `KIT.md`), `db4eaf9` (rail, status bar, chrome, tabs painted) | font tests and the role table in the suite |
+| C0 - skeleton: window, chrome, rail, status bar, collapse | done: `c4f979d` | quiet suite; renders |
+| C1 - Session page | done: `1481bba`; the decision feed `9ab3e69` | quiet suite; render next to `mock/1-session-running.png`, `2-session-idle.png` |
+| C2 - Messages page | done: `820bff0` | render next to `mock/3-messages.png` |
+| C3 - Settings page | done: `8258f41`, `031d854` | render next to `mock/4-settings.png` |
+| D - integration, legacy removal, tests, docs | done on `rd/int`: merges `35a5c1e`..`7512c18`, `bdfdde1`, `3f4a63d`; legacy builders removed `7e29634`; `3dfa054` + `86c86d7` (no lit version chip); `f1dd4bd` (source-shape tests read the whole form); docs (this commit) | quiet run and renders below |
+
+## Phase D (rd/int, 2026-12-23)
+
+**What changed.** BuildUi no longer runs the four legacy builders into hidden "parked" pages: `BuildShell` builds
+the whole window, and BuildBasic / BuildAdvanced / BuildMacros / BuildInvites are deleted with every helper only
+they used (BasicSection, MonoLine, PackNameRow, MonoWidth, ReadOnlyPane, MonoPane, AddRow, AddCheck, the grips,
+the Fit / Elastic registry, LayoutBasic / LayoutAdvanced / LayoutElastic, the legacy tab strip and page panels,
+the parking loop, FormatSpan, the dead layout constants): -1936 lines of `Program.cs` and friends.
+
+Every field a legacy builder assigned was checked against the new code (`git show 7e29634`, the removed
+lines' `field =` assignments against the assignments in `Shell.cs` / `Page.*.cs`): each is assigned by a
+page builder or the shell, except
+
+- `lblState`, `lblParty`, `lblFill`, `lblDetail`, `lblHealth`, `inpDecisions` - the engine writes them
+  (UpdateStatus, RefreshDecisionPane), the rail, the status bar and the feed read them back, the suites read
+  them (WiringTests, ThemeTests) and so does the shots harness (`lblDetail`). `Shell.BuildStatusFields`
+  makes them before the pages, as objects never added to a container;
+- `lblCounters`, `lblTiming` - their only uses were one write each (the counters card's sentence, the old
+  `Total delay` read-out); the writes are gone, the Session tally and the Messages estimate carry the numbers;
+- `statusCard`, `lblMaxCap` / `lblStartCap`, `pageBasic` / `pageAdvanced` / `pageMacros` / `pageInvites`,
+  `advScroll` / `invScroll`, the four grips - nothing uses them.
+
+The declarations of the last two groups stay (REDESIGN.md section 3), wrapped in `#pragma warning disable 169`.
+Side effects the legacy builders had are kept: `if (inviteOn) StartWatcher()` (BuildInvites) moved to BuildUi,
+after the pages, because a new engine is made from `CaptureSettings`, which reads every page;
+RememberWantedTitle, RefreshTiming, FitScreenNote, RefreshVocabLine, RefreshInvitePanes and
+RefreshVariantButtons were already called by the new builders. `RefreshVariantButtons` set the active
+RU / EN version `Primary` (the lit lever); it is `Secondary` now, with a test that was red before the fix.
+The source-shape tests (`WiringTests.Src("Program.cs")`, `PromoteTests.NoFieldListensToThePanel`) read
+every `src\*.cs` that declares `partial class MainForm`.
+
+**Verified.** `cmd /c tools\build.cmd`: app and both suites compile; the only warning is the pre-existing
+CS0649 on `tgTypeProbe` (Telegram code, not ours). `tools\quiet\quiet.ps1 -TimeoutSec 800`, run
+`run-20261223-004109-9712`: guards passed, the owner's clipboard unchanged, exit 0 -
+
+| suite | passed | failed | skipped |
+|---|---|---|---|
+| macro | 7 | 0 | 0 |
+| invite | 3668 | 0 | 2 |
+
+The two skips are the absent `samples/seller-hansken.txt` fixture, as in the baseline. Against the last green
+run before the change (`run-20261223-002823-39620`, invite 3663) the masked verdicts are identical except
+the five added checks and the five status-label lines, which now say "found in no parent at all" instead of
+"in a ShadCard". `tools\shots\shots.ps1 -Label pre-d` before the change and `-Label phase-d` after: all three
+tabs pixel-identical (0 differing pixels of 560 x 518 each), and looked at next to `mock/2-session-idle.png`,
+`3-messages.png`, `4-settings.png`: same anatomy; the differences are data (the harness has no engine, a
+10-channel range, other numbers).
 
 ## Baseline (quiet runner, commit `63ecf49`)
 
@@ -81,10 +130,23 @@ No other check in either suite calls `RegisterHotKey` (`grep -rln RegisterHotKey
 - 2026-12-23: phase A tools committed (`7858bd8`, `e611dcc`, `2be9d6c`, `63ecf49` - the runner reports per-suite
   time and machine load and runs at normal priority unless `-BelowNormal`); probe and baseline recorded.
 
+- 2026-12-23: the sprint (rd/kit, bands, feed, shell, session, messages, settings-a/-b, tests) merged and
+  integrated on `rd/int`; phase D removed the legacy builders (see Phase D).
+
 ## Open
 
-- Where `lblScreen`'s text shows when `Hand over the party` is pressed on Session: proposed = mirrored into
-  the status bar while the work is in flight; to be agreed with the release window.
-- The overlay window's `Widgets` page: contents and height not known yet.
-- OFL licence texts for IBM Plex Sans and Martian Mono are not downloaded yet (needed before the fonts are
-  committed).
+- The rail's HOOKs wait for the integrator's writer snapshot (REDESIGN.md section 3): `Ждёт окно игры`, the
+  next-send time, the last typed line for the collapsed note, "the last send failed". Until then a running
+  loop always reads `Работает` and the collapsed note shows `pendingStatus`.
+- The declarations kept under `#pragma warning disable 169` (status card, page panels, scrollbars, grips,
+  `lblCounters`, `lblTiming`) go at the final merge.
+- `Theme.cs` still maps the shadcn-era names (Background, Primary, Success, FontMono, ...) and `Controls.cs`
+  still holds the legacy `Ui.*` layout helpers; pages use only `Ui.Scroll`. Not audited for dead members:
+  `Controls.cs`' tail is shared with the overlay work.
+- The shots harness still logs `pageBasic` ... `pageInvites` ("no such field") and, by default, paints the
+  subtitle `admin` in `Fault` - written for the old chrome; the elevated app shows nothing there (5.1). Pass
+  `-Subtitle keep` for the real non-elevated text, or change the harness default to "".
+- Messages -> Pool's preview reads `$$WTS ...` with the built-in defaults (tag `$` and a message that starts
+  with `$`); the mock shows `$WTS`. Whether the defaults or the preview are wrong is not checked.
+- The overlay's `Widgets` page and its drawn parts are the integrator's now (REDESIGN.md section 3).
+- The day summary's «Шёпотов» against the window's «лички»: the owner decides.
