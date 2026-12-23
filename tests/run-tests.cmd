@@ -33,6 +33,8 @@ set NEW=%NEW% "src\Debtors.cs"
 set NEW=%NEW% "src\OverlayModel.cs"
 set NEW=%NEW% "src\OverlayWindow.cs" "src\OverlayShield.cs"
 set NEW=%NEW% "src\Haggle.cs"
+rem taking hagglers: the three settings rows of the Auto-invite section (same design, 6)
+set SRC=%SRC% "src\Page.SettingsHaggle.cs"
 rem payment collection (docs\superpowers\specs\2026-12-23-payment-collection-design.md)
 set NEW=%NEW% "src\Ledger.cs"
 rem stage 2: the program takes the trades (same design, section 11)
@@ -89,6 +91,7 @@ set RSP2=%TEMP%\pcm-invite-%RANDOM%.rsp
 rem Each new suite goes on a LINE OF ITS OWN in the response file, not appended
 rem to the one above: three worktrees add suites to this script at the same time.
 >>"%RSP2%" echo "tests\TradeItemTests.cs"
+>>"%RSP2%" echo "tests\HaggleWiringTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul

@@ -14,11 +14,33 @@ namespace PoeChatMacro
         public string Name;
         public string Text;
 
+        // What this player owes, in whole divines, when it is NOT the asking
+        // price: a haggler taken at his own offer (design section 6). Zero on
+        // every other invite and means "the asking price", which is what the
+        // ledger has always charged - so no existing path changes.
+        public int PriceDiv;
+
+        // Why the haggle rule took him, in the decider's own words. Empty for
+        // an ordinary invite. Journalled, so he can see afterwards why somebody
+        // was invited at three when he asks four.
+        public string Why;
+
         public InviteAction(ActionKind kind, string name, string text)
         {
             Kind = kind;
             Name = name;
             Text = text;
+            PriceDiv = 0;
+            Why = "";
+        }
+
+        public InviteAction(ActionKind kind, string name, string text, int priceDiv, string why)
+        {
+            Kind = kind;
+            Name = name;
+            Text = text;
+            PriceDiv = priceDiv;
+            Why = why == null ? "" : why;
         }
     }
 
@@ -29,6 +51,31 @@ namespace PoeChatMacro
     {
         public const int AnswersPerMinute = 3;
         public const int ReinviteCap = 2;            // at most twice in a row
+
+        // Taking hagglers (payment-collection design, section 6). His words:
+        // "if the party has been filling for more than three minutes, invite
+        // the ones who write for less". The defaults are the design's.
+        public const int DefaultHaggleDiscountDiv = 1;
+        public const double DefaultHaggleAfterMinutes = 3.0;
+        public const int DefaultHaggleChancePercent = 25;
+        // What the boxes offer. Zero is deliberately out of reach: a zero in a
+        // profile is an OLD profile, never his own answer.
+        public const int HaggleDiscountMin = 1;
+        public const int HaggleDiscountMax = 20;
+        public const double HaggleAfterMinutesMax = 60.0;
+        public const int HaggleChanceMin = 1;
+        public const int HaggleChanceMax = 100;
+
+        // How much under the asking price may still be taken, in whole divines.
+        public int AllowedDiscountDiv = DefaultHaggleDiscountDiv;
+        // After this long recruiting, a haggler inside the allowance is taken
+        // outright instead of on a roll.
+        public double HaggleAfterMinutes = DefaultHaggleAfterMinutes;
+        // The chance of taking him before that, rolled once per player per round.
+        public int HaggleChancePercent = DefaultHaggleChancePercent;
+        // Where the roll comes from. Null = a real Random; a test passes its own
+        // sequence. Not a setting and never serialised.
+        public Haggle.IChance Dice;
 
         public int Slots = 5;
 
@@ -207,6 +254,48 @@ namespace PoeChatMacro
 
         public InviteConfig Config { get { return _cfg; } }
 
+        // ---- taking hagglers (design section 6) ----
+        //
+        // The decider lives here because this is the layer that has all three
+        // things it needs: the whisper, the round clock (Elapsed) and the one
+        // place a round starts (NewRound). One instance per ledger, exactly as
+        // Haggle's own comment demands.
+        private Haggle _haggle;
+
+        // Built fresh for a round so the asking price is read LIVE from
+        // Classifier.AskPriceDiv - the day he sells at 4, the rule must haggle
+        // against 4 and not against the 3 this class was compiled with. The
+        // price is a whole number of divines, rounded up, like the ledger's.
+        private int _hagglePrice;
+
+        private Haggle NewHaggle()
+        {
+            _hagglePrice = AskWhole();
+            return new Haggle(_hagglePrice, _cfg.AllowedDiscountDiv, _cfg.HaggleAfterMinutes,
+                _cfg.HaggleChancePercent, _cfg.Dice);
+        }
+
+        // The asking price as a whole number of divines, which is all a price
+        // ever is here and in the ledger.
+        private static int AskWhole()
+        {
+            double ask = Classifier.AskPriceDiv > 0 ? Classifier.AskPriceDiv : Classifier.OwnerPriceDiv;
+            int whole = (int)Math.Ceiling(ask - 0.0001);
+            return whole < 1 ? 1 : whole;
+        }
+
+        // The round's decider. Lazy, so an engine that never saw a Start still
+        // answers: his own plate invites and a whisper before Start both happen.
+        private Haggle Hagglers()
+        {
+            if (_haggle == null) _haggle = NewHaggle();
+            return _haggle;
+        }
+
+        // What the last haggle whisper was decided to be. Read by the tests and
+        // by nothing else; the journal gets its copy on the action.
+        public Haggle.Decision LastHaggle;
+
         // Pressing Start. The only thing that resets the invite counter: see the
         // plan's correction - RunStart fires on town and hideout loads too, so
         // resetting there would let a sixth invite out mid-run.
@@ -234,6 +323,12 @@ namespace PoeChatMacro
             _lastInvited = "";
             _streak = 0;
             PartyFull = false;
+            // A new round is a new ledger: the dice are forgotten with it, so a
+            // player who lost his roll last round gets a fresh one in this one,
+            // and the asking price is read again (NewHaggle).
+            if (_haggle != null && _hagglePrice == AskWhole()) _haggle.NewLedger();
+            else _haggle = NewHaggle();
+            LastHaggle = null;
             // A new party is a new conversation: what somebody said during the
             // last run must not speak for his first word in this one.
             _said.Clear();
@@ -418,7 +513,17 @@ namespace PoeChatMacro
                 return;
             }
 
-            if (v.Label != ChatLabel.Buy) return;        // haggle, thanks, junk: silence
+            // A haggle is no longer silence: the rule of section 6 gets a say,
+            // and a small enough discount late enough in the round is an invite
+            // at HIS price. Everything the rule does not take stays exactly as
+            // it was - shown in the feed, no invite, no answer.
+            if (v.Label == ChatLabel.Haggle)
+            {
+                OnHaggle(line, text, now, acts);
+                return;
+            }
+
+            if (v.Label != ChatLabel.Buy) return;        // thanks, junk: silence
 
             // Review Focus 4: the same person writing '+' twenty times is one
             // invite. Remember() keeps the list free of duplicates, so the
@@ -436,6 +541,38 @@ namespace PoeChatMacro
 
             if (NoRoom) Remember(name);
             else SendInvite(name, acts, now);
+        }
+
+        // Somebody offered less than the asking price. Design section 6.
+        //
+        // The clock is the round's own (Elapsed): it starts at the Start that
+        // began this ledger and freezes while the round is stopped, which is
+        // exactly "recruiting has run, stopped time excluded". Before any Start
+        // it is -1, read here as nought minutes - the roll, not the free pass.
+        private void OnHaggle(ChatLine line, string text, DateTime now, List<InviteAction> acts)
+        {
+            double sec = Elapsed(now);
+            double minutes = sec > 0 ? sec / 60.0 : 0.0;
+
+            Haggle.Decision d = Hagglers().Decide(line.Name, text, minutes);
+            LastHaggle = d;
+
+            // TooCheap, NotTaken, TakeLater, NotHaggling, NoOffer: as before -
+            // the owner sees the line in the feed and decides for himself.
+            if (d.Action != Haggle.HaggleAction.TakeNow) return;
+
+            // The same gates a buy whisper goes through, in the same order: a
+            // discount is not a reason to spend a sixth slot or to re-invite a
+            // third time.
+            if (Has(_invited, line.Name)) return;
+            if (Same(_lastInvited, line.Name) && _streak >= InviteConfig.ReinviteCap)
+            {
+                AddPending(line, acts);
+                return;
+            }
+
+            if (NoRoom) { Remember(line.Name); return; }
+            SendInvite(line.Name, acts, now, d.PriceDiv, d.Reason);
         }
 
         // Writes a name onto "Waiting for a slot", newest last, without
@@ -528,6 +665,15 @@ namespace PoeChatMacro
 
         private void SendInvite(string name, List<InviteAction> acts, DateTime now)
         {
+            SendInvite(name, acts, now, 0, "");
+        }
+
+        // priceDiv: 0 for an ordinary invite - the ledger charges the asking
+        // price, as it always has. A taken haggler carries HIS number, and that
+        // is the one the row and the collection use.
+        private void SendInvite(string name, List<InviteAction> acts, DateTime now,
+            int priceDiv, string why)
+        {
             // Somebody who was written down and asked again is being dealt
             // with now, so he leaves the list.
             Remove(Queue, name);
@@ -545,7 +691,7 @@ namespace PoeChatMacro
             if (!Has(_invitedEver, name)) _invitedEver.Add(name);
             InvitesSent++;
 
-            acts.Add(new InviteAction(ActionKind.Invite, name, "/invite " + name));
+            acts.Add(new InviteAction(ActionKind.Invite, name, "/invite " + name, priceDiv, why));
 
             // The cap counts invites sent, not arrivals: the fifth one also
             // stops the spam cycle and lets the owner take over. Unless the

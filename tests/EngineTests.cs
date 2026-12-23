@@ -299,9 +299,17 @@ namespace PoeChatMacro
         {
             InviteConfig cfg = Cfg();
             cfg.Ignore.Add("Troll");
+            // A haggle is only silence when the rule of design section 6 does not take the
+            // haggler: "за 2 дивана" is one under the asking three, which is inside the
+            // allowed discount, so before the wait is up it is a 25% roll - and a roll is
+            // not something a test about SILENT LABELS may depend on. Nought per cent is
+            // "never on a roll", which is the behaviour this test has always pinned; what
+            // the rule does when it DOES take somebody is HaggleWiringTests' subject.
+            cfg.HaggleChancePercent = 0;
             InviteEngine e = New(cfg);
             TestKit.Eq(Say(e, "@From vendrika: спс").Count, 0, "thanks produces nothing");
-            TestKit.Eq(Say(e, "@From K: за 2 дивана возьмешь?").Count, 0, "haggling produces nothing");
+            TestKit.Eq(Say(e, "@From K: за 2 дивана возьмешь?").Count, 0,
+                "haggling the rule does not take produces nothing");
             TestKit.Eq(Say(e, "@From Rude: иди спать сучара").Count, 0, "junk produces nothing");
             TestKit.Eq(Say(e, "@From Troll: +").Count, 0, "the ignore list wins over a buy signal");
             TestKit.Eq(Say(e, "@From troll: 44 уровнем можно идти?").Count, 0,

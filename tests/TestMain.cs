@@ -44,6 +44,7 @@ namespace PoeChatMacro
             PartyNoticesTests.RunAll();
             FeedTests.RunAll();
             HaggleTests.RunAll();
+            HaggleWiringTests.RunAll();
             LedgerTests.RunAll();
             ChatSenderTests.RunAll();
             HandoverRunTests.RunAll();

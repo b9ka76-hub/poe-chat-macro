@@ -164,6 +164,18 @@ namespace PoeChatMacro
             vocab = (cfg.Words == null ? new Vocabulary() : cfg.Words).Repaired();
             wordsDeclined = Vocabulary.Clean(cfg.WordsDeclined);
             askPriceDiv = cfg.AskPriceDiv;
+            // Through the same zero-is-the-default reading as ToInviteConfig: a
+            // profile from before section 6 must come up at 1 div / 3 min / 25%,
+            // not at "no discount, no wait, never".
+            haggleDiscountDiv = Settings.Clamp(cfg.HaggleDiscountDiv,
+                InviteConfig.HaggleDiscountMin, InviteConfig.HaggleDiscountMax,
+                InviteConfig.DefaultHaggleDiscountDiv);
+            haggleAfterMinutes = cfg.HaggleAfterMinutes > 0
+                ? Math.Min(cfg.HaggleAfterMinutes, InviteConfig.HaggleAfterMinutesMax)
+                : InviteConfig.DefaultHaggleAfterMinutes;
+            haggleChancePercent = Settings.Clamp(cfg.HaggleChancePercent,
+                InviteConfig.HaggleChanceMin, InviteConfig.HaggleChanceMax,
+                InviteConfig.DefaultHaggleChancePercent);
             followDecisions = !cfg.DecisionsNoFollow;
 
             // Loading a profile used to set the live vocabulary but leave the
@@ -268,7 +280,10 @@ namespace PoeChatMacro
                 Words = vocab,
                 WordsDeclined = wordsDeclined,
                 DecisionsNoFollow = !FollowingDecisions(),
-                AskPriceDiv = askPriceDiv
+                AskPriceDiv = askPriceDiv,
+                HaggleDiscountDiv = haggleDiscountDiv,
+                HaggleAfterMinutes = haggleAfterMinutes,
+                HaggleChancePercent = haggleChancePercent
             };
         }
 

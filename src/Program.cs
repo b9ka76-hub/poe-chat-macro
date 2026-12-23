@@ -226,6 +226,15 @@ namespace PoeChatMacro
         // declined" - so the offer appears once, and his "no" is final.
         [DataMember] public string[] WordsDeclined;
         [DataMember] public double AskPriceDiv = Classifier.OwnerPriceDiv;
+        // Taking hagglers (payment-collection design, section 6). Zero is what a
+        // profile written before these existed deserialises to - and zero must
+        // mean "the design's default", never "no discount allowed" or "take
+        // everybody at once". Normalise() below turns every zero into the
+        // default, and the three boxes never offer zero, so nothing of his own
+        // is ever mistaken for an old profile.
+        [DataMember] public int HaggleDiscountDiv;
+        [DataMember] public double HaggleAfterMinutes;
+        [DataMember] public int HaggleChancePercent;
         // Inverted on purpose: an old profile deserializes every bool as
         // false, and false must mean "follow the newest line", which is how
         // the pane has always behaved.
@@ -361,6 +370,15 @@ namespace PoeChatMacro
             if (ApiKey == null) ApiKey = "";
             if (string.IsNullOrEmpty(ApiModel)) ApiModel = DefaultApiModel;
             if (AskPriceDiv <= 0) AskPriceDiv = Classifier.OwnerPriceDiv;
+            HaggleDiscountDiv = Clamp(HaggleDiscountDiv,
+                InviteConfig.HaggleDiscountMin, InviteConfig.HaggleDiscountMax,
+                InviteConfig.DefaultHaggleDiscountDiv);
+            if (HaggleAfterMinutes <= 0) HaggleAfterMinutes = InviteConfig.DefaultHaggleAfterMinutes;
+            if (HaggleAfterMinutes > InviteConfig.HaggleAfterMinutesMax)
+                HaggleAfterMinutes = InviteConfig.HaggleAfterMinutesMax;
+            HaggleChancePercent = Clamp(HaggleChancePercent,
+                InviteConfig.HaggleChanceMin, InviteConfig.HaggleChanceMax,
+                InviteConfig.DefaultHaggleChancePercent);
             if (OverlayW <= 0 || OverlayH <= 0)
             {
                 OverlayX = OverlayChatWindow.DefaultX;
@@ -429,6 +447,19 @@ namespace PoeChatMacro
             cfg.ResumeOnLeave = ResumeOnLeave;
             cfg.Ignore = SplitLines(IgnoreList);
             cfg.Voc = (Words == null ? new Vocabulary() : Words).Repaired();
+            // A profile saved before section 6 existed carries zeros here, and
+            // DataContractJsonSerializer skips the field initialisers: read the
+            // zeros as the design's defaults, exactly as Normalise() does, so an
+            // un-normalised Settings cannot quietly disable the haggle rule.
+            cfg.AllowedDiscountDiv = Clamp(HaggleDiscountDiv,
+                InviteConfig.HaggleDiscountMin, InviteConfig.HaggleDiscountMax,
+                InviteConfig.DefaultHaggleDiscountDiv);
+            cfg.HaggleAfterMinutes = HaggleAfterMinutes > 0
+                ? Math.Min(HaggleAfterMinutes, InviteConfig.HaggleAfterMinutesMax)
+                : InviteConfig.DefaultHaggleAfterMinutes;
+            cfg.HaggleChancePercent = Clamp(HaggleChancePercent,
+                InviteConfig.HaggleChanceMin, InviteConfig.HaggleChanceMax,
+                InviteConfig.DefaultHaggleChancePercent);
             return cfg;
         }
 
@@ -758,6 +789,11 @@ namespace PoeChatMacro
         // hand it straight to MissingCount.
         private string[] wordsDeclined = new string[0];
         private double askPriceDiv = Classifier.OwnerPriceDiv;
+        // Taking hagglers (design section 6). Mirrors like every other setting:
+        // CaptureSettings reads these, never the controls.
+        private int haggleDiscountDiv = InviteConfig.DefaultHaggleDiscountDiv;
+        private double haggleAfterMinutes = InviteConfig.DefaultHaggleAfterMinutes;
+        private int haggleChancePercent = InviteConfig.DefaultHaggleChancePercent;
 
         // ---- Invites tab widgets. Every handler below writes into the mirror
         // field above, never only into the control: CaptureSettings reads the
@@ -765,6 +801,8 @@ namespace PoeChatMacro
         private ShadCheck chkInvite, chkApi;
         private ShadInput inpLogPath, inpIgnore, inpApiKey, inpAskPrice;
         private ShadNumeric numSlots;
+        // Taking hagglers - built by Page.SettingsHaggle.cs.
+        private ShadNumeric numHaggleDiscount, numHaggleWait, numHaggleChance;
         private ShadCheck chkGameFull;
         private ShadCheck chkScreen;
         private ShadCheck chkResume;
