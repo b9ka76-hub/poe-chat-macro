@@ -110,6 +110,15 @@ Any text in `Dim` or `Faint` is drawn in a Medium face (Regular is too faint the
 only. `Live` only while the sender runs; `Await` only in the rail. Hover is a step, never a hue: a stroke goes
 `Line` -> `LineHi`, a text button `Dim` -> `Ink`; `Raised` is never a hover colour.
 
+**A point size is not an optical size.** Measured on 2026-12-23 at 96 dpi, by rendering through `Kit.DrawAt`:
+a `FontDigits` figure inks **10 px** where a `FontBodyMedium` capital inks **8** — the mono face stands a
+quarter taller at the very same 9 pt. On a row that puts words and digits on ONE line, the mono face has to
+step down a size or the numbers shout and the line reads as noise (the owner, of the overlay strip:
+«цифры сильно больше букв»). The overlay strip steps down, with `Theme.FontStripDigits` (8 pt mono: 9 px of
+ink, and the body face's own 7 px figure advance, so nothing reflows). Emphasis on such a row is colour and
+weight, never size. The main window's own rows still pair the two at 9 pt — listed, with the measurements,
+in `docs/overlay/HANDOFF.md` §9.
+
 ## 5. Examples
 
 A label-left numeric row (Session row 1, Mock.cs PageSession(): caption, 8 px, a 52 px field):

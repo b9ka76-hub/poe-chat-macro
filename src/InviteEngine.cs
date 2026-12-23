@@ -42,7 +42,9 @@ namespace PoeChatMacro
 
         // The screen says somebody left and the party is short again. Off by
         // default - his call: "по факту мы должны остановить набор как только
-        // набролось 5 человек". With it on, the round re-opens by itself.
+        // набролось 5 человек". With it on, the round re-opens by itself -
+        // but only until the party has been full once (WasFull): after that
+        // the recruiting of this round is over for good.
         public bool ResumeOnLeave;
         public List<string> Ignore = new List<string>();
         public Vocabulary Voc = Vocabulary.Default();
@@ -109,6 +111,28 @@ namespace PoeChatMacro
         // Said "party full" already this round. Both the slot count and the
         // game's refusal can get there, and he must not be told twice.
         private bool _announced;
+
+        // This round has been full, counted: the panel read the slots, or that
+        // many walked in. Cleared only by NewRound - pressing Start.
+        //
+        // What it is for: once the party has filled, the refill must never put
+        // the spam back on in this round. His journal of 1.15.0 is why. The
+        // party filled at 01:53:53 and the cycle stopped itself ("Party full -
+        // 5 on screen."); he never pressed Stop, so the round stayed open and
+        // he went off to carry it. At 01:55:41 somebody stepped out of the
+        // area, the panel read four, and the refill started the spam again in
+        // the middle of the carry - five seconds before he stopped it himself.
+        // Again at 02:06:54. His rule, 2026-12-23: «больше не добирать» -
+        // another man costs him a press of Start.
+        //
+        // The game's own refusal does NOT count as a fill: it can land on a
+        // party of three (SeeParty below), and the refill while he is still
+        // recruiting is the one case that must keep working.
+        private bool _wasFull;
+
+        // Read by the refill in SeeParty, and by the tests.
+        public bool WasFull { get { return _wasFull; } }
+
         public int Arrived;
 
         // What the party panel on screen last showed, or -1 when nothing has
@@ -179,6 +203,7 @@ namespace PoeChatMacro
             _roundStart = now;
             _roundEnd = DateTime.MinValue;
             _announced = false;
+            _wasFull = false;
             Seen = -1;
             _seenAt = DateTime.MinValue;
             FillSeconds = -1.0;
@@ -267,6 +292,12 @@ namespace PoeChatMacro
                         if (!PartyFull && !ScreenFresh(now) && Arrived >= _cfg.Slots)
                         {
                             PartyFull = true;
+                            // Counted full: the refill is done for this round.
+                            // Only here, where the tally is actually believed -
+                            // Arrived alone proves nothing while the screen is
+                            // the witness, because it only ever grows (two who
+                            // joined and left are still in it).
+                            _wasFull = true;
                             StopClock(now, acts);
                             acts.Add(new InviteAction(ActionKind.StopCycle, line.Name,
                                 "Party full - " + Arrived + " in the party."));
@@ -411,6 +442,12 @@ namespace PoeChatMacro
 
             if (count >= _cfg.Slots)
             {
+                // The party is full on the panel, which is the count he trusts:
+                // this round has been full, whatever happens to it afterwards.
+                // Outside the announcement below on purpose - the game may have
+                // called it full first, and the panel confirming it is still
+                // the moment the refill is over.
+                _wasFull = true;
                 if (!PartyFull)
                 {
                     PartyFull = true;
@@ -421,8 +458,10 @@ namespace PoeChatMacro
                 return acts;
             }
 
-            // Short again. Whether that re-opens the round is his setting.
-            if (PartyFull && _cfg.ResumeOnLeave && runOn)
+            // Short again. Whether that re-opens the round is his setting - and
+            // never once this round has been full (WasFull, above): from then
+            // on a free slot is his to fill, by pressing Start.
+            if (PartyFull && !_wasFull && _cfg.ResumeOnLeave && runOn)
             {
                 PartyFull = false;
                 // The budget follows the truth: with two of five gone, two

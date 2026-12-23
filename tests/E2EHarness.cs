@@ -417,6 +417,34 @@ namespace PoeChatMacro
             return OnUi(delegate { SetF(form, "wantedTitle", ""); });
         }
 
+        // One reading of the party panel, where the window cannot be given a
+        // panel to read: the window's OWN engine decides and the window's OWN
+        // ApplyInviteAction carries it out, under the window's engine lock,
+        // from a thread of the kind that does it live (PollPanel runs on the
+        // watcher, never on the UI). So everything the bug lives in - the
+        // engine's refill, PostResume, ResumeMacro, the sender - is the real
+        // thing; what this does NOT cover, rather than pretend to, is the
+        // grab, the row counting and the journal line PollPanel writes above
+        // the call. The seam exists for the reason ShowFrame states: nothing
+        // can put a picture in front of the window yet. The day it can, this
+        // goes through PollPanel instead.
+        public string Panel(int count)
+        {
+            MainForm f = form;
+            if (f == null || f.IsDisposed) return "the window is gone";
+            object engine = F(f, "engine");
+            if (engine == null) return "the window made no engine";
+            bool on = (bool)F(f, "runOn");
+            System.Collections.IEnumerable acts;
+            lock (F(f, "engineLock"))
+                acts = (System.Collections.IEnumerable)Call(engine, "SeeParty", count, DateTime.UtcNow, on);
+            SetF(f, "screenSeen", count);
+            int n = 0;
+            foreach (object a in acts) { Call(f, "ApplyInviteAction", a); n++; }
+            if (n > 0) Call(f, "PostInviteRefresh");
+            return "";
+        }
+
         // ================================================================ the frame feeder
 
         // A frame from POE_FRAMES as the live grab would see it, behind the
@@ -557,16 +585,31 @@ namespace PoeChatMacro
             return t == null || !t.IsAlive;
         }
 
-        // A dotted path from the window: "engine.Arrived".
+        // A dotted path from the window: "engine.Arrived". A field, or a
+        // property where there is only a property - WasFull is read-only on
+        // purpose (nothing outside the engine may set it), and a scenario has
+        // to be able to look at it all the same.
         public string Field(string path)
         {
             object o = form;
             foreach (string part in path.Split('.'))
             {
                 if (o == null) return "null";
-                o = F(o, part);
+                o = FieldOrProperty(o, part);
             }
             return o == null ? "null" : Convert.ToString(o, CultureInfo.InvariantCulture);
+        }
+
+        private static object FieldOrProperty(object o, string name)
+        {
+            for (Type t = o.GetType(); t != null; t = t.BaseType)
+            {
+                FieldInfo fi = t.GetField(name, Any);
+                if (fi != null) return fi.GetValue(o);
+                PropertyInfo pi = t.GetProperty(name, Any);
+                if (pi != null && pi.CanRead) return pi.GetValue(o, null);
+            }
+            throw new InvalidOperationException("no field or property " + name + " on " + o.GetType().Name);
         }
 
         public int MouseCount() { lock (gate) return mouse.Count; }

@@ -897,31 +897,47 @@ namespace PoeChatMacro
             TestKit.Ok(e.PartyFull, "the round stays finished");
             TestKit.Eq(e.Seen, 4, "though the count is still believed");
 
-            // With his switch on, it does restart.
+            // With his switch on it does restart - but only before the party
+            // has ever been full in this round. Once it has, the refill is
+            // over for good (PartyPanelTests, "the refill stops for good"):
+            // his rule of 2026-12-23, after it put the spam back on mid-carry.
+            // So the way in here is the game's refusal, which can call a party
+            // of three full and is the recruiting half of a round.
             InviteConfig on = new InviteConfig();
             on.Slots = 5;
             on.Voc = v;
             on.ResumeOnLeave = true;
             // The setting he actually runs: the invite counter stops nothing,
             // so the screen is the only thing that can end the round - which
-            // is what makes the second fill below meaningful.
+            // is what makes the fill below meaningful.
             on.OnlyGameFull = true;
             InviteEngine r = new InviteEngine(on,
                 delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
             r.NewRound(t0);
-            r.SeeParty(5, t0.AddSeconds(60));
-            TestKit.Ok(r.PartyFull, "it filled");
-            List<InviteAction> again = r.SeeParty(3, t0.AddSeconds(200));
+            r.SeeParty(5, t0.AddSeconds(55));
+            TestKit.Ok(r.WasFull, "five on the panel is a party counted full");
+            TestKit.Eq(Kinds(r.SeeParty(3, t0.AddSeconds(100)), ActionKind.ResumeCycle), 0,
+                "and after that nothing puts the spam back on in this round");
+
+            // He presses Start again. This round is called full by the game
+            // while only three are on the panel: nobody counted five, so a
+            // free slot is still the refill's business.
+            r.NewRound(t0.AddSeconds(310));
+            r.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(320));
+            TestKit.Ok(r.PartyFull && !r.WasFull, "the game's word is not a counted fill");
+            List<InviteAction> again = r.SeeParty(3, t0.AddSeconds(400));
             TestKit.Eq(Kinds(again, ActionKind.ResumeCycle), 1, "two leaving puts it back to work");
             TestKit.Ok(!r.PartyFull, "the party is not full any more");
             TestKit.Eq(r.InvitesSent, 3,
                 "and the invite budget follows the truth, not the old counter");
 
             // Which means two more may be invited, and the fifth ends it again.
-            r.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(210));
-            r.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(211));
+            r.Feed(ChatLog.Parse("@From A: +"), t0.AddSeconds(410));
+            r.Feed(ChatLog.Parse("@From B: +"), t0.AddSeconds(411));
             TestKit.Eq(r.InvitesSent, 5, "two more go out");
-            List<InviteAction> full2 = r.SeeParty(5, t0.AddSeconds(240));
+            List<InviteAction> full2 = r.SeeParty(5, t0.AddSeconds(440));
             TestKit.Eq(Kinds(full2, ActionKind.PartyFilled), 1, "and the party fills again");
 
             // A reading of -1 means "could not tell" and must change nothing.

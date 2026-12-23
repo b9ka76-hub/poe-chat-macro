@@ -33,6 +33,7 @@ namespace PoeChatMacro
             FourManBothZones();
             DesktopIsNotAParty();
             TheSameReadingIsNotNews();
+            TheRefillStopsOnceThePartyHasBeenFull();
             ThePollerHandsEveryReadingOver();
         }
 
@@ -814,6 +815,74 @@ namespace PoeChatMacro
             TestKit.Eq(Kinds(first, ActionKind.StopCycle), 1,
                 "the first five of a new round stops the spam");
             TestKit.Ok(e.PartyFull, "and the new round is full");
+        }
+
+        // Once the party has been full in this round, the refill is done for
+        // good. His rule, 2026-12-23, out of his own journal of 1.15.0: the
+        // panel read five at 01:53:53 and the cycle stopped itself ("Party
+        // full - 5 on screen."); he never pressed Stop, so the round stayed
+        // open and he went off to carry the party. At 01:55:41, nearly two
+        // minutes later, one of them stepped out of the area, the panel read
+        // four, and the refill put the spam back on in the middle of the carry
+        // ("resume: resume - 4 of 5 on screen.") - five seconds before he
+        // stopped it by hand. The same again at 02:06:54. The 1.14.1 runOn
+        // gate is not at fault: his run WAS on. The feature was: «больше не
+        // добирать» - another man costs him a press of Start.
+        //
+        // What a round counted full is: the panel reading the slots, or that
+        // many walking in. The game's own refusal is not - it can land on a
+        // party of three (see the suite above), and the refill while he is
+        // still recruiting is the one thing that must keep working.
+        private static void TheRefillStopsOnceThePartyHasBeenFull()
+        {
+            TestKit.Suite("Party: the refill stops for good once the party has been full");
+
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 5;
+            cfg.ResumeOnLeave = true;
+            cfg.OnlyGameFull = true;
+            Vocabulary v = cfg.Voc;
+            InviteEngine e = new InviteEngine(cfg,
+                delegate(string[] h, string t) { return Classifier.ByWords(v, h, t); });
+            DateTime t0 = new DateTime(2026, 12, 23, 1, 51, 30);
+            e.NewRound(t0);
+
+            // 01:53:53 - five on the panel: the cycle stops, the round stays open.
+            List<InviteAction> full = e.SeeParty(5, t0.AddSeconds(143), true);
+            TestKit.Eq(Kinds(full, ActionKind.StopCycle), 1, "five on screen stops the spam");
+            TestKit.Ok(e.WasFull, "and the round remembers it has been full");
+
+            // 01:55:41 - he is carrying; one of them steps out of the area.
+            List<InviteAction> left = e.SeeParty(4, t0.AddSeconds(251), true);
+            TestKit.Eq(Kinds(left, ActionKind.ResumeCycle), 0,
+                "nobody re-opens the round behind him in the middle of a carry");
+            TestKit.Eq(left.Count, 0, "and nothing else is asked for either");
+            TestKit.Ok(e.PartyFull, "the party stays full");
+
+            // However the party empties after that, it stays quiet.
+            int[] counts = { 3, 2, 1, 0, 1, 2, 3, 4 };
+            int more = 0;
+            for (int i = 0; i < counts.Length; i++)
+                more += e.SeeParty(counts[i], t0.AddSeconds(253 + i * 2), true).Count;
+            TestKit.Eq(more, 0, "nor on any reading after it");
+
+            // Start again. A fresh round forgets the fill, and the refill is
+            // back - for the recruiting half of a round, which is what it is for.
+            e.NewRound(t0.AddSeconds(600));
+            TestKit.Ok(!e.WasFull, "Start forgets it");
+            List<InviteAction> refused = e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(610));
+            TestKit.Eq(Kinds(refused, ActionKind.StopCycle), 1, "the game's refusal still stops the round");
+            TestKit.Ok(!e.WasFull, "and is not a party anybody counted full");
+            TestKit.Eq(Kinds(e.SeeParty(3, t0.AddSeconds(620), true), ActionKind.ResumeCycle), 1,
+                "so a slot coming free while he recruits still puts it back to work");
+
+            // And the fill that follows closes the refill for this round as well.
+            e.SeeParty(5, t0.AddSeconds(640), true);
+            TestKit.Ok(e.WasFull, "the fill that follows closes it again");
+            TestKit.Eq(Kinds(e.SeeParty(4, t0.AddSeconds(660), true), ActionKind.ResumeCycle), 0,
+                "and from there on the refill is done for this round");
         }
 
         // The engine half above only helps if the poller actually hands it

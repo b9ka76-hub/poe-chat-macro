@@ -46,7 +46,8 @@ namespace PoeChatMacro
                 new E2EScenario("5a. Stop lets the line in flight finish and types nothing after it; Start begins at step one", null, false, StopAndStartAgain),
                 new E2EScenario("5b. Stop with an /invite queued behind the line in flight", null, false, StopWithAnInviteQueued),
                 new E2EScenario("5c. Start pressed while the stopped line is still in flight", null, false, StartWhileTheLineIsInFlight),
-                new E2EScenario("6. an arrival forged in a player's chat is not counted, the game's own line is", null, false, ForgedArrival)
+                new E2EScenario("6. an arrival forged in a player's chat is not counted, the game's own line is", null, false, ForgedArrival),
+                new E2EScenario("7. the party filled and the cycle stopped itself: a player leaving the zone types nothing", HisRefillSettings, false, RefillAfterAFullParty)
             };
         }
 
@@ -59,6 +60,18 @@ namespace PoeChatMacro
         private static void InviteBackOn(Settings s)
         {
             s.InviteBackOn = true;           // no stencil, no social key: the click sequence cannot run
+        }
+
+        // The two switches he was running that night, with three slots instead
+        // of five to keep the round short. "Screen on" costs nothing here: the
+        // panel is never calibrated in this window, so PollPanel leaves before
+        // it grabs anything and the "panel" step is the only reading there is.
+        private static void HisRefillSettings(Settings s)
+        {
+            s.InviteSlots = 3;
+            s.InviteOnlyGameFull = true;     // invites alone never end the round: the panel does
+            s.ScreenOn = true;
+            s.ResumeOnLeave = true;          // the refill, as he had it
         }
 
         // The program's bugs these scenarios found. A "known" step names one;
@@ -295,6 +308,59 @@ namespace PoeChatMacro
             "press     btnStop",
             "stopped                                    within 4000"
         };
+
+        // ------------------------------------------------------------------ 7
+        //
+        // His journal of 1.15.0, 2026-12-23. The party filled at 01:53:53 and
+        // the cycle stopped itself ("Party full - 5 on screen."); he never
+        // pressed Stop, so the round stayed open and he went off to carry. At
+        // 01:55:41 one of them stepped out of the area, the panel read four,
+        // and the spam started again in the middle of the carry - five seconds
+        // before he stopped it by hand. The same at 02:06:54.
+        //
+        // The whole chain is the window's own: its watcher reads the whispers,
+        // its engine decides, its sender types. Only the panel reading comes
+        // from the harness, for the reason written above E2EHarness.Panel.
+        private static readonly string[] RefillAfterAFullParty =
+        {
+            "press     btnStart",
+            "typed     /trade 1 en                      within 4000",
+            "log       @From Buyer1: +",
+            "log       @From Buyer2: +",
+            "log       @From Buyer3: +",
+            "typed     /invite Buyer1                   within 4000",
+            "typed     /invite Buyer2                   within 4000",
+            "typed     /invite Buyer3                   within 4000",
+            "// the panel reads three: the cycle stops itself and the round stays open",
+            "panel     3",
+            "journal   CYCLE stop asked: Party full - 3 on screen.   within 4000",
+            "stopped                                    within 4000",
+            "field     engine.PartyFull = True",
+            "field     roundOpen = True",
+            "field     runOn = True",
+            "// he is carrying now; one of them steps out of the zone",
+            "mark",
+            "panel     2",
+            "red:      journal CYCLE resume             within 1500",
+            "nojournal CYCLE resume",
+            "quiet                                     for 1200",
+            "count     * = 0",
+            "// and it stays quiet however the party empties after that",
+            "panel     1",
+            "panel     0",
+            "nojournal CYCLE resume",
+            "quiet                                     for 1200",
+            "count     * = 0",
+            "field     engine.WasFull = True",
+            "// another man costs him a press of Start, and that is the only",
+            "// thing that brings the spam back. (His own Stop is disabled by",
+            "// then - the cycle stopped itself; that evening he used F9.)",
+            "press     btnStart",
+            "field     engine.WasFull = False",
+            "typed     /trade 1 en                      within 4000",
+            "press     btnStop",
+            "stopped                                    within 4000"
+        };
     }
 
     // ==================================================================== the scenario format
@@ -324,6 +390,7 @@ namespace PoeChatMacro
     //   grabbed within <ms>            the window copied the screen (GrabHook heard it)
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
+    //   panel <n>                      one reading of the party panel (E2EHarness.Panel)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -345,14 +412,14 @@ namespace PoeChatMacro
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
                                                    "queued", "journal", "status", "grabbed" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame" };
+                                                     "count", "last", "nojournal", "field", "check", "frame", "panel" };
 
         public bool Expects
         {
             get
             {
                 return Verb != "log" && Verb != "press" && Verb != "hold" && Verb != "release"
-                    && Verb != "mark" && Verb != "game-in-front";
+                    && Verb != "mark" && Verb != "game-in-front" && Verb != "panel";
             }
         }
 
@@ -538,6 +605,7 @@ namespace PoeChatMacro
                 case "mark": h.Mark(); return true;
                 case "press": detail = h.Press(st.Arg); return detail.Length == 0;
                 case "game-in-front": detail = h.GameInFront(); return detail.Length == 0;
+                case "panel": detail = h.Panel(int.Parse(st.Arg, CultureInfo.InvariantCulture)); return detail.Length == 0;
 
                 case "typed":
                 {

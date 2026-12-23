@@ -115,6 +115,14 @@ Small), can be moved, resized, scaled and scrolled, shows its scrollbar only und
 about the game's chat settings goes on the Widgets tab, in README and READ-ME-FIRST; answers and invites
 from the overlay do not stop the spam; the program proposes the answer text.
 
+One departure from «covers all of it», made 2026-12-23 and not to be undone silently: the window OPENS at
+x 160–701 (`OverlayChatWindow.Default`), not x 0–701. The first 160 columns of the screen are the band the
+party count is grabbed from (`MainForm.ScreenBandW` × `ScreenBandH` = 160 × 900) and his measured panel's
+rows reach y 589 inside the chat box, so a window starting at x 0 is hidden by the shield on every party
+read — it would blink twice a second — and at a wider calibration it would blind the count. Dragging it
+left is still his to do; only the default moved. The check box's bubble says so, and
+`OverlayHostTests.TheDefaultPlaceIsOutsideTheReadBands` holds it against his measured panel.
+
 ## 5. Gates
 
 | Gate | State | What was taken |
@@ -214,7 +222,7 @@ occupied party rows and the leader-notice stack, not the whole 160×900 band.
 | 4 | Queue | «очередь 3» | `engine.Queue.Count` |
 | 5 | To answer | «вопросы 1» — Await only while a question is open; at 0 Dim/Ledger | open questions (`Questions` pending; `engine.Pending`) |
 | 6 | Spam | «Работает» (Live, only while sending) / «Ждёт окно игры» / «По кнопке» / «Ожидание» (Ink) / «Пати полная» (Live) | the same sources as the redesign's rail state (worker running, game in front, manual cycle, party full) |
-| 7 | Whispers | «лички 12 за 5 мин», «последняя 40 с назад» | `ChatFeed` snapshot: inbound whispers in the last 5 min (`FeedLine.Time` is local) |
+| 7 | Whispers | «dm 12 за 5 мин», «последнее 40 с назад» — his own word for a whisper (REDESIGN.md §11) | `ChatFeed` snapshot: inbound whispers in the last 5 min (`FeedLine.Time` is local) |
 | 8 | Gateway | «шлюз отвечает» / «шлюз выключен» (Dim) / «шлюз не отвечает» (Fault) | `model == null` → off; recent `Reading.Failed` / `DecisionLog.Health` → down |
 | 9 | Today | «сегодня: групп 6, позвано 28, в среднем 3:05» — nouns from the day summary (`Journal.cs`: «Групп собрано:») | `Journal.Summarize` of today's journal (`PollDaySummary`) |
 | 10 | Last event | «зашёл <ник> 12 с назад» / «вышел <ник> 12 с назад» | needs a field set in `HearLine` for `Joined`/`Left` — not written (Program.cs is frozen for the split) |
@@ -225,8 +233,30 @@ yet; the model (items, words, roles, wrapping) is the `OverlayModel` core (§3).
 at x 0, bottom edge 8 px above the first party row — it lies inside the band `PollPanel` grabs every ~2 s
 (x 0–159, y 0–899), so the shield (or the capture exclusion) must keep it out of that grab.
 
+**One optical size on the strip (2026-12-23).** Shown the first render, the owner said the line read as
+noise: «я про верхнюю полоску цифры сильно больше букв». Measured, not guessed: at 96 dpi a `FontDigits`
+figure inks 10 px where a `FontBodyMedium` capital inks 8 — the kit paired the two faces at the same 9 pt,
+and the mono face stands a quarter taller there. `OverlayChatWindow.FaceOf` now draws the `Ledger` runs in
+`Theme.FontStripDigits` (8 pt mono): 9 px of ink, within 1 px of the letters, and the same 7 px figure
+advance as before, so no item wraps that did not wrap before and the colour law is untouched
+(«вопросы 1» stays `Await`, «Работает» stays `Live`). Pinned by OverlayHostTests "the party strip is one
+optical size", which carries its own control and fails on the old pairing by 2 px.
+
 ## 9. Open questions
 
+- **The same face mismatch is still in the main window — not touched in the strip's pass.** The strip was
+  fixed alone, by instruction. The same ink measurement, run on every mixed-face pair the program draws
+  (96 dpi, through `Kit.DrawAt`), says where else it lives. A gap of +1 px is inside the strip's new rule;
+  +2 px and up is what the owner saw:
+  | Where | Words | Digits | Gap |
+  |---|---|---|---|
+  | `Bands.cs:139,150` — the rail's «вопросы N» | `FontBodySemi` 9, cap 8 px | `FontDigitsBold` 9, 10 px | **+2** |
+  | `FeedList.cs:527` — a feed row's digits | `FontBody` 9, cap 8 px | `FontDigits` 9, 10 px | **+2** |
+  | `Kit.cs:591,606` — `ReadoutView`, "words and digits on one line", wherever it is used | `FontBodyMedium` 9, cap 8 px | `FontDigits` 9, 10 px | **+2** |
+  | `Theme.FontParty` beside `FontState` — the rail's party fraction | `FontState` 10.5, cap 10 px | `FontParty` 12, 13 px | **+3** (may be deliberate: it is the rail's display number) |
+  | `Bands.cs:179` — the rail's second row | `FontSmall` 8, cap 8 px | `FontDigitsSmall` 8, 9 px | +1 (already inside the rule) |
+  Ask him before changing any of these: the rail is the thing he looks at all day, and the party fraction's
+  size may be the one place a size difference is the point.
 - Party-full refusal: its real log shape is unconfirmed (never seen in 7.5 months). The distrust note in the
   journal will show it the first time it appears.
 - G3 decision table (10 rows) to be shown to the owner after the redesign's KIT lands.
