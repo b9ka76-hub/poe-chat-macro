@@ -775,11 +775,7 @@ namespace PoeChatMacro
             window.FormClosed += delegate { Hide(); };
             // A drag of the list moves its OFFSET from the anchor, never the window: the rows have
             // to stay beside their members, which is the whole point of anchoring them.
-            window.BlockDragged = delegate(int dx, int dy)
-            {
-                PayOffset = new Point(PayOffset.X + dx, PayOffset.Y + dy);
-                Refresh();
-            };
+            window.BlockDragged = delegate(int dx, int dy) { DragBlock(dx, dy); };
             window.BlockDropped = delegate
             {
                 Action<Point> saved = PayOffsetChanged;
@@ -813,20 +809,62 @@ namespace PoeChatMacro
         {
             if (window == null) return;
             OverlayState s = read();
+            lastPay = s.Pay;
             window.SetStrip(OverlayModel.Items(s.Facts, s.Checks ?? StripChecks.Default));
             window.SetPay(BuildPay(s.Pay, DateTime.UtcNow));
             OverlayShield live = Shield;
             if (live != null && window.IsHandleCreated) live.Update(window.Handle, window.Bounds);
         }
 
+        // The list as it was last read. A drag moves it with THIS, and reads nothing: ReadOverlay
+        // takes engineLock on the UI thread, and a drag is one mouse-move event after another while
+        // the round is typing - the whole world re-read per pixel.
+        private PayView lastPay;
+
+        /// <summary>The list dragged by (dx, dy): the OFFSET moves, never the window and never the
+        /// spacing. A step that would put the block over something the program READS off the screen
+        /// is refused - the party rows, the notice stack - which is the test a window move goes
+        /// through and a drag of the list never did: it comes through OnMouseMove, not WM_MOVING, so
+        /// nothing ever asked. Dragged 9 px left of the old anchor the block sat in the party-count
+        /// band and 68 px left it covered the portraits, with the program still reading both.</summary>
+        internal void DragBlock(int dx, int dy)
+        {
+            if (window == null) return;
+            Point want = new Point(PayOffset.X + dx, PayOffset.Y + dy);
+            PayBlock block = BuildPay(lastPay, DateTime.UtcNow, want);
+            if (block.Anchored && !PlaceAllowed(block.Rect)) return;
+            PayOffset = want;
+            window.SetPay(block);
+            OverlayShield live = Shield;
+            if (live != null && window.IsHandleCreated) live.Update(window.Handle, window.Bounds);
+        }
+
+        // A ban test that throws bans nothing: the owner must still be able to move his list.
+        private bool PlaceAllowed(Rectangle r)
+        {
+            Func<Rectangle, bool> ask = Allowed;
+            if (ask == null) return true;
+            try { return ask(r); }
+            catch (Exception ex)
+            {
+                Say("overlay ban: " + ex.GetType().Name + ": " + ex.Message);
+                return true;
+            }
+        }
+
         // The list, measured with the font it is painted in and kept clear of the game's chat box.
         internal PayBlock BuildPay(PayView view, DateTime now)
+        {
+            return BuildPay(view, now, PayOffset);
+        }
+
+        internal PayBlock BuildPay(PayView view, DateTime now, Point offset)
         {
             Rectangle screen = ScreenNow();
             int floor = Placement.ChatBox(screen.Width, screen.Height).Top;
             try
             {
-                return PayList.Build(view, now, MeasurePay, PayOffset.X, PayOffset.Y,
+                return PayList.Build(view, now, MeasurePay, offset.X, offset.Y,
                                      screen.Width, screen.Height, floor);
             }
             catch (Exception ex)
@@ -949,8 +987,9 @@ namespace PoeChatMacro
         }
 
         // The two places a window of ours would blind the program: the party rows it counts and the
-        // leader-notice stack it reads. Called from the window's own drag, so the panel shape is
-        // read through PanelNow() under its lock, like every other reader of it.
+        // leader-notice stack it reads. Called from the window's own drag AND from a drag of the
+        // player list inside it, so the panel shape is read through PanelNow() under its lock, like
+        // every other reader of it.
         private bool OverlayPlaceAllowed(Rectangle r)
         {
             var banned = new List<Rectangle>();
@@ -1007,14 +1046,27 @@ namespace PoeChatMacro
             {
                 if (payLedger == null) return;
                 payLedger = joined ? payLedger.WithJoined(name, at) : payLedger.WithLeft(name, at);
+                // The game has just said who came or went, so the last reading of the panel is out of
+                // date - and the COUNT alone would not notice: one man leaves and another walks in
+                // between two polls, the count is the same, and the leaver's row stays anchored
+                // beside the newcomer's portrait. Dropped, the list says "порядок пати не прочитан"
+                // until PollPanel has read it again, which is the one thing it may say when it does
+                // not know, and PayOrderStale is what asks for that reading.
+                payOrder = null;
             }
         }
 
+        /// <summary>The panel's order is not known: never read, or dropped by a join or a leave.</summary>
+        private bool PayOrderStale()
+        {
+            lock (payLock) { return payOrder == null; }
+        }
+
         // The order the rows are anchored in is the GAME'S, not the order they were invited in: a
-        // leave and a re-join shuffle the panel and not the log. Read off the panel, and only when
-        // the party count has changed - that grab covers the name boxes the list sits beside, so the
-        // shield hides the window for its length. Once per join or leave is a blink he will not see;
-        // every two seconds would be a window that flickers.
+        // leave and a re-join shuffle the panel and not the log. Read off the panel when the count
+        // changes and when a join or a leave has dropped the last reading - that grab covers the name
+        // boxes the list sits beside, so the shield hides the window for its length. Once per join or
+        // leave is a blink he will not see; every two seconds would be a window that flickers.
         private void PayReadOrder(DateTime now)
         {
             ScreenEyes live = screenEyes;
@@ -1048,9 +1100,19 @@ namespace PoeChatMacro
             v.Rows = PayRowViews(led);
             if (order != null && (order.Seen == RowsSeen.Rows || order.Seen == RowsSeen.None))
             {
+                // The name AND the slot it was read at. PartyRows returns the member rows only, so a
+                // slot it could not call a member is missing from this list while the rows under it
+                // keep their own slot numbers: seating by position would put every one of them beside
+                // the portrait above its own.
                 string[] names = new string[order.Rows.Length];
-                for (int i = 0; i < names.Length; i++) names[i] = order.Rows[i].Name;
+                int[] slots = new int[order.Rows.Length];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    names[i] = order.Rows[i].Name;
+                    slots[i] = order.Rows[i].Slot;
+                }
                 v.Order = names;
+                v.OrderSlots = slots;
                 v.OrderWhy = "";
             }
             else

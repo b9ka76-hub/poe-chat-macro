@@ -82,6 +82,13 @@ namespace PoeChatMacro
             Run("Overlay: the player list is in the ONE window", TheListIsInTheOneWindow);
             Run("Overlay: an uncalibrated list stays in the feed's window", TheNoticeStaysInTheFeed);
             Run("Overlay: the list's offset round-trips", TheListOffsetRoundTrips);
+            Run("Overlay: the list is seated by the slot it was read at", TheListIsSeatedBySlot);
+            Run("Overlay: a same-count swap drops the panel's order", ASameCountSwapDropsTheOrder);
+            Run("Overlay: one refresh a tick, off the rail's clock", OneRefreshATick);
+            Run("Overlay: a dragged list stops at the bands the program reads",
+                ADraggedListStopsAtTheBannedBands);
+            Run("Overlay: a drag moves and repaints, and reads nothing", ADragReadsNothing);
+            Run("Overlay: the tick draws a tick", TheTickDrawsATick);
             return TestKit.Fails;
         }
 
@@ -244,6 +251,244 @@ namespace PoeChatMacro
                     "an old profile has the list at the anchor");
             }
             finally { f.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ the list and the panel
+        //
+        // These four drive the form itself: the ledger, the panel's own reading and the one window,
+        // because the bugs they hold live in the WIRING between them and not in any of the three.
+
+        private static PanelShape HisPanel()
+        {
+            PanelShape p = new PanelShape();
+            p.Y0 = 204; p.Pitch = 70; p.X0 = 0; p.X1 = 120; p.Edge = 2300;
+            return p;
+        }
+
+        private static PartyRow Read(string name, int slot)
+        {
+            PartyRow r = new PartyRow();
+            r.Slot = slot;
+            r.Name = name;
+            r.Member = true;
+            r.Framed = true;
+            r.Note = "";
+            return r;
+        }
+
+        private static RowsReading Reading(DateTime at, params PartyRow[] rows)
+        {
+            RowsReading r = new RowsReading();
+            r.Seen = rows.Length > 0 ? RowsSeen.Rows : RowsSeen.None;
+            r.Rows = rows;
+            r.Members = rows.Length;
+            r.AllNamed = true;
+            r.At = at;
+            return r;
+        }
+
+        // A round with everybody invited and arrived, so the list has rows to put somewhere.
+        private static void Round(MainForm f, DateTime at, params string[] names)
+        {
+            Call(f, "PayNewRound", at);
+            foreach (string name in names)
+            {
+                Call(f, "PayInvited", name, at);
+                Call(f, "PaySeen", name, true, at);
+            }
+        }
+
+        // PartyRows returns the MEMBER rows only and drops the slots it could not call a member, so
+        // "the second name" and "the second portrait" stop being the same thing the moment one slot
+        // does not read. The form used to hand the list names[i] and the list seated name i at slot
+        // i: one missed slot in the middle moved every row below it one portrait up, silently.
+        private static void TheListIsSeatedBySlot()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                DateTime at = new DateTime(2026, 12, 23, 22, 0, 0);
+                Call(f, "SetPanel", HisPanel());
+                Round(f, at, "Testy_One", "Testy_Three");
+                SetF(f, "payOrder", Reading(at, Read("Testy_One", 0), Read("Testy_Three", 2)));
+
+                PayView v = (PayView)Call(f, "ReadPay", new StripFacts());
+                TestKit.Eq(v.Order.Length, 2, "the reading found two members");
+                TestKit.Ok(v.OrderSlots != null, "and the view carries the slot each was read at");
+                if (v.OrderSlots == null) return;
+                TestKit.Eq(v.OrderSlots[0], 0, "the first at the first slot");
+                TestKit.Eq(v.OrderSlots[1], 2, "the second at the THIRD: slot 1 did not read");
+
+                PayBlock b = PayList.Build(v, at, delegate(string s) { return s.Length * 7; },
+                                           0, 0, 1920, 1080, 0);
+                int topOf = -1, lowOf = -1;
+                foreach (PayBlockLine l in b.Lines)
+                {
+                    if (l.Slot == 0) topOf = l.Rect.Top;
+                    if (l.Slot == 2) lowOf = l.Rect.Top;
+                    TestKit.Ok(l.Slot != 1, "no line claims the slot nobody read: \"" + l.Text + "\"");
+                }
+                TestKit.Eq(topOf, 204 + 35 - PayList.RowH / 2, "row 1 is beside the first portrait");
+                TestKit.Eq(lowOf, 204 + 70 * 2 + 35 - PayList.RowH / 2,
+                    "and the other man is beside HIS portrait, two rows down - not one");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // One member leaves and another walks in between two polls of the screen: the COUNT is
+        // identical, so the form never re-read the panel and the leaver's row stayed anchored beside
+        // the newcomer's portrait. The reading is dropped by the chat line itself now, and until the
+        // next one the list says it does not know the order rather than anchoring by a stale one.
+        private static void ASameCountSwapDropsTheOrder()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                DateTime at = new DateTime(2026, 12, 23, 22, 0, 0);
+                Call(f, "SetPanel", HisPanel());
+                Round(f, at, "Testy_One", "Testy_Two", "Testy_Three");
+                SetF(f, "payOrder", Reading(at, Read("Testy_One", 0), Read("Testy_Two", 1),
+                                                Read("Testy_Three", 2)));
+                TestKit.Ok(F(f, "payOrder") != null, "the panel's order is known to start with");
+                TestKit.Eq(Call(f, "PayOrderStale"), false, "so nothing is asking for a reading");
+
+                // The swap: three in the party before, three after.
+                Call(f, "PaySeen", "Testy_Two", false, at.AddSeconds(1));
+                Call(f, "PayInvited", "Testy_Four", at.AddSeconds(1));
+                Call(f, "PaySeen", "Testy_Four", true, at.AddSeconds(2));
+
+                TestKit.Eq(F(f, "payOrder"), null,
+                    "a join or a leave drops the reading it has just made stale");
+                TestKit.Eq(Call(f, "PayOrderStale"), true,
+                    "so the next poll reads the panel again, though the count never changed");
+
+                PayView v = (PayView)Call(f, "ReadPay", new StripFacts());
+                TestKit.Eq(v.Order, null, "and until it has, the view carries no order at all");
+                PayBlock b = PayList.Build(v, at, delegate(string s) { return s.Length * 7; },
+                                           0, 0, 1920, 1080, 0);
+                string said = "";
+                foreach (PayBlockLine l in b.Lines) said += l.Text + "|";
+                TestKit.Ok(said.Contains(PayList.OrderUnread),
+                    "which the list SAYS instead of anchoring by the stale one   [" + said + "]");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // The overlay rode TWO half-second timers - the rail's, which always runs, and the clock's,
+        // which runs during a Start cycle - so while a round was going it read the engine twice a
+        // tick, under engineLock, for one repaint. The rail's is the one that is kept: the collection
+        // happens after the round is stopped, when the clock timer does not run at all.
+        private static void OneRefreshATick()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                int[] reads = new int[1];
+                OverlayHost mine = new OverlayHost((ChatFeed)F(f, "feed"), null,
+                    delegate() { reads[0]++; return Blank(); }, null);
+                SetF(f, "overlay", mine);
+                f.SetOverlayOn(true);
+                TestKit.Ok(mine.Open, "the overlay is open");
+
+                System.Windows.Forms.Timer clock = (System.Windows.Forms.Timer)F(f, "clockTimer");
+                System.Windows.Forms.Timer rail = (System.Windows.Forms.Timer)F(f, "railTimer");
+                TestKit.Ok(clock != null && rail != null, "both half-second timers exist");
+                TestKit.Eq(clock.Interval, rail.Interval, "and they tick at the same rate");
+
+                reads[0] = 0;
+                Call(clock, "OnTick", EventArgs.Empty);
+                TestKit.Eq(reads[0], 0, "the Start cycle's clock does not refresh the overlay");
+
+                Call(rail, "OnTick", EventArgs.Empty);
+                TestKit.Eq(reads[0], 1, "the rail's clock refreshes it exactly once");
+
+                // Both of them together is what a Start cycle really looks like: still one read.
+                reads[0] = 0;
+                Call(clock, "OnTick", EventArgs.Empty);
+                Call(rail, "OnTick", EventArgs.Empty);
+                TestKit.Eq(reads[0], 1, "and during a Start cycle, when both tick, it is still one");
+
+                f.SetOverlayOn(false);
+            }
+            finally { f.Dispose(); }
+        }
+
+        // A drag of the list goes through OnMouseMove, never WM_MOVING, so the ban that keeps a
+        // WINDOW off what the program reads was never asked about it: dragged left, the block covered
+        // the very portraits the program counts.
+        private static void ADraggedListStopsAtTheBannedBands()
+        {
+            Func<Rectangle> was = OverlayHost.ScreenNow;
+            OverlayHost.ScreenNow = delegate { return new Rectangle(0, 0, 1920, 1080); };
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                DateTime at = new DateTime(2026, 12, 23, 22, 0, 0);
+                Call(f, "SetPanel", HisPanel());
+                Round(f, at, "Testy_One");
+                SetF(f, "payOrder", Reading(at, Read("Testy_One", 0)));
+
+                f.SetOverlayOn(true);
+                OverlayHost host = (OverlayHost)F(f, "overlay");
+                OverlayChatWindow w = host.Window;
+                host.Refresh();
+                TestKit.Ok(w.Pay.Anchored, "the list is anchored beside his party panel");
+                TestKit.Ok(host.Allowed != null, "and the host knows which places are banned");
+
+                Rectangle home = w.BlockScreen;
+                Rectangle rows = Placement.PartyRows(HisPanel(), Settings.DefaultSlots);
+                TestKit.Eq(home.IntersectsWith(rows), false, "where it starts it is clear of them");
+
+                // Far enough left to lie over the portraits - the step is refused outright.
+                host.DragBlock(-(home.Left - rows.Left - 4), 0);
+                TestKit.Eq(host.PayOffset, Point.Empty, "a drag onto the portraits moves nothing");
+                TestKit.Eq(w.BlockScreen, home, "and the block has not moved");
+
+                // Somewhere allowed: it goes, and the rows keep the game's own pitch.
+                host.DragBlock(60, -20);
+                TestKit.Eq(host.PayOffset, new Point(60, -20), "a drag to a place that is allowed goes");
+                TestKit.Eq(w.BlockScreen.Left, home.Left + 60, "and the block went with it");
+                TestKit.Eq(w.BlockScreen.Top, home.Top - 20, "in both directions");
+                TestKit.Eq(w.BlockScreen.IntersectsWith(rows), false, "still clear of the portraits");
+
+                f.SetOverlayOn(false);
+            }
+            finally { f.Dispose(); OverlayHost.ScreenNow = was; }
+        }
+
+        // And a drag reads NOTHING: Refresh asks the form for the whole world (ReadOverlay takes
+        // engineLock on the UI thread) and a drag is one mouse-move event per pixel, while the round
+        // is typing. The block is rebuilt from the list as it was last read, and repainted.
+        private static void ADragReadsNothing()
+        {
+            Func<Rectangle> was = OverlayHost.ScreenNow;
+            OverlayHost.ScreenNow = delegate { return new Rectangle(0, 0, 1920, 1080); };
+            ChatFeed feed = new ChatFeed(10, null);
+            StateBox box = new StateBox();
+            box.S = Blank();
+            box.S.Pay = HisList(70);
+            int[] reads = new int[1];
+            OverlayHost host = new OverlayHost(feed, null,
+                delegate() { reads[0]++; return box.S; }, null);
+            try
+            {
+                host.Show(OverlayChatWindow.Default());
+                OverlayChatWindow w = host.Window;
+                Rectangle home = w.BlockScreen;
+                TestKit.Ok(w.Pay.Anchored && !home.IsEmpty, "the list is anchored");
+
+                reads[0] = 0;
+                for (int i = 0; i < 12; i++) host.DragBlock(1, 0);
+                TestKit.Eq(reads[0], 0, "twelve mouse-moves read the world not once");
+                TestKit.Eq(host.PayOffset, new Point(12, 0), "and the list moved every one of them");
+                TestKit.Eq(w.BlockScreen.Left, home.Left + 12, "the block with it");
+                TestKit.Eq(w.Pay.Lines[2].Rect.Top - w.Pay.Lines[1].Rect.Top, 70,
+                    "at the game's own pitch, which a drag never touches");
+
+                host.Refresh();
+                TestKit.Eq(reads[0], 1, "the half-second refresh is what reads it");
+            }
+            finally { host.Dispose(); OverlayHost.ScreenNow = was; }
         }
 
         // ------------------------------------------------------------------ the switch
@@ -589,6 +834,80 @@ namespace PoeChatMacro
                     }
             }
             return bottom < 0 ? 0 : bottom - top + 1;
+        }
+
+        // How much ink each row of a mark has, top to bottom of its own ink box - drawn through
+        // Kit.DrawAt, the one the list is painted with, so this measures the shipped pipeline.
+        private static int[] InkRows(string s, Font f)
+        {
+            const int W = 60, H = 40, Base = 28;
+            var rows = new List<int>();
+            using (Bitmap bmp = new Bitmap(W, H))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Black);
+                    Kit.DrawAt(g, s, f, Color.White, 6, Base);
+                }
+                for (int y = 0; y < H; y++)
+                {
+                    int ink = 0;
+                    for (int x = 0; x < W; x++)
+                    {
+                        Color c = bmp.GetPixel(x, y);
+                        // ClearType colours the edges; anything off pure black is ink.
+                        if (c.R > 40 || c.G > 40 || c.B > 40) ink++;
+                    }
+                    rows.Add(ink);
+                }
+            }
+            while (rows.Count > 0 && rows[0] == 0) rows.RemoveAt(0);
+            while (rows.Count > 0 && rows[rows.Count - 1] == 0) rows.RemoveAt(rows.Count - 1);
+            return rows.ToArray();
+        }
+
+        // A tick's two strokes MEET at a point: its bottom row carries a fraction of the ink its
+        // widest row does. A square root lands on a flat stem and carries a third of it or more.
+        private static double TipShare(string mark, Font f)
+        {
+            int[] rows = InkRows(mark, f);
+            if (rows.Length == 0) return 1.0;
+            int widest = 0;
+            foreach (int ink in rows) if (ink > widest) widest = ink;
+            return widest == 0 ? 1.0 : (double)rows[rows.Length - 1] / widest;
+        }
+
+        // «✓ 4/4» came back from the render as a SQUARE ROOT, and the tick is the one glyph in the
+        // list that has to be unmistakable. Probed, not guessed (2026-12-23): the face the list is
+        // painted in is IBM Plex Sans SemiBold and it HAS U+2713 ✓ (GetGlyphIndices: glyph 941) -
+        // nothing was missing - but it draws it with a near-vertical stroke on a flat foot, all but
+        // identical to its own U+221A √ (glyph 184). U+2714 ✔ is in neither Plex nor Segoe UI, so GDI
+        // font-linking draws it from Segoe UI Symbol, and that one is a tick: a long diagonal ending
+        // in a point. Both the old mark and the radical are measured here as the controls, so this
+        // says something about the SHAPE and not about the name of a codepoint.
+        private static void TheTickDrawsATick()
+        {
+            Font face = Theme.FontStripDigits;          // what PaintBlock draws every row in
+            TestKit.Ok(PayPanelModel.StateText(new PayRowView("Testy_One", 4, 4, PayState.Paid))
+                           .StartsWith(PayPanelModel.Tick, StringComparison.Ordinal),
+                "the paid row really is marked with PayPanelModel.Tick");
+
+            double tick = TipShare(PayPanelModel.Tick, face);
+            double was = TipShare("\u2713", face);       // what the first render shipped
+            double root = TipShare("\u221A", face);      // what it looked like
+            string got = "tick " + tick.ToString("0.00") + ", old ✓ " + was.ToString("0.00")
+                       + ", √ " + root.ToString("0.00") + " (bottom row / widest row)";
+
+            TestKit.Check(tick <= 0.30, "the list's tick ends in a point, as a tick does: " + got,
+                tick <= 0.30 ? "" : "FLAT FOOT");
+            // The control, twice: the rule has to be able to fail, and it fails on exactly the two
+            // shapes the owner could not tell apart.
+            TestKit.Check(was > 0.30, "and the mark it used to use does NOT: " + got,
+                was > 0.30 ? "" : "the control passed - this test proves nothing");
+            TestKit.Check(root > 0.30, "nor does the square root it read as: " + got,
+                root > 0.30 ? "" : "the control passed - this test proves nothing");
+            TestKit.Ok(InkRows(PayPanelModel.Tick, face).Length > 0,
+                "and the face draws it at all - a mark nobody's font has is a box");
         }
 
         private static string DigitsOf(string s)

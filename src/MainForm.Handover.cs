@@ -834,11 +834,15 @@ namespace PoeChatMacro
             partyPinned.Add(inpRunnerChar);
             y = Kit.Bottom(inpRunnerChar) + Kit.Gap8;
 
-            Kit.Caption(s, "Say in party chat", 0, y);
-            inpHandoverSay = Kit.Input(s, right - RunnerFieldW, y, RunnerFieldW, null);
+            // The one field here that is a SENTENCE and not a nick, so it gets a row of its own under its
+            // caption and keeps the whole of its default in view (SayFieldW says what was measured). It is
+            // not in partyPinned: it starts at the section's left edge and ends where the scroll bar begins,
+            // so there is nothing for PinPartyRight to step left of.
+            Control saysWhat = Kit.Caption(s, "Say in party chat", 0, y);
+            y = Kit.Bottom(saysWhat) + Kit.Gap4;
+            inpHandoverSay = Kit.Input(s, 0, y, SayFieldW, null);
             inpHandoverSay.Text = handoverSay == null ? HandoverSayDefault : handoverSay;
             inpHandoverSay.Inner.TextChanged += delegate { handoverSay = inpHandoverSay.Text; };
-            partyPinned.Add(inpHandoverSay);
             y = Kit.Bottom(inpHandoverSay) + Kit.Gap8;
 
             chkAutoNextRound = Kit.Check(s, "Start the next round after leaving", 0, y);

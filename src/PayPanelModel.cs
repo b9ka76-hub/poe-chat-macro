@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Globalization;
 
 namespace PoeChatMacro
@@ -55,8 +53,16 @@ namespace PoeChatMacro
         public const string OfWord = "из";
         public const string WhisperFailed = "шёпот не дошёл";
         public const string Dot = " · ";
-        public const int NameGap = 4;       // between the name column and the price
-        public const int PriceGap = 3;      // between the price and the state
+
+        // The mark for "he has paid", MEASURED and not chosen by eye (2026-12-23). The list is
+        // painted in Theme.FontStripDigits, which is IBM Plex Sans SemiBold, and that face HAS
+        // U+2713 ✓ (glyph 941): this was never a missing glyph. It draws it with a near-vertical long
+        // stroke all but identical to its own U+221A √ (glyph 184), which is exactly what the first
+        // render looked like - «✓ 4/4» read as a square root. U+2714 ✔ is not in Plex at all, so GDI
+        // font-linking draws it, and THAT glyph is a tick: a long diagonal ending in a point, the
+        // same way the ☐ and ✗ below already come from the linked face and read right.
+        // OverlayHostTests.TheTickDrawsATick holds it, with the old mark and the radical as controls.
+        public const string Tick = "✔";
 
         // "Набор · 3 из 5" while recruiting, "Сбор оплаты · круг 1 из 3" during
         // collection, plus the two things stage 1 has to admit to: trades it
@@ -101,8 +107,8 @@ namespace PoeChatMacro
                 case PayState.Queued: return "☐ в очереди";
                 case PayState.RequestSent: return "… запрос отправлен";
                 case PayState.TradeOpen: return "… трейд открыт";
-                case PayState.Paid: return "✓ " + N(row.Paid) + "/" + N(row.Price);
-                case PayState.Traded: return "✓ трейд";
+                case PayState.Paid: return Tick + " " + N(row.Paid) + "/" + N(row.Price);
+                case PayState.Traded: return Tick + " трейд";
                 case PayState.Underpaid: return N(row.Paid) + "/" + N(row.Price) + " недоплатил";
                 case PayState.NoAnswer: return "✗ нет ответа";
                 case PayState.LeftArea: return "✗ ушёл из зоны";
@@ -166,44 +172,11 @@ namespace PoeChatMacro
             return N(total / 60) + ":" + (total % 60).ToString("00", CultureInfo.InvariantCulture);
         }
 
-        // One line: a leading space, then the three columns, padded to the
-        // widths the caller measured over the whole panel.
-        public static string Row(PayRowView row, int nameWidth, int priceWidth)
-        {
-            if (nameWidth < 0) throw new ArgumentOutOfRangeException("nameWidth");
-            if (priceWidth < 0) throw new ArgumentOutOfRangeException("priceWidth");
-            return " " + row.Name.PadRight(nameWidth) + new string(' ', NameGap)
-                 + PriceText(row).PadRight(priceWidth) + new string(' ', PriceGap)
-                 + StateText(row);
-        }
-
-        // Every row, aligned on the widest name and the widest price.
-        public static ReadOnlyCollection<string> Rows(IList<PayRowView> rows)
-        {
-            if (rows == null) throw new ArgumentNullException("rows");
-            int nameWidth = 0, priceWidth = 0;
-            for (int i = 0; i < rows.Count; i++)
-            {
-                if (rows[i].Name.Length > nameWidth) nameWidth = rows[i].Name.Length;
-                int p = PriceText(rows[i]).Length;
-                if (p > priceWidth) priceWidth = p;
-            }
-            List<string> lines = new List<string>(rows.Count);
-            for (int i = 0; i < rows.Count; i++) lines.Add(Row(rows[i], nameWidth, priceWidth));
-            return new ReadOnlyCollection<string>(lines);
-        }
-
-        // The whole panel: the head line, then the rows in the order given.
-        public static ReadOnlyCollection<string> Panel(PayPhase phase, int inParty, int target,
-                                                       int round, int rounds, int unattributed,
-                                                       bool whisperFailed, IList<PayRowView> rows)
-        {
-            if (rows == null) throw new ArgumentNullException("rows");
-            List<string> lines = new List<string>(rows.Count + 1);
-            lines.Add(Head(phase, inParty, target, round, rounds, unattributed, whisperFailed));
-            lines.AddRange(Rows(rows));
-            return new ReadOnlyCollection<string>(lines);
-        }
+        // There was a Panel / Rows / Row table renderer here - the payment panel's own window, padded
+        // into three columns. The owner asked for ONE overlay and the window went; the lines that are
+        // left are anchored beside the game's own party panel (PayList.cs), where a padded column
+        // would be a column of spaces over his game. It was dead in src\ and alive only in its own
+        // tests, so it is gone.
 
         // Digits never follow the machine's locale: the panel is read beside the
         // game's own numbers.

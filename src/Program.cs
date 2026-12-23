@@ -878,13 +878,14 @@ namespace PoeChatMacro
 
             clockTimer = new System.Windows.Forms.Timer();
             clockTimer.Interval = 500;   // half a second, so a whole second never looks skipped
-            // The overlay's party strip lives on the same half-second clock as the rail: one tick,
-            // one reading of the engine, two windows that never disagree.
+            // The overlay is NOT refreshed here. It rides the rail's own half-second timer
+            // (CreateRailTimer), which runs whether or not a round is going - and during a Start
+            // cycle both timers run, so refreshing on each one read the engine twice a tick, under
+            // engineLock, for one repaint.
             clockTimer.Tick += delegate
             {
                 RefreshDecisionPane();
                 TgPushRound(false);
-                if (overlay != null) overlay.Refresh();
             };
             CreateRailTimer();
             if (DebugStartCollapsed()) { uiLocked = true; ApplyCollapse(); }

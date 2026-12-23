@@ -1077,8 +1077,13 @@ namespace PoeChatMacro
             bool same = count == screenSeen;
             screenSeen = count;
             // The player list anchors its rows in the GAME'S party order, so the panel's own names
-            // are read when - and only when - the count has changed.
-            if (!same && overlayOn) PayReadOrder(now);
+            // are read when the count has changed - and when a join or a leave has dropped the last
+            // reading (PaySeen). The count alone is not enough: one man leaves and another walks in
+            // between two of these polls, the count is identical, and without this the leaver's row
+            // would stay anchored beside the newcomer's portrait. Once per change is a blink he will
+            // not see; every two seconds would be a window that flickers, and PayOrderStale goes
+            // false again on the very next reading, so this cannot become that.
+            if (overlayOn && (!same || PayOrderStale())) PayReadOrder(now);
             // K#9: a handover he cancelled may only arm again after a fill this program WATCHED. This is the
             // reading that says the party is short again - without it a Start over a party that is still
             // full would re-arm and hand over at once, which is not what cancelling meant.

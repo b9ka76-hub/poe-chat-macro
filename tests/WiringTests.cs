@@ -2763,6 +2763,38 @@ namespace PoeChatMacro
                 ShadButton settingsSave = TestKit.ButtonUnder(TestKit.ShellPage(f, "Settings"), "Save");
                 TestKit.Eq(settingsSave == null ? "on no page" : TestKit.WhereIs(f, settingsSave), "Settings",
                     "Settings has a \"Save\" button of its own, on the page and not inside one section");
+
+                // A field has to show what is IN it. "Say in party chat" carries a whole sentence -
+                // its own default - and at 144 px it showed "%лидер пати теперь {г" and stopped: he
+                // cannot check a line he cannot read. Measured against the box's own face and its own
+                // 8 px insets, so a longer default moves this test and not just the look.
+                ShadInput say = (ShadInput)F(f, "inpHandoverSay");
+                TestKit.Ok(say != null, "the party-line field exists");
+                if (say != null)
+                {
+                    int ink = Kit.TextW(MainForm.HandoverSayDefault, say.Inner.Font);
+                    int room = say.Width - 16;
+                    TestKit.Check(ink <= room, "the party-line field shows its whole default: "
+                        + ink + " px of text in " + room + " px of box (field " + say.Width + ")",
+                        ink <= room ? "" : "CUT: " + Kit.Fit(MainForm.HandoverSayDefault, say.Inner.Font, room));
+                    TestKit.Eq(say.Text, MainForm.HandoverSayDefault, "and that default is what is in it");
+                    Control caption = null;
+                    foreach (Control c in say.Parent.Controls)
+                    {
+                        Label l = c as Label;
+                        if (l != null && l.Text == "Say in party chat") caption = l;
+                    }
+                    TestKit.Ok(caption != null, "its caption is on the same panel");
+                    if (caption != null)
+                    {
+                        // A sentence that wide has no room on the caption's own row, so it has a row
+                        // of its own UNDER it - and the two may not lie on top of each other.
+                        TestKit.Ok(caption.Bottom <= say.Top, "the caption sits above the field (caption "
+                            + caption.Top + ".." + caption.Bottom + ", field from " + say.Top + ")");
+                        TestKit.Ok(!caption.Bounds.IntersectsWith(say.Bounds),
+                            "and nothing of one is over the other");
+                    }
+                }
             }
             finally { f.Dispose(); }
         }

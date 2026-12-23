@@ -234,8 +234,28 @@ namespace PcmOverlayShot
                               + ", the list is painted " + inked
                               + ", the window region is kind " + kind + " (3 = two parts with a gap)");
 
+            // ---- the closeup: the list BESIDE the game's own name column ---------------------
+            //
+            // The shot above is the window alone, and the window alone cannot show the thing that was
+            // wrong with it: at its old anchor (x 168) the block lay over the names the game draws
+            // from x 96 to x 424, which an anchored row deliberately does not repeat - the first
+            // render cut "Demo_Buyer_One" to "Demo_Buy". So this one draws a STAND-IN of the party
+            // panel underneath, at PartyRows' own measured geometry, and the window over it. The names
+            // in it are invented: a real frame carries real players' names and never goes in a render.
+            string closeup = SaveCloseup(w, "overlay-list-closeup.png",
+                                         new Rectangle[] { w.FeedBox, w.BlockBox });
+            Console.WriteLine("closeup          : " + closeup + "   list starts at x " + block.Left
+                              + ", the game's name box ends at x "
+                              + (PartyRows.NameX + PartyRows.NameBandW - 1));
+            bool clear = block.Left >= PartyRows.GrabX0 + PartyRows.GrabW;
+
             host.Dispose();
 
+            if (!clear)
+            {
+                Console.WriteLine("REFUSED: the list still reaches into the band the names are read from");
+                return 6;
+            }
             if (kind != 3)
             {
                 Console.WriteLine("REFUSED: the window is not clipped to its two parts - region kind " + kind);
@@ -368,6 +388,64 @@ namespace PcmOverlayShot
                 }
                 bmp.Save(path, ImageFormat.Png);
                 Console.WriteLine("wrote            : " + path + "   " + f.Width + "x" + f.Height);
+            }
+            return path;
+        }
+
+        // Invented names at the party panel's own measured places (PartyRows: portraits x 0..88 with
+        // a 65 px frame at SlotTop, the name box from x 96 and 330 px wide), with the window's two
+        // parts printed over them where the window really is. Everything here is a stand-in drawn by
+        // this tool - there is no game, no frame and no real player in it.
+        private static string SaveCloseup(OverlayChatWindow w, string name, Rectangle[] keep)
+        {
+            string[] who = { "Demo_Buyer_One", "Demo_Buyer_Two", "Demo_Buyer_Three", "Demo_Buyer_Four" };
+            Rectangle win = w.Bounds;
+            int cw = win.Right + 16, ch = win.Bottom + 16;
+            string path = Path.Combine(outDir, name);
+            using (Bitmap bmp = new Bitmap(cw, ch))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    using (SolidBrush ground = new SolidBrush(Color.FromArgb(255, 24, 22, 20)))
+                        g.FillRectangle(ground, 0, 0, cw, ch);
+                    Kit.DrawAt(g, "stand-in party panel - invented names, drawn by tools\\shots",
+                               Theme.FontSmall, Color.FromArgb(255, 120, 110, 100), 4, 180);
+                    for (int slot = 0; slot < who.Length; slot++)
+                    {
+                        int top = PartyRows.SlotTop(slot, 1080);
+                        using (Pen frame = new Pen(Color.FromArgb(255, 86, 78, 66)))
+                            g.DrawRectangle(frame, PartyRows.PortraitX0, top,
+                                            PartyRows.PortraitX1 - PartyRows.PortraitX0,
+                                            PartyRows.PortraitBottomDy);
+                        using (SolidBrush fill = new SolidBrush(Color.FromArgb(255, 48, 44, 40)))
+                            g.FillRectangle(fill, PartyRows.PortraitX0 + 2, top + 2,
+                                            PartyRows.PortraitX1 - PartyRows.PortraitX0 - 3,
+                                            PartyRows.PortraitBottomDy - 3);
+                        Kit.DrawAt(g, who[slot], Theme.FontBody, Color.FromArgb(255, 214, 202, 184),
+                                   PartyRows.NameStartMin, top + PartyRows.NameDy + PartyRows.NameH - 6);
+                    }
+
+                    using (Bitmap shot = new Bitmap(win.Width, win.Height))
+                    {
+                        using (Graphics sg = Graphics.FromImage(shot))
+                        {
+                            IntPtr hdc = sg.GetHdc();
+                            try { W.PrintWindow(w.Handle, hdc, 2); }   // PW_RENDERFULLCONTENT
+                            finally { sg.ReleaseHdc(hdc); }
+                        }
+                        // Only the parts the window's REGION really keeps; the gap between them is
+                        // where the game shows through, so the stand-in stays visible there.
+                        foreach (Rectangle box in keep)
+                        {
+                            if (box.IsEmpty) continue;
+                            g.DrawImage(shot, new Rectangle(win.X + box.X, win.Y + box.Y,
+                                                            box.Width, box.Height),
+                                        box, GraphicsUnit.Pixel);
+                        }
+                    }
+                }
+                bmp.Save(path, ImageFormat.Png);
+                Console.WriteLine("wrote            : " + path + "   " + cw + "x" + ch);
             }
             return path;
         }

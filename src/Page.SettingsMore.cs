@@ -24,6 +24,14 @@ namespace PoeChatMacro
         // A runner's account is "Name#1234": about twenty characters, and still clear of its 188 px caption when
         // the section scrolls and the field steps left of the bar.
         private const int RunnerFieldW = 144;
+        // The party line he types is a whole sentence, not a nick, and the field has to show its own default.
+        // Measured 2026-12-23: "%лидер пати теперь {runner} - платим ему" inks 241 px in the box's own face
+        // (IBM Plex Sans 9 pt) and a ShadInput insets 8 px each side, so the 144 px field showed
+        // "%лидер пати теперь {г" and nothing more. On the caption's row there is no honest width for it: the
+        // caption takes 94 px of the section's 380 and this section really does need its scroll bar, which
+        // leaves 238. So it gets a row of its own, from the section's left edge to where the bar begins (340,
+        // which is PinPartyRight's own edge with the bar out) - 324 px of text room for 241 px of text.
+        private const int SayFieldW = 340;
         // How the screen note and the Telegram note wrap: the flags a Label draws a word-wrapped text with.
         private const TextFormatFlags NoteFlags =
             TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;

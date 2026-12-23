@@ -128,8 +128,15 @@ namespace PoeChatMacro
 
         // The game's own party order, top to bottom, as PartyRows read it off the panel. Null means
         // no reading: the list then orders by the ledger and SAYS it is doing that, because a leave
-        // and a re-join shuffle the panel but not the log.
+        // and a re-join shuffle the panel but not the log. An ENTRY may be null too - the panel says
+        // somebody is standing there and the reader could not name him (a greyed row).
         public string[] Order;
+        // Which panel SLOT each of those names was read at, parallel to Order; null means 0, 1, 2...
+        // RowsReading returns the member rows only and drops a slot it cannot call a member, keeping
+        // the true slot on the rows it does return - so "the third name" and "the third portrait" are
+        // not the same thing, and seating by position would move every row below a missed slot one
+        // portrait up, beside somebody else's name, with nothing to show for it.
+        public int[] OrderSlots;
         public string OrderWhy = "";    // why there is no reading, in the owner's language
 
         public PayRowView[] Rows = new PayRowView[0];   // the ledger, in invite order
@@ -143,15 +150,35 @@ namespace PoeChatMacro
         public const int Pad = 6;          // inside the block, left and right
         public const int MinW = 96;
 
-        // Where the block sits before he ever drags it: 8 px right of the 160 px band the party count
-        // is grabbed from (MainForm.ScreenBandW x ScreenBandH = 160 x 900, every two seconds), so it
-        // is beside the portraits and still clear of every band the program reads on its own clock.
-        public const int DefaultX = 168;
+        // Where the block sits before he ever drags it: the first column PAST everything the program
+        // reads off the party panel, and past the names the game itself draws there.
+        //
+        // It was 168 - 8 px right of the 160 px party-count band (MainForm.ScreenBandW x ScreenBandH
+        // = 160 x 900, grabbed every two seconds). That cleared the COUNT and covered the NAMES: the
+        // game draws each member's name from x 96 into a band that runs to x 424 (PartyRows.NameX +
+        // NameBandW), which is the one thing a row deliberately does not repeat - and the first render
+        // showed "Demo_Buyer_One" cut to "Demo_Buy" (2026-12-23). PartyRows grabs x 0..424 to find the
+        // rows AND read those names, so one number clears both: the right edge of that grab, spelled
+        // as the grab's own so a change to the reader moves the block with it. The rows are still
+        // beside their members - the anchoring is the panel's pitch, never this column.
+        public const int DefaultX = PartyRows.GrabX0 + PartyRows.GrabW;
+
+        // What a calibration has to look like before any row is anchored to it. Pitch <= 0 is "never
+        // calibrated"; the bounds are for the calibration that LATCHED ONTO SOMETHING ELSE and came
+        // back confident and wrong - PartyRows.cs's own note: on real panels it anchored on the
+        // SECOND row in 14 of 24 tries, or onto the chat window, where live it reported five false
+        // "full" parties in a minute. The panel's measured geometry at 1080p is the first row at 200
+        // with a pitch of 70 (PartyRows.SlotTop0 / SlotPitch2); his own calibration reads 204 / 70. A
+        // chat line is 14-20 px apart and its rows start past 560, so a calibration that latched onto
+        // it falls outside these and the list says "не откалибрована" instead of drawing rows beside
+        // nobody. Deliberately wide: a bound that refuses a panel he really has is worse than none.
+        public const int PitchMin = 40, PitchMax = 120, Y0Min = 150, Y0Max = 300;
 
         public const string NotCalibrated = "панель пати не откалибрована";
         public const string CalibrateHint = "нажми Calibrate - иначе строки встанут не напротив тех";
         public const string OrderUnread = "порядок пати не прочитан";
         public const string OutsideList = "вне списка";
+        public const string NameUnread = "имя не прочиталось";
         public const string MoreWord = "и ещё";
         public const string CalledWord = "позван";
 
@@ -159,6 +186,13 @@ namespace PoeChatMacro
         public static int AnchorX(int screenW)
         {
             return Promote.Scale(DefaultX, RefW, screenW);
+        }
+
+        /// <summary>The calibration can be believed: it is there, and it looks like the party panel
+        /// rather than like whatever else was on the screen when Calibrate was pressed.</summary>
+        public static bool Believable(PanelShape p)
+        {
+            return p.Pitch >= PitchMin && p.Pitch <= PitchMax && p.Y0 >= Y0Min && p.Y0 <= Y0Max;
         }
 
         /// <summary>The centre of the row that belongs to member `slot`, in screen pixels: the
@@ -185,9 +219,10 @@ namespace PoeChatMacro
             string head = PayPanelModel.Head(view.Phase, view.InParty, Target(view), view.Round,
                                              view.Rounds, view.Unattributed, view.WhisperFailed);
 
-            // Not calibrated: nothing can line up, so nothing is anchored. The three lines go back
-            // unplaced and the window draws them where it already is.
-            if (view.Panel.Pitch <= 0)
+            // Not calibrated, or calibrated onto something that is not the party panel: nothing can
+            // line up, so nothing is anchored. The three lines go back unplaced and the window draws
+            // them where it already is.
+            if (!Believable(view.Panel))
             {
                 List<PayBlockLine> said = new List<PayBlockLine>();
                 said.Add(Line(-1, head, RunRole.Ink, false));
@@ -196,7 +231,7 @@ namespace PoeChatMacro
                 return new PayBlock(true, false, Rectangle.Empty, said);
             }
 
-            List<PayRowView> seated = new List<PayRowView>();
+            List<Seated> seated = new List<Seated>();
             List<PayBlockLine> under = new List<PayBlockLine>();
             Seat(view, seated, under);
 
@@ -205,12 +240,16 @@ namespace PoeChatMacro
             bool clockUsed = false;
             for (int i = 0; i < seated.Count; i++)
             {
-                PayRowView row = seated[i];
-                if (row.Name == null) { lines.Add(Line(i, OutsideList, RunRole.Faint, false)); continue; }
+                Seated seat = seated[i];
+                if (seat.Kind == SeatKind.Unread)
+                { lines.Add(Line(seat.Slot, NameUnread, RunRole.Faint, false)); continue; }
+                if (seat.Kind == SeatKind.Outside)
+                { lines.Add(Line(seat.Slot, OutsideList, RunRole.Faint, false)); continue; }
 
+                PayRowView row = seat.Row;
                 bool ticking = !clockUsed && Ticks(view.Clock, row.Name);
                 if (ticking) clockUsed = true;
-                lines.Add(Line(i, ticking
+                lines.Add(Line(seat.Slot, ticking
                     ? PayPanelModel.ClockRow(row, view.Clock.Step, now - view.Clock.Since)
                     : PayPanelModel.AnchoredRow(row), Ink(row, ticking), ticking));
             }
@@ -227,7 +266,40 @@ namespace PoeChatMacro
         // read, the slots ARE the panel's rows, so a member the ledger does not know still gets a row
         // and the rows below him cannot slip by one. Without a reading the ledger's own order is used
         // and the list says so.
-        private static void Seat(PayView view, List<PayRowView> seated, List<PayBlockLine> under)
+
+        // What the list knows about the man standing at one slot of the panel.
+        private enum SeatKind
+        {
+            Member,     // the ledger knows him: his own line
+            Outside,    // the panel named somebody the ledger has never heard of
+            Unread      // the panel says somebody is there and the reader could not name him
+        }
+
+        // One line before it is measured, with the PANEL SLOT it belongs to - never its position in
+        // the reading, which is a different number as soon as one slot does not read.
+        private struct Seated
+        {
+            public int Slot;
+            public SeatKind Kind;
+            public PayRowView Row;          // only when Kind == Member
+
+            public static Seated Of(int slot, SeatKind kind)
+            {
+                Seated s = new Seated();
+                s.Slot = slot;
+                s.Kind = kind;
+                return s;
+            }
+
+            public static Seated Of(int slot, PayRowView row)
+            {
+                Seated s = Of(slot, SeatKind.Member);
+                s.Row = row;
+                return s;
+            }
+        }
+
+        private static void Seat(PayView view, List<Seated> seated, List<PayBlockLine> under)
         {
             List<PayRowView> inParty = new List<PayRowView>();
             for (int i = 0; i < view.Rows.Length; i++)
@@ -239,20 +311,30 @@ namespace PoeChatMacro
 
             if (view.Order == null)
             {
-                for (int i = 0; i < inParty.Count; i++) seated.Add(inParty[i]);
+                for (int i = 0; i < inParty.Count; i++) seated.Add(Seated.Of(i, inParty[i]));
                 return;
             }
 
-            // Never more rows than the game's panel can hold: a reading that somehow came back with
+            // By SLOT, never by position in the reading: PartyRows returns the member rows only and
+            // drops the slots it could not call a member, so one missed slot in the middle would move
+            // every row below it one portrait up - beside somebody else's name, and silently. Never
+            // more rows than the game's panel can hold either: a reading that somehow came back with
             // six would put a row under the panel, where no member is.
             bool[] taken = new bool[inParty.Count];
-            int cap = Math.Min(view.Order.Length, PoeChatMacro.PartyRows.SlotCount);
-            for (int s = 0; s < cap; s++)
+            for (int i = 0; i < view.Order.Length; i++)
             {
-                int at = IndexOf(inParty, view.Order[s]);
-                if (at < 0) { seated.Add(Unknown()); continue; }
+                int slot = view.OrderSlots != null && i < view.OrderSlots.Length ? view.OrderSlots[i] : i;
+                if (slot < 0 || slot >= PoeChatMacro.PartyRows.SlotCount) continue;
+
+                // A greyed row: the panel has him, nobody could name him. He is NOT "вне списка" -
+                // that wording, with his own ledger row under the block, tells the owner a man who is
+                // standing right there has left.
+                if (view.Order[i] == null) { seated.Add(Seated.Of(slot, SeatKind.Unread)); continue; }
+
+                int at = IndexOf(inParty, view.Order[i], taken);
+                if (at < 0) { seated.Add(Seated.Of(slot, SeatKind.Outside)); continue; }
                 taken[at] = true;
-                seated.Add(inParty[at]);
+                seated.Add(Seated.Of(slot, inParty[at]));
             }
             // In the ledger, in the party, and not on the panel: he is somewhere else now. Said under
             // the block rather than dropped, or the owner would lose a debt without being told.
@@ -260,21 +342,20 @@ namespace PoeChatMacro
                 if (!taken[i]) under.Add(Line(-1, PayPanelModel.AwayLine(inParty[i]), Ink(inParty[i], false), false));
         }
 
-        private static int IndexOf(List<PayRowView> rows, string name)
+        // The first row of that name that is not seated already. Two slots that read the SAME name -
+        // one of the panel's names misread into another's - would otherwise both get the one ledger
+        // row, and the real member of the other slot would be reported under the block as gone.
+        private static int IndexOf(List<PayRowView> rows, string name, bool[] taken)
         {
             if (name == null) return -1;
             string want = name.Trim();
             if (want.Length == 0) return -1;
             for (int i = 0; i < rows.Count; i++)
+            {
+                if (taken != null && i < taken.Length && taken[i]) continue;
                 if (string.Equals(rows[i].Name, want, StringComparison.OrdinalIgnoreCase)) return i;
+            }
             return -1;
-        }
-
-        // A member the ledger has never heard of. PayRowView refuses a blank name, so the marker is a
-        // row with no name of its own - the painter writes "вне списка" and invents no debt.
-        private static PayRowView Unknown()
-        {
-            return new PayRowView();
         }
 
         private static bool Ticks(PayClock clock, string name)
@@ -358,7 +439,11 @@ namespace PoeChatMacro
                 all.Add(l);
                 bottom = l.Rect.Bottom;
             }
-            if (show < under.Count && room > 0)
+            // And it is drawn even when there is no room for it AT ALL - dragged far enough down,
+            // `room` is zero and every under-line would go without a word. One line over the game's
+            // chat box costs him a line he can read in the feed instead; a debt he is never told
+            // about costs him the money.
+            if (show < under.Count)
             {
                 PayBlockLine more = Line(-1, MoreWord + " " + (under.Count - show), RunRole.Faint, false);
                 more.Rect = new Rectangle(x, bottom, w, RowH);
