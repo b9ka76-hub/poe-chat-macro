@@ -30,6 +30,8 @@ rem payment collection (docs\superpowers\specs\2026-12-23-payment-collection-des
 set NEW=%NEW% "%~dp0..\src\Ledger.cs"
 rem the payment panel (docs\superpowers\specs\2026-12-23-payment-collection-design.md, 9)
 set NEW=%NEW% "%~dp0..\src\PayPanelModel.cs" "%~dp0..\src\PayPanel.cs"
+rem the automatic party handover: the one sender (handover design v5, 10.1)
+set NEW=%NEW% "%~dp0..\src\ChatSender.cs"
 
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
 rem and in the order README's build line has them: csc runs a partial class's
@@ -53,6 +55,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0DebtorsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
   "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" "%~dp0LedgerTests.cs" ^
+  "%~dp0ChatSenderTests.cs" ^
   "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"
 if errorlevel 1 exit /b 1
 

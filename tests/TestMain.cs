@@ -41,6 +41,7 @@ namespace PoeChatMacro
             FeedTests.RunAll();
             HaggleTests.RunAll();
             LedgerTests.RunAll();
+            ChatSenderTests.RunAll();
             E2EScenarios.RunAll();
 
             Console.WriteLine();
