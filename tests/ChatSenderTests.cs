@@ -74,6 +74,7 @@ namespace PoeChatMacro
             TheClipboardGoesBackUnderTheGate();
             AManualLapIsNotSwallowedByAHold();
             OurAdvertNeverStaysOnAnEmptyClipboard();
+            AStopReasonSurvivesEveryLineEcho();
         }
 
         // ================================================================ the host
@@ -2063,6 +2064,55 @@ namespace PoeChatMacro
                 TestKit.Ok(MainForm.ClipboardHolds(His), "control: his own text still comes back untouched");
             }
             finally { Close(g); ClearBoard(); }
+        }
+
+        // The invariant the E2E suite only sees by accident, said at the unit level: once a stop has
+        // written WHY the round stopped, no number of line echoes can displace it, and the reason
+        // does not depend on the ORDER in which the echo and the stop happen to be dispatched.
+        //
+        // Both ends are driven here exactly as the UI thread drives them - EchoStatus is what
+        // BeginInvoke lands, and StopMacro is what ShowStop lands - so the test needs no window
+        // station, no sender thread and no E2E harness, and it cannot be flaky: there is one thread
+        // and the calls are in a row.
+        //
+        // The third block is the hole the old code left: a stop reason standing with the pin DOWN,
+        // which is the state UpdateStatus(reason) used to pass through on its way to the repaint.
+        // An echo dispatched there (a nested pump delivering the posted invoke message) won, and the
+        // old trailing `statusPinned = true` then pinned the ECHO. PinStatus never enters that state.
+        private static void AStopReasonSurvivesEveryLineEcho()
+        {
+            TestKit.Suite("ChatSender 45: a stop reason survives every line echo until the next round");
+
+            Form f = NewForm();
+            try
+            {
+                Call(f, "StopMacro", "Party full - 2 invited.");
+                TestKit.Eq(Said(f), "Party full - 2 invited.", "the stop wrote why the round stopped");
+                TestKit.Eq(F(f, "statusPinned"), true, "and pinned it in the same act");
+
+                for (int i = 1; i <= 5; i++)
+                    Call(f, "EchoStatus", "/invite Buyer" + i);
+                TestKit.Eq(Said(f), "Party full - 2 invited.", "five line echoes later it still says it");
+                TestKit.Eq(F(f, "statusPinned"), true, "and no echo took the pin down on its way past");
+
+                // The write itself cannot lose the pin: PinStatus puts it up FIRST, so there is no
+                // instant in which the reason stands unpinned for an echo to be dispatched into.
+                SetF(f, "statusPinned", false);
+                Call(f, "PinStatus", "The game says the party is full.");
+                TestKit.Eq(F(f, "statusPinned"), true, "writing a reason RAISES the pin, it does not clear it");
+                Call(f, "EchoStatus", "/trade 4 en");
+                TestKit.Eq(Said(f), "The game says the party is full.",
+                    "so the line in flight that lands after it is refused");
+
+                // CONTROL, so none of the above can pass by exercising nothing: with a round open the
+                // very same call writes. "Работает" is the word StartMacro itself writes (it is the
+                // deliberate message that clears the pin), and the echo is shown again behind it.
+                Call(f, "UpdateStatus", "\u0420\u0430\u0431\u043e\u0442\u0430\u0435\u0442");
+                TestKit.Eq(F(f, "statusPinned"), false, "control: a message the owner asked for clears the pin");
+                Call(f, "EchoStatus", "/trade 5 en");
+                TestKit.Eq(Said(f), "/trade 5 en", "control: and then an echo really does reach the status line");
+            }
+            finally { Close(f); }
         }
 
         // ---------------------------------------------------------------- the window, and how to ask it

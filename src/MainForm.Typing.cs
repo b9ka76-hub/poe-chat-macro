@@ -843,16 +843,24 @@ namespace PoeChatMacro
             GiveBackTheClipboard();    // give the owner his clipboard back, once, and never over a live paste
             if (btnStart != null) btnStart.Enabled = true;
             if (btnStop != null) btnStop.Enabled = false;
-            UpdateStatus(string.IsNullOrEmpty(reason) ? "Stopped." : reason);
+            // PinStatus, not UpdateStatus: the pin goes up BEFORE the reason is written, and the write
+            // does not take it down again. The old pair - UpdateStatus here, statusPinned = true at
+            // the end of the method - left an instant with the reason standing and the pin down, and
+            // an echo dispatched in that instant (a nested pump inside the repaint) overwrote the
+            // reason and was then pinned in its place. See PinStatus for the full mechanism.
+            PinStatus(reason);
             // An OWNER stop ends a watch: the mark is `runOn` already cleared, not this call being made.
             // The engine's own stop at the fifth invite leaves runOn alone - and that is the very moment
             // the party is full and the watch matters most - so it must NOT reach here. A run that has
             // committed anything is not touched either: Stop/F9 (StopAll) and F8 cancel those unconditionally,
             // and the commit itself calls this method to stop the spam it has just taken over.
             if (!runOn && HandoverRunning() && HandoverOnlyWatching()) CancelHandover("owner stop");
-            // LAST, so it pins whatever this stop finally concluded with (CancelHandover above can
-            // have its own say). From here a line echo cannot overwrite it; the next Start, or any
-            // other message the owner asked for, clears the pin by writing through UpdateStatus.
+            // Again, and deliberately redundant: CancelHandover above writes no status of its own
+            // today (MainForm.Handover.cs CancelHandover ends in RailChanged), but it is UI code that
+            // may grow one, and a deliberate write there would take the pin down. Re-asserting it
+            // here costs a store and keeps the invariant true whatever that method becomes. The pin
+            // is cleared by the next message the owner asked for - a Start, a profile load - which
+            // goes through the unpinning UpdateStatus.
             statusPinned = true;
         }
 

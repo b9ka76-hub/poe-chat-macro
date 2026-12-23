@@ -909,7 +909,12 @@ namespace PoeChatMacro
         // Set once a stop has written WHY the round stopped, cleared by the next message the owner
         // asked for (a Start, a watcher state, a preset copy - anything that comes through
         // UpdateStatus with text). While it stands, a line echo cannot displace the reason.
-        private bool statusPinned;
+        //
+        // volatile because PostEcho reads it on the SENDER thread to drop an echo that would be
+        // refused anyway. That read decides nothing on its own - the refusal that counts is
+        // EchoStatus's, on the UI thread - but a stale cached copy there would be a lie for no
+        // reason, and a bool read is free.
+        private volatile bool statusPinned;
 
         public MainForm()
         {
@@ -2141,12 +2146,19 @@ namespace PoeChatMacro
 
         private void UpdateStatus(string extra)
         {
+            UpdateStatus(extra, true);
+        }
+
+        // unpin says what KIND of write this is. true = a deliberate message the owner asked for: it
+        // replaces whatever stood there - a stop reason included - and the pin goes with it. false =
+        // the writer already owns the pin and is not giving it up (PinStatus below). A repaint (extra
+        // empty) writes nothing and changes no pin either way.
+        private void UpdateStatus(string extra, bool unpin)
+        {
             if (extra != null && extra.Length > 0)
             {
                 pendingStatus = extra;
-                // A deliberate message, so it replaces whatever stood there - a stop reason
-                // included - and the pin goes with it. A repaint (extra empty) changes nothing.
-                statusPinned = false;
+                if (unpin) statusPinned = false;
             }
             if (lblState == null) return;
 
@@ -2166,6 +2178,30 @@ namespace PoeChatMacro
             PackStatusCard();
         }
 
+        // WHY the round stopped, and the pin that keeps it there - ONE act, pin FIRST.
+        //
+        // The order is the whole fix. The old one was: UpdateStatus(reason), which took the pin DOWN
+        // and then repainted, and only after the repaint did StopMacro put the pin back up. So there
+        // was an instant with the reason standing and the pin down, and that instant contains a
+        // repaint - statusBar.Say, PackStatusCard/RailChanged - plus whatever else the tail of
+        // StopMacro runs. A WinForms BeginInvoke callback is delivered by a POSTED message, so any
+        // nested pump inside that instant dispatches an echo that is already in flight: the echo
+        // found the pin down, overwrote the reason, and StopMacro's last line then PINNED THE ECHO.
+        // The owner was left reading the line he had just typed, with nothing able to replace it -
+        // sometimes, because an echo has to be in flight at that moment for it to happen at all
+        // (run5: one extra "/trade 4 en" in flight, the machine 33% busy; run3/run4: no extra line,
+        // green).
+        //
+        // Pinning FIRST removes the instant rather than the pump: from the first statement of this
+        // method there is no moment at which a stop reason stands unpinned, so there is no interleaving
+        // left to lose. The repaint goes through the non-unpinning overload for the same reason.
+        private void PinStatus(string reason)
+        {
+            statusPinned = true;
+            pendingStatus = string.IsNullOrEmpty(reason) ? "Stopped." : reason;
+            UpdateStatus("", false);
+        }
+
         private void Post(string text)
         {
             if (IsDisposed || !IsHandleCreated) return;
@@ -2183,6 +2219,11 @@ namespace PoeChatMacro
         private void PostEcho(string text)
         {
             if (IsDisposed || !IsHandleCreated) return;
+            // Refused at the POSTING end as well: an echo raised after a stop has nothing to say and
+            // need not be marshalled at all. This half is an optimisation and nothing rests on it -
+            // the pin can go up between this read and the BeginInvoke below, which is exactly the
+            // case the applying end exists for.
+            if (statusPinned) return;
             try { BeginInvoke(new Action<string>(EchoStatus), text); }
             catch (ObjectDisposedException) { }
             catch (InvalidOperationException) { }
@@ -2191,7 +2232,9 @@ namespace PoeChatMacro
         private void EchoStatus(string text)
         {
             if (statusPinned) return;
-            UpdateStatus(text);
+            // Never through the unpinning overload: an echo is not a message the owner asked for, so
+            // it must not be able to take a pin down - not even the pin it has just been let past.
+            UpdateStatus(text, false);
         }
 
         // The party is full. Says so in the decision feed, and - if he set it
