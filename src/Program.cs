@@ -1824,6 +1824,13 @@ namespace PoeChatMacro
             Keys ks = hkStart != null ? hkStart.Key : Keys.F8;
             Keys kp = hkStop != null ? hkStop.Key : Keys.F9;
 
+            // His own two bindings, found BEFORE the first RegisterHotKey. Windows refuses a combination THIS
+            // window already holds with the same failure as one another program holds (error 1409, measured
+            // with the project's own tool), so a key he had put on two levers was counted among "занято
+            // чужими" and he was sent to change a key nobody else had taken (window review, finding 39).
+            Keys[] mk = MacroKeys();
+            string clash = HotkeyClash(ks, kp, mk);
+
             // A key the owner CLEARED is not a fault. RegisterHotKey is never called for Keys.None,
             // so no other program can be holding it and nothing refused it - it is simply not set.
             // Written as "|| Register..." and not as "!= None && Register...", which short-circuited
@@ -1831,21 +1838,21 @@ namespace PoeChatMacro
             // him another program had taken it (E2E settings S7, hotkey-none-is-a-fault).
             bool a = ks == Keys.None ||
                 RegisterHotKey(Handle, HK_START, HotkeyBox.ModifiersOf(ks), HotkeyBox.VirtualKeyOf(ks));
-            bool b = kp == Keys.None ||
-                RegisterHotKey(Handle, HK_STOP, HotkeyBox.ModifiersOf(kp), HotkeyBox.VirtualKeyOf(kp));
+            // The one refusal that can be predicted is never asked for: the second ask for a combination this
+            // window already holds. Not asking keeps it out of the counts, and the key is still reported as
+            // not bound - because it is not.
+            bool b = kp == Keys.None || (kp != ks &&
+                RegisterHotKey(Handle, HK_STOP, HotkeyBox.ModifiersOf(kp), HotkeyBox.VirtualKeyOf(kp)));
 
             int bound = 0, refused = 0;
-            if (macros != null)
+            for (int i = 0; i < mk.Length; i++)
             {
-                for (int i = 0; i < macros.Length && i < Settings.MacroCount; i++)
-                {
-                    Keys k = (Keys)macros[i].Key;
-                    if (k == Keys.None) continue;
-                    if (RegisterHotKey(Handle, HK_MACRO_BASE + i, HotkeyBox.ModifiersOf(k), HotkeyBox.VirtualKeyOf(k)))
-                        bound++;
-                    else
-                        refused++;
-                }
+                Keys k = mk[i];
+                if (k == Keys.None || HeldAlready(mk, i, ks, kp)) continue;
+                if (RegisterHotKey(Handle, HK_MACRO_BASE + i, HotkeyBox.ModifiersOf(k), HotkeyBox.VirtualKeyOf(k)))
+                    bound++;
+                else
+                    refused++;
             }
 
             // Stored for the rail (docs/REDESIGN.md section 12): a fault on the Start lever.
@@ -1856,7 +1863,48 @@ namespace PoeChatMacro
 
             string extra = bound > 0 ? "  · макросов " + bound : "";
             if (refused > 0) extra += "  · занято чужими: " + refused;
-            UpdateStatus(HotkeyLine(ks, a, kp, b, extra));
+            UpdateStatus(HotkeyLine(ks, a, kp, b, extra, clash));
+        }
+
+        // The keys the macro slots hold, Keys.None for an empty slot: the third set that must not be asked
+        // for twice (HotkeyClash, RebindHotkeys).
+        private Keys[] MacroKeys()
+        {
+            int n = macros != null ? Math.Min(macros.Length, Settings.MacroCount) : 0;
+            Keys[] keys = new Keys[n];
+            for (int i = 0; i < n; i++) keys[i] = (Keys)macros[i].Key;
+            return keys;
+        }
+
+        // Does this window already hold macro slot i's key - on Start, on Stop, or on an earlier slot?
+        private static bool HeldAlready(Keys[] macroKeys, int i, Keys start, Keys stop)
+        {
+            Keys k = macroKeys[i];
+            if (k == start || k == stop) return true;
+            for (int j = 0; j < i; j++) if (macroKeys[j] == k) return true;
+            return false;
+        }
+
+        // His own double binding, in his own words, or "" when every key he chose is distinct. Named for the
+        // FIRST pair that collides - fix that one and the next rebind names the next - and in the order he
+        // reads the levers: Start, Stop, then the macro slots by number. A cleared key is not a binding.
+        internal static string HotkeyClash(Keys start, Keys stop, Keys[] macroKeys)
+        {
+            List<Keys> keys = new List<Keys>();
+            List<string> roles = new List<string>();
+            if (start != Keys.None) { keys.Add(start); roles.Add("Start"); }
+            if (stop != Keys.None) { keys.Add(stop); roles.Add("Stop"); }
+            for (int i = 0; macroKeys != null && i < macroKeys.Length; i++)
+            {
+                if (macroKeys[i] == Keys.None) continue;
+                keys.Add(macroKeys[i]);
+                roles.Add("макрос " + (i + 1).ToString(CultureInfo.InvariantCulture));
+            }
+            for (int i = 0; i < keys.Count; i++)
+                for (int j = i + 1; j < keys.Count; j++)
+                    if (keys[i] == keys[j])
+                        return HotkeyBox.KeyName(keys[i]) + " назначена дважды: " + roles[i] + " и " + roles[j];
+            return "";
         }
 
         // What the owner reads after a rebind: first the keys another program holds,
@@ -1864,6 +1912,16 @@ namespace PoeChatMacro
         // that he has set none - a cleared key is reported as not set, never as taken.
         internal static string HotkeyLine(Keys start, bool startOk, Keys stop, bool stopOk, string extra)
         {
+            return HotkeyLine(start, startOk, stop, stopOk, extra, "");
+        }
+
+        // The same line, with his own double binding (HotkeyClash) ahead of everything else: while one key
+        // sits on two levers there is nothing worth saying about another program, and that one he can fix
+        // without guessing. The tail is the same, so the sentence always ends with what to do about it.
+        internal static string HotkeyLine(Keys start, bool startOk, Keys stop, bool stopOk, string extra, string clash)
+        {
+            if (!string.IsNullOrEmpty(clash))
+                return clash + " — выбери другую клавишу: Settings -> Typing and window" + extra;
             string taken = HotkeyTaken(start, !startOk, stop, !stopOk);
             if (taken.Length > 0)
                 return taken + " — выбери " + (!startOk && !stopOk ? "другие клавиши" : "другую клавишу")
@@ -1875,11 +1933,17 @@ namespace PoeChatMacro
         }
 
         // The one sentence about keys another program holds: "F8 занята другой
-        // программой", "F8 / F9 заняты другой программой", "" when none was refused.
+        // программой", "F8 / F9 заняты другой программой", "" when none was refused -
+        // or, when the two levers carry ONE key, his own double binding instead.
         // The rail paints it as its fault word and the status line adds what to do
         // about it, so the two cannot drift apart (docs/REDESIGN.md section 12).
         internal static string HotkeyTaken(Keys start, bool startBad, Keys stop, bool stopBad)
         {
+            // One key on both levers is not another program's doing, and the rail reads this sentence too
+            // (Shell.cs HotkeyFault): Windows refuses the second ask for a combination this window already
+            // holds exactly as it refuses one somebody else holds, so the word for it is his, not theirs.
+            if ((startBad || stopBad) && start != Keys.None && start == stop)
+                return HotkeyClash(start, stop, null);
             string names = HotkeyNames(start, startBad, stop, stopBad);
             if (names.Length == 0) return "";
             return names + (startBad && stopBad ? " заняты" : " занята") + " другой программой";
