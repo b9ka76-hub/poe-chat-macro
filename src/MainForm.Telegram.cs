@@ -25,6 +25,12 @@ namespace PoeChatMacro
         private string tgShown = "";
         private bool tgBusy;
         private DateTime tgLastEdit = DateTime.MinValue;
+        // Until when Telegram asked to be left alone (UTC), after a 429 on the
+        // round message. It is a point in time and nothing waits on it: the
+        // half-second clock tick is what tries again, so no thread of the
+        // program - not the sender, not the watcher, not the window - is held
+        // up by Telegram's rate limit.
+        private DateTime tgQuietUntil = DateTime.MinValue;
         // Telegram tolerates about one request a second per chat and there is
         // no documented limit for edits, so the round message is rewritten at
         // most this often - and only when it actually says something new.
@@ -78,6 +84,13 @@ namespace PoeChatMacro
 
             lock (tgLock)
             {
+                // Telegram answered "Too Many Requests: retry after N" and
+                // those N seconds are not up. A force does not get through
+                // either - a round starting or stopping is no reason Telegram
+                // accepts, and asking anyway is what makes it hold the chat
+                // longer. The text is kept, so the first push after the wait
+                // writes what is true THEN rather than what was true now.
+                if (DateTime.UtcNow < tgQuietUntil) { tgWanted = text; return; }
                 if (!force)
                 {
                     // Compared against what is ON SCREEN, never against what
@@ -133,10 +146,15 @@ namespace PoeChatMacro
                             if (Tg.Edit(token, chat, id, text, Tg.SlowMs, out error)) done = true;
                             else if (Tg.Unchanged(error)) done = true;
                             else if (Tg.Gone(error)) gone = true;
+                            // The second attempt is for a timeout, which is a
+                            // moment's trouble. A rate limit is not: Telegram
+                            // named the seconds it wants, and two is fewer.
+                            else if (Tg.RateLimited(error)) break;
                         }
                         if (!done && !gone)
                         {
                             // Leave tgShown alone: the next tick tries again.
+                            KeepTgWait(error);
                             LogGameSaid("telegram", "edit failed: " + error);
                             J(Journal.Tg, TgDetail("edit", false, error));
                             return;
@@ -160,6 +178,7 @@ namespace PoeChatMacro
                         }
                         else
                         {
+                            KeepTgWait(error);
                             LogGameSaid("telegram", "NOT sent: " + error);
                             J(Journal.Tg, TgDetail("send (round message)", false, error));
                             return;
@@ -177,6 +196,21 @@ namespace PoeChatMacro
             {
                 lock (tgLock) { tgBusy = false; }
             }
+        }
+
+        // The round message was refused. If Telegram refused it for rate, it
+        // also said for how long ("Too Many Requests: retry after 5"): keep
+        // that moment, and no push before it will ask again. Without this the
+        // half-second clock tick re-asked for as long as Telegram kept
+        // refusing - about twice a second - which is exactly what makes
+        // Telegram hold the chat longer, and filled the journal while it did.
+        // Any other refusal leaves the wait alone: the next tick may try at
+        // once, as it always has.
+        private void KeepTgWait(string error)
+        {
+            int ms = Tg.RetryAfterMs(error);
+            if (ms <= 0) return;
+            lock (tgLock) { tgQuietUntil = DateTime.UtcNow.AddMilliseconds(ms); }
         }
 
         // Stores one of the two message ids, from whichever thread found it,
@@ -647,7 +681,12 @@ namespace PoeChatMacro
                     bool conflict = Tg.Conflicted(error);
                     if (conflict) SayTg("Telegram: кто-то ещё читает этого бота (Conflict) - вопросы не придут, пока он не уйдёт.");
                     TgSweep(DateTime.UtcNow);
-                    PollSleep(conflict ? ConflictBackoffMs : ErrorBackoffMs);
+                    // Our own backoff, or Telegram's own wait when it asked for
+                    // a longer one: the listening side is rate limited by the
+                    // same counter as the writing side.
+                    int backoff = conflict ? ConflictBackoffMs : ErrorBackoffMs;
+                    int asked = Tg.RetryAfterMs(error);
+                    PollSleep(asked > backoff ? asked : backoff);
                     return;
                 }
 
