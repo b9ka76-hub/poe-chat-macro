@@ -233,8 +233,30 @@ yet; the model (items, words, roles, wrapping) is the `OverlayModel` core (§3).
 at x 0, bottom edge 8 px above the first party row — it lies inside the band `PollPanel` grabs every ~2 s
 (x 0–159, y 0–899), so the shield (or the capture exclusion) must keep it out of that grab.
 
+**One optical size on the strip (2026-12-23).** Shown the first render, the owner said the line read as
+noise: «я про верхнюю полоску цифры сильно больше букв». Measured, not guessed: at 96 dpi a `FontDigits`
+figure inks 10 px where a `FontBodyMedium` capital inks 8 — the kit paired the two faces at the same 9 pt,
+and the mono face stands a quarter taller there. `OverlayChatWindow.FaceOf` now draws the `Ledger` runs in
+`Theme.FontStripDigits` (8 pt mono): 9 px of ink, within 1 px of the letters, and the same 7 px figure
+advance as before, so no item wraps that did not wrap before and the colour law is untouched
+(«вопросы 1» stays `Await`, «Работает» stays `Live`). Pinned by OverlayHostTests "the party strip is one
+optical size", which carries its own control and fails on the old pairing by 2 px.
+
 ## 9. Open questions
 
+- **The same face mismatch is still in the main window — not touched in the strip's pass.** The strip was
+  fixed alone, by instruction. The same ink measurement, run on every mixed-face pair the program draws
+  (96 dpi, through `Kit.DrawAt`), says where else it lives. A gap of +1 px is inside the strip's new rule;
+  +2 px and up is what the owner saw:
+  | Where | Words | Digits | Gap |
+  |---|---|---|---|
+  | `Bands.cs:139,150` — the rail's «вопросы N» | `FontBodySemi` 9, cap 8 px | `FontDigitsBold` 9, 10 px | **+2** |
+  | `FeedList.cs:527` — a feed row's digits | `FontBody` 9, cap 8 px | `FontDigits` 9, 10 px | **+2** |
+  | `Kit.cs:591,606` — `ReadoutView`, "words and digits on one line", wherever it is used | `FontBodyMedium` 9, cap 8 px | `FontDigits` 9, 10 px | **+2** |
+  | `Theme.FontParty` beside `FontState` — the rail's party fraction | `FontState` 10.5, cap 10 px | `FontParty` 12, 13 px | **+3** (may be deliberate: it is the rail's display number) |
+  | `Bands.cs:179` — the rail's second row | `FontSmall` 8, cap 8 px | `FontDigitsSmall` 8, 9 px | +1 (already inside the rule) |
+  Ask him before changing any of these: the rail is the thing he looks at all day, and the party fraction's
+  size may be the one place a size difference is the point.
 - Party-full refusal: its real log shape is unconfirmed (never seen in 7.5 months). The distrust note in the
   journal will show it the first time it appears.
 - G3 decision table (10 rows) to be shown to the owner after the redesign's KIT lands.

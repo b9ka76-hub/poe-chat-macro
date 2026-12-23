@@ -357,7 +357,7 @@ namespace PoeChatMacro
         // ---- redesign type roles: docs/REDESIGN.md section 4.3, as tools/mock/Mock.cs draws them.
         // New code uses ONLY these.
         private static Font fBody, fBodyMedium, fBodySemi, fSmall, fHead, fTab, fEditor, fState;
-        private static Font fStamp, fDigits, fDigitsSmall, fDigitsBold, fParty, fBadge;
+        private static Font fStamp, fDigits, fDigitsSmall, fDigitsBold, fParty, fBadge, fStripDigits;
         /// <summary>9 pt Regular: text in Ink.</summary>
         public static Font FontBody { get { return fBody ?? (fBody = Make(body, 9f, FontStyle.Regular)); } }
         /// <summary>9 pt Medium: labels, and ALL text drawn in Dim or Faint.</summary>
@@ -382,6 +382,16 @@ namespace PoeChatMacro
         public static Font FontDigitsSmall { get { return fDigitsSmall ?? (fDigitsSmall = Make(monoMedium, 8f, monoMediumStyle)); } }
         /// <summary>9 pt mono Bold: the questions count. Bold is a style of the Regular family.</summary>
         public static Font FontDigitsBold { get { return fDigitsBold ?? (fDigitsBold = Make(mono, 9f, FontStyle.Bold)); } }
+        /// <summary>8 pt mono Medium: the OVERLAY STRIP's digits, and nothing else yet.
+        /// A point size is not an optical size. Rendered and measured on 2026-12-23: at 9 pt the mono
+        /// face inks a capital 10 px and a figure 10 px, where the 9 pt body face inks both 8 - a
+        /// quarter taller, which is why the strip's numbers shouted over its words and the line read
+        /// as noise. At 8 pt the same figures ink 9 px and keep a 7 px advance, the body face's own,
+        /// so the strip wraps exactly as before. The strip's emphasis is carried by colour and weight.
+        /// The main window still pairs 9 pt mono with 9 pt body the old way (Bands, FeedList,
+        /// Kit.ReadoutView - listed with their measurements in docs/overlay/HANDOFF.md section 9);
+        /// that is a separate pass and his call, so this role stays the strip's.</summary>
+        public static Font FontStripDigits { get { return fStripDigits ?? (fStripDigits = Make(monoMedium, 8f, monoMediumStyle)); } }
         /// <summary>12 pt mono wide (Martian Mono Nr) Bold: the party fraction in the rail.</summary>
         public static Font FontParty { get { return fParty ?? (fParty = Make(monoWide, 12f, FontStyle.Bold)); } }
         /// <summary>7.5 pt Medium: the "?" inside a help badge (Mock.cs Help()).</summary>

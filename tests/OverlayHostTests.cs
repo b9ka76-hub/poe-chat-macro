@@ -73,6 +73,7 @@ namespace PoeChatMacro
             Run("Overlay: the question line's buttons", TheQuestionLineHasButtons);
             Run("Overlay: the party strip", ThePartyStrip);
             Run("Overlay: the party strip is pinned", ThePartyStripIsPinned);
+            Run("Overlay: the party strip is one optical size", TheStripIsOneOpticalSize);
             Run("Overlay: the shield knows the window", TheShieldKnowsTheWindow);
             Run("Overlay: the live shield after a reopen", TheLiveShieldAfterAReopen);
             Run("Overlay: the default place is outside what the program reads",
@@ -390,6 +391,95 @@ namespace PoeChatMacro
                 TestKit.Eq(w.ViewTop, Kit.LineH, "the header keeps its line");
             }
             finally { host.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ one optical size
+
+        // How tall s really stands, in pixels: the first and last row of the bitmap that got any
+        // paint. Drawn through Kit.DrawAt, the one the strip is painted with, so this measures the
+        // shipped pipeline (GDI, ClearType, NoPadding) and not a font table.
+        private static int InkHeight(string s, Font f)
+        {
+            const int W = 260, H = 40, Base = 28;
+            int top = -1, bottom = -1;
+            using (Bitmap bmp = new Bitmap(W, H))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Black);
+                    Kit.DrawAt(g, s, f, Color.White, 6, Base);
+                }
+                for (int y = 0; y < H; y++)
+                    for (int x = 0; x < W; x++)
+                    {
+                        Color c = bmp.GetPixel(x, y);
+                        // ClearType colours the edges; anything off pure black is ink.
+                        if (c.R <= 40 && c.G <= 40 && c.B <= 40) continue;
+                        if (top < 0) top = y;
+                        bottom = y;
+                        break;
+                    }
+            }
+            return bottom < 0 ? 0 : bottom - top + 1;
+        }
+
+        private static string DigitsOf(string s)
+        {
+            var kept = new List<char>();
+            foreach (char ch in s ?? "") if (ch >= '0' && ch <= '9') kept.Add(ch);
+            return new string(kept.ToArray());
+        }
+
+        // His complaint about the strip he was shown: «я про верхнюю полоску цифры сильно больше
+        // букв» (2026-12-23). The cause was not a colour and not a weight: the kit gives words the
+        // body face and digits the mono face at the SAME point size, and the mono face inks a
+        // quarter taller there, so every number shouted. This pins the rule that fixes it - whatever
+        // face a run resolves to, its digits must stand within 1 px of the letters beside them - and
+        // carries its own control, so it is known to catch the strip he saw.
+        private static void TheStripIsOneOpticalSize()
+        {
+            StripFacts f = new StripFacts();
+            f.Slots = 5;
+            f.OnScreen = 3;
+            f.RoundRunning = true;
+            f.RoundElapsed = TimeSpan.FromSeconds(252);
+            f.Questions = 1;
+            f.Spam = SpamState.Sending;
+            f.Whispers5m = 12;
+            f.HasLastWhisper = true;
+            f.LastWhisperAgo = TimeSpan.FromSeconds(40);
+            StripChecks c = StripChecks.Default.WithToAnswer(true).WithSpam(true).WithWhispers(true);
+
+            // The size of the letters: the capitals of the face every word on the strip is drawn in.
+            Font words = OverlayChatWindow.FaceOf(RunRole.Dim);
+            int letters = InkHeight("H", words);
+            TestKit.Ok(letters > 0, "the strip's word face inks something at all");
+
+            int checkedRuns = 0;
+            foreach (StripItem item in OverlayModel.Items(f, c))
+                foreach (Run run in item.Runs)
+                {
+                    string digits = DigitsOf(run.Text);
+                    if (digits.Length == 0) continue;
+                    checkedRuns++;
+                    int tall = InkHeight(digits, OverlayChatWindow.FaceOf(run.Role));
+                    TestKit.Ok(Math.Abs(tall - letters) <= 1,
+                        "«" + run.Text + "»: its digits ink " + tall + " px to the letters' "
+                        + letters + " px - one optical size is at most 1 px apart");
+                }
+            TestKit.Ok(checkedRuns >= 5, "his whole strip was measured, run by run: " + checkedRuns);
+
+            // The control. The rule has to be able to fail: the face the strip was drawn in until
+            // today - the kit's FontDigits, mono at the body's own 9 pt - breaks it outright.
+            int was = InkHeight("0", Theme.FontDigits);
+            TestKit.Ok(was - letters >= 2, "the 9 pt mono face it used to use inks " + was
+                + " px to the letters' " + letters + " px, so this test would have caught that strip");
+
+            // And the fix is a size, not a re-layout: the strip's own numbers take the very same room,
+            // so nothing on the line moves and no item wraps that did not wrap before.
+            foreach (string sample in new[] { "3/5", "4:12", "1", "12", "40" })
+                TestKit.Eq(Kit.TextW(sample, Theme.FontStripDigits), Kit.TextW(sample, Theme.FontDigits),
+                    "«" + sample + "» takes the same width as before the size came down");
         }
 
         // The painter, run straight onto a bitmap: no handle, no desktop, nothing shown.

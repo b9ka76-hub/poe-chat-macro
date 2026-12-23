@@ -438,12 +438,22 @@ namespace PoeChatMacro
             {
                 foreach (Run run in item.Runs)
                 {
-                    Font f = run.Role == RunRole.Ledger ? Theme.FontDigits : Theme.FontBodyMedium;
                     // DrawAt answers with the text's advance, not with the next x.
-                    x += Kit.DrawAt(g, run.Text, f, ColourOf(run.Role), x, baseline) + 4;
+                    x += Kit.DrawAt(g, run.Text, FaceOf(run.Role), ColourOf(run.Role), x, baseline) + 4;
                 }
                 x += Kit.Gap12 - 4;
             }
+        }
+
+        // ONE optical size across the strip. The kit gives digits the mono face and words the body
+        // face at the same 9 pt, but a point size is not an optical size: the mono face inks a figure
+        // 10 px where the body face inks a capital 8, so the numbers stood a quarter taller than the
+        // words beside them and the line read as noise ("цифры сильно больше букв", 2026-12-23).
+        // Theme.FontStripDigits is the same mono face a size down - 9 px of ink, and the body face's
+        // own 7 px figure advance, so nothing reflows. Emphasis here is colour and weight, never size.
+        internal static Font FaceOf(RunRole role)
+        {
+            return role == RunRole.Ledger ? Theme.FontStripDigits : Theme.FontBodyMedium;
         }
 
         // The redesign's tokens, by name (OverlayModel chooses the name, never the colour).
