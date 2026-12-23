@@ -5,11 +5,18 @@ rem                                  pointed at a window title that does not exi
 rem                                  so it cannot type into whatever has focus.
 rem   PoEChatMacro-invite-tests.exe  offline suites: log parsing, classifier, engine, wiring.
 setlocal
+rem Every source is named relative to the repository root, and the two csc
+rem lines are built into a response file: spelled out in full they grew past
+rem cmd.exe's 8191-character limit in a worktree with a long path, and cmd then
+rem truncated the line, csc was handed a bare "^", the invite exe was never
+rem built and the script exited 9009 with only the macro suite reported.
+set ROOT=%~dp0..
+pushd "%ROOT%"
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
-set SRC="%~dp0..\src\Theme.cs" "%~dp0..\src\Controls.cs" "%~dp0..\src\Program.cs"
-set NEW="%~dp0..\src\ChatLog.cs" "%~dp0..\src\Classifier.cs" "%~dp0..\src\InviteEngine.cs" "%~dp0..\src\DecisionLog.cs" "%~dp0..\src\Updater.cs" "%~dp0..\src\Telegram.cs" "%~dp0..\src\ScreenGrab.cs" "%~dp0..\src\PartyPanel.cs" "%~dp0..\src\Stencil.cs" "%~dp0..\src\InviteBack.cs" "%~dp0..\src\VocabEditor.cs" "%~dp0..\src\Journal.cs" "%~dp0..\src\Questions.cs" "%~dp0..\src\GameText.cs" "%~dp0..\src\GameEyes.cs" "%~dp0..\src\Promote.cs" "%~dp0..\src\InviteNotice.cs"
+set SRC="src\Theme.cs" "src\Controls.cs" "src\Program.cs"
+set NEW="src\ChatLog.cs" "src\Classifier.cs" "src\InviteEngine.cs" "src\DecisionLog.cs" "src\Updater.cs" "src\Telegram.cs" "src\ScreenGrab.cs" "src\PartyPanel.cs" "src\Stencil.cs" "src\InviteBack.cs" "src\VocabEditor.cs" "src\Journal.cs" "src\Questions.cs" "src\GameText.cs" "src\GameEyes.cs" "src\Promote.cs" "src\InviteNotice.cs"
 rem the redesign (docs/REDESIGN.md): its window shell, kit and pages
-set NEW=%NEW% "%~dp0..\src\Kit.cs" "%~dp0..\src\Bands.cs" "%~dp0..\src\FeedList.cs" "%~dp0..\src\Shell.cs" "%~dp0..\src\Page.Session.cs" "%~dp0..\src\Page.Messages.cs" "%~dp0..\src\Page.Settings.cs" "%~dp0..\src\Page.SettingsMore.cs"
+set NEW=%NEW% "src\Kit.cs" "src\Bands.cs" "src\FeedList.cs" "src\Shell.cs" "src\Page.Session.cs" "src\Page.Messages.cs" "src\Page.Settings.cs" "src\Page.SettingsMore.cs"
 rem The evidence frames live outside git: the tests that need them skip
 rem honestly when they are not there. Both paths can be set from outside,
 rem which is how a second worktree of this repository points at the one
@@ -19,42 +26,41 @@ if not defined POE_FRAMES set POE_FRAMES=%~dp0..\..\poe-craft\ocr-handoff\frames
 
 rem The overlay's own sources go on a line of their own: the long list above
 rem is edited from two branches at once.
-set NEW=%NEW% "%~dp0..\src\ChatFeed.cs"
-set NEW=%NEW% "%~dp0..\src\Taught.cs"
+set NEW=%NEW% "src\ChatFeed.cs"
+set NEW=%NEW% "src\Taught.cs"
 rem payment collection (docs/superpowers/specs/2026-12-23-payment-collection-design.md)
-set NEW=%NEW% "%~dp0..\src\Debtors.cs"
-set NEW=%NEW% "%~dp0..\src\OverlayModel.cs"
-set NEW=%NEW% "%~dp0..\src\OverlayWindow.cs" "%~dp0..\src\OverlayShield.cs"
-set NEW=%NEW% "%~dp0..\src\Haggle.cs"
+set NEW=%NEW% "src\Debtors.cs"
+set NEW=%NEW% "src\OverlayModel.cs"
+set NEW=%NEW% "src\OverlayWindow.cs" "src\OverlayShield.cs"
+set NEW=%NEW% "src\Haggle.cs"
 rem payment collection (docs\superpowers\specs\2026-12-23-payment-collection-design.md)
-set NEW=%NEW% "%~dp0..\src\Ledger.cs"
+set NEW=%NEW% "src\Ledger.cs"
 rem the payment panel (docs\superpowers\specs\2026-12-23-payment-collection-design.md, 9)
-set NEW=%NEW% "%~dp0..\src\PayPanelModel.cs" "%~dp0..\src\PayPanel.cs"
+set NEW=%NEW% "src\PayPanelModel.cs" "src\PayPanel.cs"
 
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
 rem and in the order README's build line has them: csc runs a partial class's
 rem field initializers file by file, in the order the files are given.
-set SRC=%SRC% "%~dp0..\src\MainForm.LogEngine.cs" "%~dp0..\src\MainForm.ScreenParty.cs" "%~dp0..\src\MainForm.Settings.cs" "%~dp0..\src\MainForm.Telegram.cs" "%~dp0..\src\MainForm.Typing.cs"
+set SRC=%SRC% "src\MainForm.LogEngine.cs" "src\MainForm.ScreenParty.cs" "src\MainForm.Settings.cs" "src\MainForm.Telegram.cs" "src\MainForm.Typing.cs"
 
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
-"%CSC%" -nologo -target:exe -platform:x64 -main:MacroTests -out:"%OUT1%" %REFS% %SRC% %NEW% "%~dp0MacroTests.cs"
-if errorlevel 1 exit /b 1
+set RSP1=%TEMP%\pcm-macro-%RANDOM%.rsp
+> "%RSP1%" echo -nologo -target:exe -platform:x64 -main:MacroTests -out:"%OUT1%" %REFS%
+>> "%RSP1%" echo %SRC% %NEW% "tests\MacroTests.cs"
+"%CSC%" @"%RSP1%"
+if errorlevel 1 (del "%RSP1%" 2>nul & popd & exit /b 1)
+del "%RSP1%" 2>nul
 
 set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
-"%CSC%" -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% %SRC% %NEW% ^
-  "%~dp0TestKit.cs" "%~dp0TestMain.cs" "%~dp0ChatLogTests.cs" "%~dp0ClassifierTests.cs" ^
-  "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs" ^
-  "%~dp0SeamTests.cs" "%~dp0ChatFeedTests.cs" "%~dp0OverlayFeedTests.cs" "%~dp0TaughtTests.cs" "%~dp0OverlayModelTests.cs" "%~dp0OverlayWindowTests.cs" ^
-  "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs" "%~dp0TelegramTests.cs" "%~dp0PartyPanelTests.cs" ^
-  "%~dp0PayPanelTests.cs" "%~dp0ThemeTests.cs" "%~dp0StencilTests.cs" "%~dp0InviteBackTests.cs" ^
-  "%~dp0ControlsTests.cs" "%~dp0JournalTests.cs" "%~dp0QuestionsTests.cs" ^
-  "%~dp0DebtorsTests.cs" ^
-  "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
-  "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" "%~dp0LedgerTests.cs" ^
-  "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"
-if errorlevel 1 exit /b 1
+set RSP2=%TEMP%\pcm-invite-%RANDOM%.rsp
+> "%RSP2%" echo -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS%
+>> "%RSP2%" echo %SRC% %NEW%
+>> "%RSP2%" echo "tests\TestKit.cs" "tests\TestMain.cs" "tests\ChatLogTests.cs" "tests\ClassifierTests.cs" "tests\ModelClassifierTests.cs" "tests\EngineTests.cs" "tests\WiringTests.cs" "tests\SeamTests.cs" "tests\ChatFeedTests.cs" "tests\OverlayFeedTests.cs" "tests\TaughtTests.cs" "tests\OverlayModelTests.cs" "tests\OverlayWindowTests.cs" "tests\UpdaterTests.cs" "tests\VocabTests.cs" "tests\TelegramTests.cs" "tests\PartyPanelTests.cs" "tests\PayPanelTests.cs" "tests\ThemeTests.cs" "tests\StencilTests.cs" "tests\InviteBackTests.cs" "tests\ControlsTests.cs" "tests\JournalTests.cs" "tests\QuestionsTests.cs" "tests\DebtorsTests.cs" "tests\GameEyesTests.cs" "tests\PromoteTests.cs" "tests\InviteNoticeTests.cs" "tests\FeedTests.cs" "tests\HaggleTests.cs" "tests\LedgerTests.cs" "tests\E2EHarness.cs" "tests\E2EScenarios.cs"
+"%CSC%" @"%RSP2%"
+if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
+del "%RSP2%" 2>nul
 
 echo --- macro suite
 "%OUT1%"
@@ -62,5 +68,6 @@ set RC1=%errorlevel%
 echo --- invite suite
 "%OUT2%"
 set RC2=%errorlevel%
+popd
 if not "%RC1%"=="0" exit /b %RC1%
 exit /b %RC2%
