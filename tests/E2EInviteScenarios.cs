@@ -101,7 +101,7 @@ namespace PoeChatMacro
         private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
         {
             {
-                "back-past-the-slots",
+                "back-past-the-slots",       // FIXED: InviteEngine.NoRoom, which MainForm.PartyIsFull now reads
                 "with every slot spent the invite-back's gate is still open: the ordinary cap stops the cycle "
                 + "WITHOUT setting the engine's PartyFull (InviteEngine.SendInvite, the \"InvitesSent >= Slots\" "
                 + "branch), and only the Stop button closes roundOpen - deliberately, so the screen goes on being "
@@ -112,7 +112,8 @@ namespace PoeChatMacro
                 + "nowhere on that path - the sixth man MayRun's own partyFull guard exists to refuse. Stopped "
                 + "by the cap that queued line ages out unread; with \"only the game decides\" ticked the cap "
                 + "stops nothing, the sender is still running and it is typed (MainForm.ScreenParty.cs "
-                + "PollInvitesByReading, InviteBack.cs MayRun)"
+                + "PollInvitesByReading, InviteBack.cs MayRun). Fixed by asking the engine the question the "
+                + "gate means - InviteEngine.NoRoom, the slots included - instead of PartyFull alone"
             }
         };
 
@@ -411,7 +412,7 @@ namespace PoeChatMacro
         // step is the control for the one after it. Everything the gate asks
         // for is in place and said so: the eyes are loaded (the journal line),
         // the game is in front, the round is still open. The only thing left
-        // that should stop it is the spent slot - and it does not.
+        // that stops it is the spent slot - and that is what this pins.
         //
         // The plate itself cannot be put in front of the real window at this
         // commit: E2EHarness.ShowFrame names the missing seam, and scenario 4b
@@ -438,8 +439,9 @@ namespace PoeChatMacro
             "quiet                                      for 1500",
             "red:      count /invite * = 2",
             "count     /invite * = 1",
-            "// and the gate opens anyway - the spent slot stops nothing",
-            "known back-past-the-slots: field lastInviteTry = 01/01/0001 00:00:00"
+            "// and the gate stays shut on the spent slot: the stamp the poll",
+            "// writes the moment it is let through is still untouched",
+            "field     lastInviteTry = 01/01/0001 00:00:00"
         };
 
         // ------------------------------------------------------------------ 11

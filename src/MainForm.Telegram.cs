@@ -849,8 +849,7 @@ namespace PoeChatMacro
             {
                 if (engine == null) return "программа ещё не готова";
                 if (engine.IsIgnored(name)) return "он в списке игнора";
-                if (engine.PartyFull || (!engine.Config.OnlyGameFull && engine.InvitesSent >= engine.Config.Slots))
-                    return "пати уже полная";
+                if (engine.NoRoom) return "пати уже полная";
             }
             string blocked = TgTypingBlocked();
             if (blocked.Length > 0) return blocked;

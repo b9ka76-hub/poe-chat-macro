@@ -19,6 +19,8 @@ namespace PoeChatMacro
             HarvestRefusesRubbish();
             SocialKeyIsAScancode();
             TheGateHoldsEveryWayRound();
+            NoRoomIsTheQuestionTheGateMeans();
+            TheFormHandsTheGateTheSlotsToo();
             AnInviteBackIsAnArrival();
             AnInviteBackFillsTheParty();
             TheReadingPathTellsTheEngine();
@@ -245,6 +247,96 @@ namespace PoeChatMacro
                 "the retry interval is between 2 and 10 seconds: " + every);
         }
 
+
+        // MayRun's third argument is "the party is full", and the engine has
+        // two different answers to that. PartyFull is the game's word and the
+        // panel's; the ordinary slot cap stops the cycle WITHOUT setting it, on
+        // purpose - five invites are not five players. Handed PartyFull alone,
+        // the gate read "there is room" with every slot spent and the
+        // invite-back typed a sixth /invite. NoRoom is the question it means.
+        public static void NoRoomIsTheQuestionTheGateMeans()
+        {
+            DateTime t0 = new DateTime(2026, 12, 23, 18, 0, 0, DateTimeKind.Utc);
+
+            InviteEngine e = Round(1, t0);
+            TestKit.Ok(!e.NoRoom, "an empty round has room");
+            TestKit.Eq(Acts(e, "@From Brakka: +", t0.AddSeconds(3), ActionKind.StopCycle), 1,
+                "the one slot is spent and the cycle stops itself");
+            TestKit.Ok(!e.PartyFull, "the cap does not say the party is full - nobody has walked in");
+            TestKit.Ok(e.NoRoom, "but there is no room for a sixth man, which is what the gate asks");
+
+            // His own switch: with only the game judging, the invite count
+            // stops nothing - here either.
+            InviteConfig only = new InviteConfig();
+            only.Slots = 1;
+            only.OnlyGameFull = true;
+            InviteEngine g = new InviteEngine(only, Classifier.ByWords);
+            g.NewRound(t0);
+            Acts(g, "@From Brakka: +", t0.AddSeconds(3), ActionKind.Invite);
+            TestKit.Ok(!g.NoRoom, "with \"only the game decides\" on, a spent slot is not a full party");
+            g.Feed(new ChatLine { Kind = ChatKind.PartyFull, Name = "", Text = "" }, t0.AddSeconds(4));
+            TestKit.Ok(g.NoRoom, "and the game's own refusal is");
+
+            // A party the panel counted full stays "no room" when a member
+            // walks out: another man costs him a press of Start (his rule of
+            // 2026-12-23, and WasFull is what holds it).
+            InviteConfig refill = new InviteConfig();
+            refill.Slots = 2;
+            refill.ResumeOnLeave = true;
+            InviteEngine r = new InviteEngine(refill, Classifier.ByWords);
+            r.NewRound(t0);
+            r.SeeParty(2, t0.AddSeconds(10), true);
+            TestKit.Ok(r.NoRoom, "a full panel is no room");
+            r.SeeParty(1, t0.AddSeconds(12), true);
+            TestKit.Ok(r.NoRoom, "and a member leaving a party that HAS been full does not give it back");
+
+            // The refill that does still work: the game refused an invite on a
+            // party of three, the panel says two, and the room comes back with
+            // the budget - the one case the invite-back must not be shut out of.
+            InviteConfig told = new InviteConfig();
+            told.Slots = 5;
+            told.ResumeOnLeave = true;
+            InviteEngine s = new InviteEngine(told, Classifier.ByWords);
+            s.NewRound(t0);
+            for (int i = 1; i <= 3; i++)
+                Acts(s, "@From Buyer" + i + ": +", t0.AddSeconds(i), ActionKind.Invite);
+            s.Feed(new ChatLine { Kind = ChatKind.PartyFull, Name = "", Text = "" }, t0.AddSeconds(5));
+            TestKit.Ok(s.NoRoom, "the game's refusal is no room, below the slots or not");
+            s.SeeParty(2, t0.AddSeconds(6), true);
+            TestKit.Ok(!s.NoRoom, "and the refill on a party never counted full hands the room back");
+        }
+
+        // The form is what hands the gate that reading, and handing it the
+        // wrong one is the whole bug: PartyIsFull has to answer NoRoom.
+        public static void TheFormHandsTheGateTheSlotsToo()
+        {
+            TestKit.Suite("InviteBack: the form hands the gate the slots too");
+
+            DateTime now = new DateTime(2026, 12, 23, 18, 0, 0, DateTimeKind.Utc);
+            MainForm f = new MainForm();
+            try
+            {
+                InviteEngine e = Round(1, now);
+                E2EHarness.SetF(f, "engine", e);
+                TestKit.Eq(E2EHarness.Call(f, "PartyIsFull"), false,
+                    "the control: an empty round reads as room for one more");
+                TestKit.Ok(InviteBack.MayRun(true, true, false, true, true, now, DateTime.MinValue,
+                    InviteBack.InviteBackEverySeconds), "so the gate would open on it");
+
+                Acts(e, "@From Brakka: +", now.AddSeconds(3), ActionKind.Invite);
+                TestKit.Ok(!e.PartyFull, "the fixture: the slot is spent and PartyFull is still false");
+                TestKit.Eq(E2EHarness.Call(f, "PartyIsFull"), true,
+                    "the spent slot reads as a full party");
+                TestKit.Ok(!InviteBack.MayRun(true, true, (bool)E2EHarness.Call(f, "PartyIsFull"), true, true,
+                    now, DateTime.MinValue, InviteBack.InviteBackEverySeconds),
+                    "and the gate shuts on it");
+
+                // No engine at all is "do nothing", not "there is room".
+                E2EHarness.SetF(f, "engine", null);
+                TestKit.Eq(E2EHarness.Call(f, "PartyIsFull"), true, "and no engine is no room either");
+            }
+            finally { f.Dispose(); }
+        }
 
         // ---- the engine's half ------------------------------------------
         //

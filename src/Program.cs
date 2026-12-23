@@ -2075,12 +2075,18 @@ namespace PoeChatMacro
         //      alt-tabbed and has moved it himself since.
         private DateTime lastInviteTry = DateTime.MinValue;
 
+        // What the gate above is handed: is the party full, by any of the
+        // readings that mean "no room for one more" (InviteEngine.NoRoom)? It
+        // used to answer engine.PartyFull alone, which is only the game's own
+        // word and the panel's - so after "Party full - 5 invited." the cap had
+        // stopped the cycle, the flag was still false, the round stays open
+        // until the Stop button, and the invite-back walked a sixth man in.
         private bool PartyIsFull()
         {
             lock (engineLock)
             {
                 if (engine == null) return true;    // no engine: do nothing at all
-                return engine.PartyFull;
+                return engine.NoRoom;
             }
         }
 

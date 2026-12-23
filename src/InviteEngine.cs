@@ -99,6 +99,23 @@ namespace PoeChatMacro
         // last run may still be in the party.
         public bool PartyFull;
 
+        // Is there no room for one more? The one reading of a full party, for
+        // every path that puts somebody in it: the whisper below, the owner's
+        // click (InviteByHand), the phone, and the gate in front of inviting
+        // back (MainForm.PartyIsFull -> InviteBack.MayRun).
+        //
+        // PartyFull alone is NOT that reading, and asking it instead is how a
+        // sixth man got in: the ordinary cap stops the cycle without setting
+        // the flag (SendInvite below says why - five invites are not five
+        // players), so with every slot spent PartyFull is still false, and the
+        // invite-back read "there is room" and typed another /invite. With
+        // "only the game decides" on, the invite count stops nothing here
+        // either - which is what that switch means.
+        public bool NoRoom
+        {
+            get { return PartyFull || (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots); }
+        }
+
         // How long this round took to fill, in seconds, or -1 while it has
         // not filled yet. The clock is the caller's, like every other time in
         // here: NewRound(now) starts it, the last invite or the game's own
@@ -394,7 +411,7 @@ namespace PoeChatMacro
                 return;
             }
 
-            if (PartyFull || (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots)) Remember(name);
+            if (NoRoom) Remember(name);
             else SendInvite(name, acts, now);
         }
 
@@ -736,8 +753,7 @@ namespace PoeChatMacro
             if (Has(_invited, name)) return HandOutcome.AlreadyInvited;
             if (Same(_lastInvited, name) && _streak >= InviteConfig.ReinviteCap)
                 return HandOutcome.ReinviteCap;
-            if (PartyFull || (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots))
-                return HandOutcome.PartyFull;
+            if (NoRoom) return HandOutcome.PartyFull;
             SendInvite(name, acts, now);
             return HandOutcome.Invited;
         }
