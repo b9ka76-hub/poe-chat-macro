@@ -302,7 +302,12 @@ namespace PoeChatMacro
             "// the panel disagrees: one of three, so two slots are really free",
             "seen      1",
             "journal   CYCLE resume: resume - 1 of 3 on screen.   within 4000",
-            "typed     *                                within 4000",
+            // A resume has to start a whole new sender thread before it can type, and on a
+            // machine with other suites running that took longer than four seconds more than
+            // once. Every limit here is an upper bound, never a measurement of how fast the
+            // program is: this one is generous on purpose, and the step still fails if the
+            // resume types nothing at all.
+            "typed     *                                within 20000",
             "field     engine.PartyFull = False",
             "red:      field engine.InvitesSent = 2",
             "field     engine.InvitesSent = 1",
