@@ -26,6 +26,7 @@ namespace PoeChatMacro
             TwoNoticesOverEachOtherAreUnreadable();
             BlindEyesSayWhyAndSeeNothing();
             CountAnswersByKindAndName();
+            ARefusedRowIsCountedAndNotHidden();
 
             TestKit.Suite("Party notices: the game's replies");
             EveryRefusalHasItsKind();
@@ -284,6 +285,52 @@ namespace PoeChatMacro
             TestKit.Eq(r.Count(NoticeKind.YouLeft, ""), 0, "и мы не выходили");
         }
 
+        // A band that could not be GRABBED increments neither Lines nor Unreadable - it leaves no trace in
+        // the reading at all - so a notice sitting on it is simply absent, and absent reads exactly like
+        // "that row held nothing". Seen is no help: Read sets it as soon as ONE band of the eight comes
+        // back. Grabbed/Rows is the only thing that says the whole stack was looked at, and the promote
+        // click's baseline rests on precisely that difference (I5).
+        private static void ARefusedRowIsCountedAndNotHidden()
+        {
+            List<int> rows = Promote.NoticeRows(1080);
+            DateTime now = new DateTime(2026, 12, 23, 3, 13, 0);
+
+            // the same stack, read twice: once whole, once with the row that holds the plate refused
+            NoticeReading whole = PartyNotices.Read(Rows(rows, -1), 1920, 1080, now);
+            TestKit.Ok(whole.Seen, "стопка снята");
+            TestKit.Eq(whole.Rows, Promote.NoticeLines, "спрошены все восемь строк");
+            TestKit.Eq(whole.Grabbed, Promote.NoticeLines, "и все восемь снялись");
+            TestKit.Ok(whole.Whole, "чтение полное");
+            TestKit.Eq(whole.Count(NoticeKind.BecameLeader, "Runner1"), 1, "плашка о лидерстве прочитана");
+
+            NoticeReading short_ = PartyNotices.Read(Rows(rows, 0), 1920, 1080, now);
+            TestKit.Ok(short_.Seen, "семь строк из восьми - Seen всё ещё true");
+            TestKit.Eq(short_.Count(NoticeKind.BecameLeader, "Runner1"), 0,
+                       "а плашки в чтении нет - ровно как у пустой стопки");
+            TestKit.Eq(short_.Lines, whole.Lines - 1, "пропущенная строка не считается прочитанной");
+            TestKit.Eq(short_.Unreadable, 0, "и нечитаемой тоже не считается: следа она не оставляет");
+            TestKit.Eq(short_.Grabbed, Promote.NoticeLines - 1, "единственный след - счёт снятого");
+            TestKit.Ok(!short_.Whole, "и поэтому чтение не полное");
+
+            // nothing at all came back: Seen false, and Whole false with it
+            NoticeReading none = PartyNotices.Read(new BlindRowEyes(rows, -2), 1920, 1080, now);
+            TestKit.Ok(!none.Seen, "не снялось ничего");
+            TestKit.Ok(!none.Whole, "и полным такое чтение не бывает");
+            TestKit.Eq(none.Grabbed, 0, "снято ноль строк");
+            TestKit.Ok(PartyNotices.Read(null, 1920, 1080, now).Whole == false,
+                       "без глаз - тоже не полное");
+        }
+
+        // The stack with one leader plate on its bottom row, through eyes that refuse the band at
+        // `refuseRow` (-1 refuses nothing, -2 refuses every row).
+        private static BlindRowEyes Rows(List<int> rows, int refuseRow)
+        {
+            BlindRowEyes e = new BlindRowEyes(rows, refuseRow);
+            e.Put("Runner1 has become a leader of your party.", 1340, 1780, rows[0]);
+            e.Put("Buyer_2 has joined your party.", 1340, 1750, rows[1]);
+            return e;
+        }
+
         // ---- GameReply -----------------------------------------------------
 
         private const string Head =
@@ -414,13 +461,52 @@ namespace PoeChatMacro
 
             TheJoinFrame();
             TheLeaderFrame();
+            TheParsedNameIsAPanelName("party-leader-notice-1920x1080.png");
+        }
 
-            // Design 10.3 also asks that the first word of each notice equal
-            // the name PartyRows reads on the same frame. PartyRows is core 2
-            // and is not in this tree yet, so that comparison is not run here
-            // rather than approximated.
-            TestKit.Skip("первое слово оповещения == имя строки панели",
-                         "PartyRows (ядро 2) ещё не в дереве");
+        // Design 10.3's last comparison, in its strict form: the name PartyNotices PARSED out of a notice,
+        // against the name PartyRows read off the panel of the SAME frame. Two rectangles at opposite
+        // corners of one picture, two readers, one answer.
+        //
+        // It used to be a bare TestKit.Skip reading "PartyRows (ядро 2) ещё не в дереве". That was true
+        // where it was written - the two cores were built in parallel worktrees and met only at a merge -
+        // and false from the merge onwards: src\PartyRows.cs is compiled into this very test exe. The
+        // weaker form next door (PartyRowsTests.TheNamesMatchANoticeOnTheSameFrame) compares the FIRST
+        // TOKEN of a notice line; this one compares what Parse returned, which is the string the handover
+        // actually matches the runner against.
+        private static void TheParsedNameIsAPanelName(string file)
+        {
+            FrameEyes eye = Frame(file);
+            if (eye == null) { TestKit.Skip("разобранное имя == имя строки панели", "нет кадра"); return; }
+
+            NoticeReading r = PartyNotices.Read(eye, 1920, 1080, DateTime.Now);
+            RowsReading panel = PartyRows.Read(eye, 1920, 1080, true, DateTime.Now);
+            if (!r.Seen || panel == null || panel.Seen != RowsSeen.Rows)
+            {
+                TestKit.Check(false, "разобранное имя == имя строки панели",
+                              "кадр не прочитан обоими ядрами");
+                return;
+            }
+
+            List<string> onPanel = new List<string>();
+            for (int i = 0; i < panel.Rows.Length; i++)
+                if (panel.Rows[i].Name != null) onPanel.Add(panel.Rows[i].Name);
+
+            int named = 0, matched = 0;
+            for (int i = 0; i < r.Notices.Count; i++)
+            {
+                string who = r.Notices[i].Name;
+                if (who == null || who.Length == 0) continue;     // the four addressed to us carry no name
+                named++;
+                for (int k = 0; k < onPanel.Count; k++)
+                    if (Promote.SameName(who, onPanel[k])) { matched++; break; }
+            }
+
+            // Counts only, never a name: a notice carries another player's handle.
+            TestKit.Ok(named > 0, file + ": оповещения с именем есть (" + named + ")");
+            TestKit.Ok(onPanel.Count > 0, file + ": и панель дала имена (" + onPanel.Count + ")");
+            TestKit.Check(matched > 0, "разобранное имя == имя строки панели",
+                          matched + " из " + named + " совпало с именами панели (" + onPanel.Count + ")");
         }
 
         // The owner's join frame holds four notices on four stack lines: each
@@ -486,7 +572,17 @@ namespace PoeChatMacro
             // player's name. Counts and comparisons only.
             Console.WriteLine("      " + file + ": строк " + r.Lines
                               + ", нечитаемых " + r.Unreadable
+                              + ", снято " + r.Grabbed + " из " + r.Rows
                               + ", оповещений " + r.Notices.Count);
+
+            // The promote step will not click unless the reading it measures its click against is Whole, so
+            // what Whole costs is measured HERE, on the owner's own frames, and not assumed: a healthy
+            // screen must pass it. Every one of the eight stack lines comes back from the grab - and
+            // several of them hold ink that is not a notice, which is exactly why "nothing unreadable"
+            // could never be part of the test (this frame: Unreadable above).
+            TestKit.Eq(r.Rows, Promote.NoticeLines, file + ": спрошены все восемь строк стопки");
+            TestKit.Eq(r.Grabbed, Promote.NoticeLines, file + ": и все восемь снялись");
+            TestKit.Ok(r.Whole, file + ": чтение полное - по такому клик разрешён");
             return r.Seen ? r : null;
         }
 
@@ -509,6 +605,96 @@ namespace PoeChatMacro
             for (int i = 0; i < r.Notices.Count; i++)
                 if (r.Notices[i].Kind == kind) names.Add(r.Notices[i].Name);
             return names;
+        }
+    }
+
+    // Eyes that can refuse ONE row of the notice stack while answering the rest, which is what our own
+    // window over the band, or a grab caught mid-flip, really does. FakeEyes (tests\PromoteTests.cs) always
+    // grants a grab, so it cannot show the case the promote click's baseline is about.
+    internal sealed class BlindRowEyes : IScreenText
+    {
+        private sealed class Line
+        {
+            public int X0, X1, CentreY;
+            public string Text;
+        }
+
+        private readonly List<Line> lines = new List<Line>();
+        private readonly List<int> rows;
+        private readonly int refuseRow;           // an index into rows; -1 refuses nothing, -2 refuses all
+
+        public BlindRowEyes(List<int> stackRows, int refuseRowIndex)
+        {
+            rows = stackRows;
+            refuseRow = refuseRowIndex;
+        }
+
+        public string Blind { get { return ""; } }
+
+        public void Put(string text, int x0, int x1, int centreY)
+        {
+            Line l = new Line();
+            l.X0 = x0; l.X1 = x1; l.CentreY = centreY; l.Text = text;
+            lines.Add(l);
+        }
+
+        private bool Refused(int y, int h)
+        {
+            if (refuseRow == -2) return true;
+            if (refuseRow < 0 || refuseRow >= rows.Count) return false;
+            int centre = rows[refuseRow];
+            return centre >= y && centre < y + h;
+        }
+
+        public byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string note)
+        {
+            note = ""; gotW = 0; gotH = 0;
+            if (w <= 0 || h <= 0) { note = "пустая область"; return null; }
+            if (Refused(y, h)) { note = "полосу не снять"; return null; }
+            byte[] b = new byte[w * h];
+            for (int i = 0; i < lines.Count; i++)
+            {
+                Line l = lines[i];
+                int ly = l.CentreY - y;
+                for (int ry = ly - 4; ry <= ly + 4; ry++)
+                {
+                    if (ry < 0 || ry >= h) continue;
+                    for (int lx = l.X0; lx <= l.X1; lx++)
+                    {
+                        int rx = lx - x;
+                        if (rx >= 0 && rx < w) b[ry * w + rx] = 200;
+                    }
+                }
+            }
+            gotW = w; gotH = h;
+            return b;
+        }
+
+        private Line At(int x, int y, int w, int h)
+        {
+            for (int i = 0; i < lines.Count; i++)
+            {
+                Line l = lines[i];
+                if (l.CentreY < y || l.CentreY >= y + h) continue;
+                if (l.X0 < x || l.X1 > x + w - 1) continue;      // the box must hold it whole
+                return l;
+            }
+            return null;
+        }
+
+        public bool Confirm(int x, int y, int w, int h, string expected, out string note)
+        {
+            Line l = At(x, y, w, h);
+            if (l == null) { note = "no text"; return false; }
+            note = "";
+            return l.Text == expected;
+        }
+
+        public string ReadLine(int x, int y, int w, int h, out string note)
+        {
+            note = "";
+            Line l = At(x, y, w, h);
+            return l == null ? null : l.Text;
         }
     }
 }

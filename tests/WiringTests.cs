@@ -2946,16 +2946,32 @@ namespace PoeChatMacro
                 InviteConfig ic = cfg.ToInviteConfig();
 
                 const int CallMs = 1000;
+
+                // The stub SAYS it was entered, and the main thread waits on that - it does not sleep 200 ms
+                // and hope. The sleep was a race whose failure direction was a false PASS: on a loaded
+                // machine the watcher may not have reached the gateway call by the mark, and the main thread
+                // then takes an uncontended lock, measures ~0 ms and passes whether or not the call is back
+                // under the engine lock. `inside` is the one instant that discriminates - the call has begun
+                // and has not returned, which is exactly when a lock held across it would be held.
+                ManualResetEvent entered = new ManualResetEvent(false);
+                int inside = 0;
+                ThreadStart began = delegate { Interlocked.Increment(ref inside); entered.Set(); };
+                ThreadStart done = delegate { Interlocked.Decrement(ref inside); };
+
                 InviteEngine e = new InviteEngine(ic, delegate(string[] h, string t)
                 {
-                    Thread.Sleep(CallMs);
+                    began();
+                    try { Thread.Sleep(CallMs); }
+                    finally { done(); }
                     return new Verdict(ChatLabel.Buy, TopicId.None);
                 });
                 SetF(f, "engineCfg", ic);
                 SetF(f, "engine", e);
                 SetF(f, "model", new ModelClassifier(delegate(string[] h, string t)
                 {
-                    Thread.Sleep(CallMs);
+                    began();
+                    try { Thread.Sleep(CallMs); }
+                    finally { done(); }
                     return "BUY";
                 }));
 
@@ -2969,16 +2985,24 @@ namespace PoeChatMacro
                 watcher.IsBackground = true;
                 watcher.Start();
 
-                Thread.Sleep(200);                  // it is inside the slow part now
+                // Wait on the condition, not on a clock: the gateway call has begun.
+                bool begun = entered.WaitOne(CallMs * 10, false);
                 Stopwatch sw = Stopwatch.StartNew();
+                bool stillIn = Interlocked.CompareExchange(ref inside, 0, 0) > 0;
                 lock (engineLock) { }               // what every UI refresh does
                 sw.Stop();
                 watcher.Join(10000);
 
+                // These two are the check, and without them the measurement below means nothing: a pass
+                // taken before the call began, or after it returned, is a pass taken against no contention
+                // at all. They are what the 200 ms sleep could not say.
+                TestKit.Ok(begun, "the gateway call really was entered");
+                TestKit.Ok(stillIn, "and it was still in flight when the UI asked for the lock");
                 TestKit.Ok(sw.ElapsedMilliseconds < CallMs / 2,
                     "the UI gets the lock while the gateway is still thinking ("
                     + sw.ElapsedMilliseconds + " ms)");
                 TestKit.Eq(e.InvitesSent, 1, "and the whisper was still acted on");
+                entered.Close();
             }
             finally { f.Dispose(); }
         }
@@ -5289,18 +5313,34 @@ namespace PoeChatMacro
             // that.
             List<string> calls = LinesUsing(code, "CancelHandover");
             int guardless = 0;
-            string bad = "";
+            string bad = "", every = "";
             for (int i = 0; i < calls.Count; i++)
             {
                 string line = calls[i].Trim();
+                every += "\n      " + line;
                 if (line.IndexOf("private void CancelHandover(") >= 0) continue;   // the declaration
                 if (line.IndexOf("HandoverRunning()") >= 0) continue;
                 guardless++;
                 bad += "\n      " + line;
             }
             TestKit.Eq(guardless, 0, "every cancel site asks HandoverRunning() first" + bad);
-            TestKit.Ok(calls.Count >= 8,
-                "and there are as many of them as there are owner actions: " + calls.Count);
+
+            // EXACTLY ten: one declaration and nine owner actions (the box, Stop, the owner's Start, the
+            // owner's stop of a watch, a manual lap, the panic's UI part, F8, a profile load, the window
+            // closing). A floor of ">= 8" left two whole paths inside the slack - proven by deleting the
+            // box's cancel and the profile load's and running the suite: 8931 / 3, every failure unrelated,
+            // and this sweep still PASS at "owner actions: 8". A deleted site now has to be re-argued here,
+            // and the two that the floor was hiding are driven end to end in E2EHandoverScenarios (H8, H9).
+            TestKit.Eq(calls.Count, 10,
+                "exactly one declaration and nine owner actions reach the cancel: " + calls.Count + every);
+
+            // The two sites the old floor was hiding, by the reason each names. Read off the RAW source:
+            // CodeOnly blanks string literals, so in `code` the reason is gone and only the count above can
+            // speak for them. Both are also driven end to end, in E2EHandoverScenarios H8 and H9.
+            TestKit.Ok(src.IndexOf("CancelHandover(\"the box was cleared\")") >= 0,
+                "unticking the box mid-run still cancels the run it is about");
+            TestKit.Ok(src.IndexOf("CancelHandover(\"profile load\")") >= 0,
+                "and loading a profile still cancels the run that was armed from the old one");
 
             // The panic key is one of them. It used to reach the run only through StopMacro's last line,
             // which cancels a WATCHING run alone - so a panic over a committed run or over the countdown
@@ -5357,6 +5397,50 @@ namespace PoeChatMacro
             int visible = commit.IndexOf("StopMacro(");
             TestKit.Ok(flag >= 0 && visible > flag,
                 "the commit marks itself committed before it stops the spam");
+
+            // The give-up BEFORE the click hands the round back, and the round it hands back is the one he
+            // started - not a new one. NewRound rebases the whole round (the clock, the fill span and the
+            // «Пати собрана» latch with it), and the party here is still FULL: the next readable frame then
+            // re-announced the fill with a span measured from the give-up. What the give-back needs is only
+            // the panel reading forgotten, which ForgetPartyReading is and NewRound was being asked for.
+            // The engine's own side of this is EngineTests.TheGiveBackDoesNotRebaseTheRound.
+            string back = CodeOnly(Body(src, "private void HandoverGiveTheRoundBack(HandoverWhy why)") ?? "");
+            TestKit.Ok(back.Length > 0, "the give-back is there to read");
+            TestKit.Ok(back.IndexOf("engine.ForgetPartyReading()") >= 0,
+                "the give-back forgets the panel reading, which is all B1 asks of the engine");
+            TestKit.Eq(LinesUsing(back, "NewRound").Count, 0,
+                "and does not begin a new round over a party that is still full");
+
+            // I7: "silence typing until Start" was a journal word with nothing behind it - ChatSender.Silence
+            // had no caller in the whole of src\. After the click, on the three reasons a dialog may be
+            // sitting over the chat box, the typing is really silenced now, and the list of reasons is asked
+            // of the run rather than copied here.
+            string ended = CodeOnly(Body(src, "private void HandoverEnded(object token, HandoverView end)") ?? "");
+            TestKit.Ok(ended.Length > 0, "HandoverEnded is there to read");
+            TestKit.Ok(ended.IndexOf("HandoverRun.Silences(why)") >= 0,
+                "it asks the run which reasons silence the typing");
+            TestKit.Ok(ended.IndexOf("sender.Silence(") >= 0, "and really silences it");
+            TestKit.Eq(LinesUsing(CodeOnly(src), "sender.Silence(").Count, 1,
+                "exactly one caller: the owner's own Start is what undoes it");
+            TestKit.Ok(HandoverRun.Silences(HandoverWhy.LeaderNotConfirmed),
+                "no leader notice silences the typing");
+            TestKit.Ok(HandoverRun.Silences(HandoverWhy.WrongLeader), "a leader notice naming somebody else too");
+            TestKit.Ok(HandoverRun.Silences(HandoverWhy.DidNotLeave), "and a /leave the game never confirmed");
+            TestKit.Ok(!HandoverRun.Silences(HandoverWhy.StoppedByOwnerAfterClick),
+                "but his own stop after the click does not: he stopped it himself");
+            TestKit.Ok(!HandoverRun.Silences(HandoverWhy.NotAnnounced),
+                "and neither does a party line that went unechoed - nothing is over the chat box there");
+
+            // Every line the run says is posted under the run's OWN token, as every withdraw already was.
+            // Keyed on `handoverRun` instead, a line decided by a run the window had let go went out under
+            // the NEW run's owner - typed in the round he had just opened and out of reach of the old run's
+            // Withdraw(token).
+            string say = CodeOnly(Body(src, "LineTicket IHandoverWorld.Say(object token, string line)") ?? "");
+            TestKit.Ok(say.Length > 0, "Say takes the token it is to post under");
+            TestKit.Ok(say.IndexOf("ReferenceEquals(r.Token, token)") >= 0,
+                "and refuses a token that is not the run the window holds");
+            TestKit.Ok(say.IndexOf("LineSource.Handover, token") >= 0,
+                "posting under that same token and never under the current run's");
         }
 
         // Stop is the button that cancels the countdown, so it has to be pressable while one ticks - and
