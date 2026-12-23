@@ -1025,8 +1025,43 @@ namespace PoeChatMacro
                 TestKit.Eq(w.StripLineCount, 1, "scrolling to the top does not double the strip");
                 TestKit.Eq(w.ViewTop, Kit.LineH * (1 + w.ChipRows),
                     "the header keeps its line, and the chips keep theirs");
+
+                // The header GROWS: the gear unfolds eleven strip ticks, and on a narrow window they
+                // wrap over several rows. So the feed's view may never be measured against a constant
+                // - it is the window minus whatever the header is right now. Drive the ticks up and
+                // down, and the window small and large, and the invariant has to hold at every step.
+                FeedFillsTheWindow(w, "ticks shut");
+                w.ToggleChecks();
+                TestKit.Ok(w.ChecksOpen, "the gear unfolded the eleven ticks");
+                TestKit.Ok(w.ChipRows >= 2, "which took the header at least one row more");
+                FeedFillsTheWindow(w, "ticks open");
+                w.ClientSize = new Size(320, 120);
+                TestKit.Ok(w.ChipRows >= 3, "a narrow short window wraps the ticks over more rows");
+                FeedFillsTheWindow(w, "ticks open in a small window");
+                w.ToggleChecks();
+                TestKit.Ok(!w.ChecksOpen, "the gear folds them away again");
+                FeedFillsTheWindow(w, "ticks shut again");
             }
             finally { host.Dispose(); }
+        }
+
+        // The one product rule behind the pinned strip, checked without a magic number: the feed's
+        // view is exactly the window minus the header, the scrollbar is that view, and nothing the
+        // window draws reaches past its bottom edge. (The feed's box used to be REMEMBERED from a
+        // client size read inside OnResize, which before the handle exists reports the bordered size
+        // - the box came out 14 px too tall and the bar and its thumb were drawn off the window.)
+        private static void FeedFillsTheWindow(OverlayChatWindow w, string what)
+        {
+            int h = w.ClientSize.Height;
+            TestKit.Ok(w.StripHeight <= h, what + ": the header fits in the window");
+            TestKit.Eq(w.ViewHeight, h - w.StripHeight, what + ": the view is the window minus it");
+            TestKit.Eq(w.ViewTop + w.ViewHeight, h, what + ": and the two together ARE the window");
+            TestKit.Eq(w.BarRect().Top, w.ViewTop, what + ": the bar starts where the feed does");
+            TestKit.Eq(w.BarRect().Bottom, h, what + ": and ends at the window's own bottom");
+            TestKit.Ok(w.ThumbRect().Top >= w.StripHeight, what + ": the thumb stays out of the strip");
+            TestKit.Ok(w.ThumbRect().Bottom <= h, what + ": and never past the bottom of the window");
+            TestKit.Ok(w.FeedBox.Bottom <= h, what + ": the feed's own box ends inside the window");
+            TestKit.Ok(w.FeedBox.Right <= w.ClientSize.Width, what + ": and inside its right edge");
         }
 
         // ------------------------------------------------------------------ one optical size
