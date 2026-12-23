@@ -49,6 +49,17 @@ set SRC=%SRC% "src\MainForm.LogEngine.cs" "src\MainForm.ScreenParty.cs" "src\Mai
 
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 
+rem The program's sources go to csc in a RESPONSE FILE, not on the command line.
+rem cmd truncates one command at 8191 characters AFTER it expands the variables,
+rem and in a git worktree %~dp0 is 88 characters: the invite suite's line reached
+rem 8729 and was cut, csc was handed the bare "^" of a continued line (error
+rem CS2001: Source file '^' could not be found), the suite was never built, and
+rem the run still reported exit 0 with the macro suite alone (measured
+rem 2026-12-23). The list below stays as it is - only where it is handed over
+rem changed - so the build has ~5 KB of room again however deep the tree sits.
+set RSP=%TEMP%\PoEChatMacro-sources-%RANDOM%.rsp
+>"%RSP%" echo %SRC% %NEW%
+
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
 set RSP1=%TEMP%\pcm-macro-%RANDOM%.rsp
 > "%RSP1%" echo -nologo -target:exe -platform:x64 -main:MacroTests -out:"%OUT1%" %REFS%
@@ -61,7 +72,7 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
 set RSP2=%TEMP%\pcm-invite-%RANDOM%.rsp
 > "%RSP2%" echo -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS%
 >> "%RSP2%" echo %SRC% %NEW%
->> "%RSP2%" echo "tests\TestKit.cs" "tests\TestMain.cs" "tests\ChatLogTests.cs" "tests\ClassifierTests.cs" "tests\ModelClassifierTests.cs" "tests\EngineTests.cs" "tests\WiringTests.cs" "tests\SeamTests.cs" "tests\ChatFeedTests.cs" "tests\OverlayFeedTests.cs" "tests\TaughtTests.cs" "tests\OverlayModelTests.cs" "tests\OverlayWindowTests.cs" "tests\OverlayHostTests.cs" "tests\UpdaterTests.cs" "tests\VocabTests.cs" "tests\TelegramTests.cs" "tests\PartyPanelTests.cs" "tests\PayPanelTests.cs" "tests\ThemeTests.cs" "tests\StencilTests.cs" "tests\InviteBackTests.cs" "tests\ControlsTests.cs" "tests\JournalTests.cs" "tests\QuestionsTests.cs" "tests\DebtorsTests.cs" "tests\GameEyesTests.cs" "tests\PromoteTests.cs" "tests\InviteNoticeTests.cs" "tests\FeedTests.cs" "tests\HaggleTests.cs" "tests\LedgerTests.cs" "tests\PartyNoticesTests.cs" "tests\E2EInviteScenarios.cs" "tests\E2EPartyScenarios.cs" "tests\E2EHarness.cs" "tests\E2EScenarios.cs"
+>> "%RSP2%" echo "tests\TestKit.cs" "tests\TestMain.cs" "tests\ChatLogTests.cs" "tests\ClassifierTests.cs" "tests\ModelClassifierTests.cs" "tests\EngineTests.cs" "tests\WiringTests.cs" "tests\SeamTests.cs" "tests\ChatFeedTests.cs" "tests\OverlayFeedTests.cs" "tests\TaughtTests.cs" "tests\OverlayModelTests.cs" "tests\OverlayWindowTests.cs" "tests\OverlayHostTests.cs" "tests\UpdaterTests.cs" "tests\VocabTests.cs" "tests\TelegramTests.cs" "tests\PartyPanelTests.cs" "tests\PayPanelTests.cs" "tests\ThemeTests.cs" "tests\StencilTests.cs" "tests\InviteBackTests.cs" "tests\ControlsTests.cs" "tests\JournalTests.cs" "tests\QuestionsTests.cs" "tests\DebtorsTests.cs" "tests\GameEyesTests.cs" "tests\PromoteTests.cs" "tests\InviteNoticeTests.cs" "tests\FeedTests.cs" "tests\HaggleTests.cs" "tests\LedgerTests.cs" "tests\PartyNoticesTests.cs" "tests\E2EInviteScenarios.cs" "tests\E2EPartyScenarios.cs" "tests\E2ETelegramScenarios.cs" "tests\E2EHarness.cs" "tests\E2EScenarios.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul

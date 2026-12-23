@@ -392,6 +392,8 @@ namespace PoeChatMacro
     //   frame <file>                   put a POE_FRAMES frame in front of the window
     //   panel <n>                      one reading of the party panel (E2EHarness.Panel)
     //   seen <n> [stale]               the party panel showed n people (E2EPartyScenarios.Seen)
+    //   tg <what> ... within <ms>      Telegram's own waits (E2ETelegramScenarios lists the sub-words)
+    //   phone <what> ...               the phone's side, and its negatives (same file)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -411,11 +413,13 @@ namespace PoeChatMacro
 
         private static readonly Regex Limit = new Regex(@"\s+(within|for)\s+(\d+)\s*$");
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
-                                                   "queued", "journal", "status", "grabbed" };
+                                                   "queued", "journal", "status", "grabbed",
+                                                   "tg" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
                                                      "count", "last", "nojournal", "field", "check", "frame", "panel" };
                                                      "count", "last", "nojournal", "field", "check", "frame",
                                                      "seen" };
+                                                     "phone" };
 
         public bool Expects
         {
@@ -698,6 +702,12 @@ namespace PoeChatMacro
                 case "seen":
                     detail = E2EPartyScenarios.Seen(h, st.Arg);
                     return detail.Length == 0;
+                // Telegram's own two steps. Only that area needs them, so they
+                // live with its scenarios (tests\E2ETelegramScenarios.cs, where
+                // the sub-words are listed) and are only dispatched here.
+                case "tg":
+                case "phone":
+                    return E2ETelegramScenarios.Step(h, st, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
