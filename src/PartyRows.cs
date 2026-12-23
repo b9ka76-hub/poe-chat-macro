@@ -17,6 +17,16 @@
 //   the weak one, a FRAMED PORTRAIT: the portrait's top line over x 0..88 at
 //   the slot top, its bottom line 65 px lower and its right edge at x 84..88.
 //
+// The geometry is fixed ACROSS the panel, not fixed on the screen. The trial's
+// own UI pushes the whole stack down - PartyPanel's own counter re-locks its
+// grid on every frame for exactly that reason, and says so by Count - so the
+// ROW the stack starts on is searched over half a pitch (LockDy) while the
+// pitch, the windows and the three thresholds stay measured constants. The
+// measured row keeps every tie, so a panel in its own place reads bit for bit
+// as it did before the search existed; without the search a panel 3 px low
+// answered None, "a readable panel with nobody on it", and the watch never
+// armed.
+//
 // One of them is never enough, and that is measured, not assumed: on the saved
 // frames three EMPTY slots carry a name run at x 96..102 (the Social panel's
 // own rows, a trade window's caption) and a chat window's border reaches 2914
@@ -70,6 +80,11 @@ namespace PoeChatMacro
         public int Members;
         public bool AllNamed;
         public DateTime At;
+        /// <summary>How far BELOW its measured row the panel was found, in
+        /// screen pixels: 0 is the hideout's own geometry. Kept on the reading
+        /// so "the panel is not where I expect it" can be told from "nobody is
+        /// in the party" by whoever reads the journal.</summary>
+        public int LockedDy;
 
         /// <summary>The row of that character, by his WHOLE name, case ignored.
         /// Null when he is not there and null when his row is unread: a member
@@ -110,21 +125,32 @@ namespace PoeChatMacro
                          NameDy = 14, NameH = 23, NameX = 95, NameBandW = 330, NameStartMin = 96, NameStartMax = 102,
                          NameMinRun = 8, NamePadRight = 14, PortraitCx = 44, PortraitDy = 33;
 
+        // How far DOWN the whole stack is looked for before a slot is called
+        // empty: half a row, which is the move the program's own counter was
+        // built for (PartyPanel, by Count - "the trial's own UI pushes the
+        // panel down by about half a row compared with the hideout, and it can
+        // do that in the middle of a round"). Half, and not a whole row, so a
+        // slot's search can never reach the row under it.
+        public const int SearchDown = SlotPitch2 / 4;       // 35 px at 1080
+
         // The one rectangle a reading grabs: the five slots and their name
-        // boxes, and nothing else - x 0..424 and y 198..550, both ends
-        // included, which is 425 x 353.
+        // boxes at EVERY offset the grid is searched over, and nothing else -
+        // x 0..424 and y 198..585, both ends included, which is 425 x 388.
         //
         // Each end reaches one row or column past the geometry, and has to.
         // PartyPanel.EdgeAt measures the step BETWEEN row y and row y+1 and
-        // answers 0 when y+1 is outside the band, so a band that ends at 549
-        // cannot measure the step 549 -> 550 at all - and 549 is the last row
-        // the bottom-line window of slot 4 looks at (482 + 65, plus the 2 px a
-        // frame line is allowed to move). The truth table measures those same
-        // slots on the whole 1080-row frame, where that step reads, so a
-        // 352-row band answered something other than the table the thresholds
-        // were set from. The name box ends at x 424 (95 + 330 - 1) for the
-        // same reason: in a band 424 wide its last column was always zero.
-        public const int GrabX0 = 0, GrabY0 = 198, GrabW = 425, GrabH = 353;
+        // answers 0 when y+1 is outside the band, so a band that ends on the
+        // last row it looks at cannot measure that row's step at all - and the
+        // last such row is slot 4's bottom line at the bottom of the search,
+        // 482 + SearchDown + 65, plus the 2 px a frame line is allowed to move.
+        // A band one row short there reads 0 on the bottom line of the lowest
+        // slot of a pushed-down panel, and that slot is the one that decides
+        // whether the party is full. The truth table measures those same slots
+        // on the whole 1080-row frame, where every step reads, so a band that
+        // cannot answered something other than the table the thresholds were
+        // set from. The name box ends at x 424 (95 + 330 - 1) for the same
+        // reason: in a band 424 wide its last column was always zero.
+        public const int GrabX0 = 0, GrabY0 = 198, GrabW = 425, GrabH = 353 + SearchDown;
 
         // SET from tests\data\party-rows-truth.tsv, not chosen here. On that
         // table (50 slots of 10 images: 8 members, 42 empty) they split with
@@ -190,6 +216,60 @@ namespace PoeChatMacro
                 if (v > best) best = v;
             }
             return best;
+        }
+
+        /// <summary>Where the panel's frames really are: how far BELOW the
+        /// measured row the whole stack sits, 0..SearchDown, with run set to
+        /// how many slots from the top that offset explains.
+        ///
+        /// The offset is one for the WHOLE panel, never one per slot: a shift
+        /// moves every row by the same amount, and asking each slot on its own
+        /// would let a piece of window furniture three rows down invent a
+        /// member. The MEASURED row keeps every tie, so a panel in its own
+        /// place is read exactly as it was before this search existed - which
+        /// is what keeps the truth table's thresholds measuring the same thing.
+        /// Among shifted offsets that explain as much, the sharpest first top
+        /// line wins, because the name box and the right-click go with the
+        /// grid and the frame window either side of a line is only +-2 px.</summary>
+        public static int LockDy(byte[] band, int bw, int bh, int screenH, out int run)
+        {
+            int down = Promote.Scale(SearchDown, RefH, screenH);
+
+            int home = FramedRun(band, bw, bh, 0, screenH);
+            int best = home;
+            for (int dy = 1; dy <= down; dy++)
+            {
+                int n = FramedRun(band, bw, bh, dy, screenH);
+                if (n > best) best = n;
+            }
+            run = best;
+            if (best == home) return 0;
+
+            int at = 0, sharp = -1;
+            for (int dy = 1; dy <= down; dy++)
+            {
+                if (FramedRun(band, bw, bh, dy, screenH) != best) continue;
+                int e = PartyPanel.EdgeAt(band, bw, bh, SlotTop(0, screenH) + dy - GrabY0,
+                                          PortraitX0, PortraitX1);
+                if (e > sharp) { sharp = e; at = dy; }
+            }
+            return at;
+        }
+
+        /// <summary>How many slots from the TOP are framed at one offset. The
+        /// panel fills top-down with no gaps, so a LEADING run is what a panel
+        /// looks like and a bright line on its own is not.</summary>
+        private static int FramedRun(byte[] band, int bw, int bh, int dy, int screenH)
+        {
+            int n = 0;
+            for (int k = 0; k < SlotCount; k++)
+            {
+                int top, bottom, side;
+                Frame(band, bw, bh, SlotTop(k, screenH) + dy - GrabY0, out top, out bottom, out side);
+                if (top < TopMin || bottom < BottomMin || side < SideMin) break;
+                n++;
+            }
+            return n;
         }
 
         private static int SideEdge(byte[] band, int bw, int bh, int y0, int y1)
@@ -263,11 +343,19 @@ namespace PoeChatMacro
                 if (PartyPanel.IsBlank(band, gw, gh))
                     return Cannot(r, "кадр чёрный - игра в эксклюзивном полноэкранном режиме");
 
+                // Where the stack starts on THIS frame. The trial's own UI
+                // pushes the panel down, and a fixed grid answers None - "a
+                // readable panel with nobody on it" - at 3 px out, so the
+                // watch never arms where the owner actually works.
+                int run;
+                int dy = LockDy(band, gw, gh, screenH, out run);
+                r.LockedDy = dy;
+
                 List<PartyRow> members = new List<PartyRow>();
                 bool allNamed = true;
                 for (int k = 0; k < SlotCount; k++)
                 {
-                    PartyRow row = Slot(eyes, band, gw, gh, k, screenW, screenH, readNames);
+                    PartyRow row = Slot(eyes, band, gw, gh, k, screenW, screenH, readNames, dy);
                     if (!row.Member) continue;
                     members.Add(row);
                     if (row.Name == null) allNamed = false;
@@ -277,9 +365,11 @@ namespace PoeChatMacro
                 r.Members = members.Count;
                 r.AllNamed = allNamed;
                 r.Seen = members.Count > 0 ? RowsSeen.Rows : RowsSeen.None;
-                r.Why = members.Count > 0
+                r.Why = (members.Count > 0
                     ? "на панели " + members.Count + (allNamed ? ", все названы" : ", есть непрочитанные")
-                    : "панель читается, участников нет";
+                    : "панель читается, участников нет")
+                    + (dy != 0 ? "; панель ниже измеренной строки на " + dy + " px, по "
+                                 + run + " рамкам" : "");
                 return r;
             }
             catch (Exception ex)
@@ -298,14 +388,17 @@ namespace PoeChatMacro
             return r;
         }
 
+        // dy is the offset LockDy settled on: the name box and the portrait's
+        // centre go with the grid, or a panel read half a row low would be
+        // right-clicked half a row high.
         private static PartyRow Slot(IScreenText eyes, byte[] band, int bw, int bh,
-                                     int slot, int screenW, int screenH, bool readNames)
+                                     int slot, int screenW, int screenH, bool readNames, int dy)
         {
             PartyRow row = new PartyRow();
             row.Slot = slot;
             row.Note = "";
 
-            int slotTop = SlotTop(slot, screenH);
+            int slotTop = SlotTop(slot, screenH) + dy;
             row.ClickX = Promote.Scale(PortraitCx, RefW, screenW);
             row.ClickY = slotTop + Promote.Scale(PortraitDy, RefH, screenH);
 

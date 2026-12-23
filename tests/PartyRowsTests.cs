@@ -184,6 +184,7 @@ namespace PoeChatMacro
             TheSavedImagesSplitPerfectly();
             TheOverlayStripIsNotAMember();
             TheNoteNeverCarriesTheNameItRead();
+            APanelPushedDownIsStillRead();
         }
 
         // 1 -----------------------------------------------------------------
@@ -214,30 +215,38 @@ namespace PoeChatMacro
             }
             TestKit.Eq(refused, others.Length, "любой другой размер отказан и назвал причину");
 
-            // The band the grab takes has to HOLD those slots, both ends
-            // included: x 0..424 and y 198..550. One short on an axis is not
-            // cosmetic. PartyPanel.EdgeAt measures the step BETWEEN row y and
-            // row y+1 and answers 0 when y+1 is outside the band, so a
-            // 352-row band cannot measure the step at y 549 at all - and 549
-            // is the last row slot 4's bottom-line window looks at (482 + 65
-            // + 2). The truth table measures those same slots on the whole
-            // 1080-row frame, where that step reads; a band that cannot is a
-            // band that answers something else than the table it was set from.
+            // The band the grab takes has to HOLD those slots at EVERY offset
+            // the grid is searched over, both ends included: x 0..424 and
+            // y 198..585. One short on an axis is not cosmetic.
+            // PartyPanel.EdgeAt measures the step BETWEEN row y and row y+1 and
+            // answers 0 when y+1 is outside the band, so a band that stops on
+            // the last row it looks at cannot measure that row's step at all -
+            // and that row is slot 4's bottom line at the bottom of the search,
+            // 482 + 35 + 65 + 2 = 584. A band one row short there reads 0 on
+            // the bottom line of the lowest slot of a pushed-down panel, and
+            // that slot is the one that decides whether the party is full. The
+            // truth table measures those same slots on the whole 1080-row
+            // frame, where every step reads; a band that cannot is a band that
+            // answers something else than the table it was set from.
             TestKit.Eq(PartyRows.GrabX0 + PartyRows.GrabW - 1, 424, "полоса захвата доходит до x 424");
-            TestKit.Eq(PartyRows.GrabY0 + PartyRows.GrabH - 1, 550, "и до y 550");
+            TestKit.Eq(PartyRows.GrabY0 + PartyRows.GrabH - 1, 585, "и до y 585");
             TestKit.Eq(PartyRows.NameX + PartyRows.NameBandW - 1, 424, "окно имени кончается там же, на x 424");
-            TestKit.Eq(PartyRows.SlotTop(PartyRows.SlotCount - 1, 1080) + PartyRows.PortraitBottomDy
-                       + PartyRows.TopWindow, 549, "последняя строка нижнего слота - 549");
+            TestKit.Eq(PartyRows.SlotTop(PartyRows.SlotCount - 1, 1080) + PartyRows.SearchDown
+                       + PartyRows.PortraitBottomDy + PartyRows.TopWindow, 584,
+                       "последняя строка нижнего слота на дне поиска - 584");
+            TestKit.Ok((PartyRows.SearchDown + PartyRows.TopWindow) * 2 < PartyRows.SlotPitch2,
+                       "а сам поиск короче шага: слот не дотянется до строки под собой ("
+                       + PartyRows.SearchDown + " + " + PartyRows.TopWindow + " из 70,5)");
 
-            // The probe: one bright row at 549 with 550 dim under it. Its only
-            // step is 549 -> 550, which is what a band ending at 549 cannot
+            // The probe: one bright row at 584 with 585 dim under it. Its only
+            // step is 584 -> 585, which is what a band ending at 584 cannot
             // see. On the frames this is the panel's own bottom border.
             PanelEyes edge = PanelEyes.Panel();
-            edge.HLine(549, PartyRows.PortraitX0, PartyRows.PortraitX1 - 1, PanelEyes.Bright);
+            edge.HLine(584, PartyRows.PortraitX0, PartyRows.PortraitX1 - 1, PanelEyes.Bright);
             byte[] band = edge.Strip(PartyRows.GrabX0, PartyRows.GrabY0, PartyRows.GrabW, PartyRows.GrabH);
-            TestKit.Ok(PartyPanel.EdgeAt(band, PartyRows.GrabW, PartyRows.GrabH, 549 - PartyRows.GrabY0,
+            TestKit.Ok(PartyPanel.EdgeAt(band, PartyRows.GrabW, PartyRows.GrabH, 584 - PartyRows.GrabY0,
                                          PartyRows.PortraitX0, PartyRows.PortraitX1) > 0,
-                       "и шаг на самой нижней строке, 549 -> 550, полоса измеряет");
+                       "и шаг на самой нижней строке, 584 -> 585, полоса измеряет");
 
             // And the lowest slot, with its frame the 2 px low that the window
             // allows, is read as the member it is.
@@ -502,6 +511,11 @@ namespace PoeChatMacro
             RowsReading r = PartyRows.Read(new FrameEyes(grey, w, h, model), w, h, true, When);
             TestKit.Eq(r.Seen, seen, file + ": как и ожидалось, " + seen);
             TestKit.Eq(r.Members, members, file + ": участников");
+            // His own frames are all hideout frames, so the search has to
+            // settle on the measured row for every one of them. This is what
+            // says the tolerance for a pushed-down panel cost nothing here:
+            // the grid did not move, so these readings are the old ones.
+            TestKit.Eq(r.LockedDy, 0, file + ": сетка осталась на измеренной строке");
             int got = 0;
             for (int i = 0; i < r.Rows.Length; i++) if (r.Rows[i].Name != null) got++;
             TestKit.Eq(got, named, file + ": из них с прочитанным именем");
@@ -585,6 +599,7 @@ namespace PoeChatMacro
             if (dir.Length == 0) { TestKit.Skip("таблица правды: разделение", "POE_FRAMES не задан"); return; }
 
             int rows = 0, missing = 0, wrong = 0, memberRows = 0, emptyRows = 0;
+            int bandWrong = 0, bandOffsets = 0;
             int weakestReject = int.MaxValue;
             string worst = "";
 
@@ -656,6 +671,34 @@ namespace PoeChatMacro
                     Console.WriteLine("      ОШИБКА " + file + " слот " + slot + ": у серого участника нашлось имя");
                 }
 
+                // The grid is SEARCHED over 0..SearchDown now, so the table has
+                // to split at every offset of that search and not only at the
+                // measured row. An empty slot that becomes a frame 11 px lower
+                // is an extra member - the one direction this reader may never
+                // be wrong in - and the dy = 0 split above would never see it.
+                // Measured over these ten images: no empty slot is framed or
+                // named-with-a-top-line at ANY offset of the band.
+                for (int dy = 1; dy <= PartyRows.SearchDown; dy++)
+                {
+                    int t2, b2, s2;
+                    PartyRows.Frame(grey, w, h, slotTop + dy, out t2, out b2, out s2);
+                    int ax, ay, aw, ah;
+                    byte[] shifted = Cut(grey, w, h, PartyRows.NameX, slotTop + dy + PartyRows.NameDy,
+                                         PartyRows.NameBandW, PartyRows.NameH);
+                    bool run2 = PartyRows.NameRect(shifted, PartyRows.NameBandW, PartyRows.NameH,
+                                                   PartyRows.NameX, slotTop + dy + PartyRows.NameDy,
+                                                   out ax, out ay, out aw, out ah);
+                    bool framed2 = t2 >= PartyRows.TopMin && b2 >= PartyRows.BottomMin && s2 >= PartyRows.SideMin;
+                    if (!shouldBe && (framed2 || (run2 && t2 >= PartyRows.TopMin)))
+                    {
+                        bandWrong++;
+                        Console.WriteLine("      ОШИБКА " + file + " слот " + slot + " (" + label
+                            + "): на сдвиге +" + dy + " посчитан участником"
+                            + "  top=" + t2 + " bottom=" + b2 + " side=" + s2 + " имя=" + run2);
+                    }
+                    if (dy > bandOffsets) bandOffsets = dy;
+                }
+
                 int[] got = new int[] { top, bottom, side };
                 string where = file + " слот " + slot;
                 if (shouldBe) memberRows++; else emptyRows++;
@@ -683,6 +726,9 @@ namespace PoeChatMacro
 
             TestKit.Eq(wrong, 0, "таблица правды разделена без единой ошибки (" + rows + " слотов)");
             TestKit.Ok(rows >= 40, "и таблица не пустая: проверено " + rows + " слотов");
+            TestKit.Eq(bandWrong, 0, "и разделена на каждом сдвиге полосы поиска 1.."
+                       + bandOffsets + " (" + rows * bandOffsets + " замеров)");
+            TestKit.Eq(bandOffsets, PartyRows.SearchDown, "полоса поиска проверена целиком");
 
             // Both sides below are measured against real rows, and a table
             // that lost one of the two classes would pass them on nothing.
@@ -782,6 +828,105 @@ namespace PoeChatMacro
                        "причина отказа при этом сохранена");
             TestKit.Ok(note.IndexOf("7 симв.", StringComparison.Ordinal) >= 0,
                        "а вместо текста - его длина: " + note);
+        }
+
+        // 10 ----------------------------------------------------------------
+        // The panel does not always begin on the row it was measured on. The
+        // program's own counter re-locks its grid against EVERY frame, and says
+        // why: "the trial's own UI pushes the panel down by about half a row
+        // compared with the hideout, and it can do that in the middle of a
+        // round - a fixed anchor then lands between two frames" (PartyPanel,
+        // by Count). The owner's business is those trials.
+        //
+        // A fixed grid is blind there, and blind in the worst way: a panel 3 px
+        // low reads as None - "a readable panel with nobody on it" - so the
+        // watch never arms, two readings 7 s apart either side of a move flip
+        // the check back to Watching, and a move after the commit ends the run
+        // with the round already held. Nothing in the answer says "the panel is
+        // not where I expect it".
+        //
+        // So the grid is SEARCHED: ONE offset for the whole panel, the one that
+        // explains the longest LEADING run of framed slots, and the measured
+        // row wins every tie - which is why the saved frames read exactly as
+        // they did before (test 6 pins their offset at 0).
+        private static void APanelPushedDownIsStillRead()
+        {
+            // A full party 3 px low - the offset the review measured the old
+            // reader going blind at on the owner's own frames. A painted frame
+            // line is ONE row, so its step reads on both sides of it and these
+            // 3 px are still inside the +-2 window; the grid therefore does not
+            // have to move here, and must not, because the measured row keeping
+            // every tie is what leaves his frames reading as they did. What is
+            // pinned is the answer: the party, and all five of it.
+            RowsReading three = PartyRows.Read(Shifted(3, 5), 1920, 1080, false, When);
+            TestKit.Eq(three.Seen, RowsSeen.Rows, "панель на 3 px ниже - это пати, а не None");
+            TestKit.Eq(three.Members, 5, "и полная пати видна полностью");
+
+            // Past the frame window the grid itself has to move, and the name
+            // box and the right-click have to move with it.
+            int[] shifts = new int[] { 8, 20, PartyRows.SearchDown };
+            for (int i = 0; i < shifts.Length; i++)
+            {
+                int dy = shifts[i];
+                string tag = "панель ниже на " + dy + " px";
+                PanelEyes e = Shifted(dy, 2);
+
+                RowsReading r = PartyRows.Read(e, 1920, 1080, true, When);
+                TestKit.Eq(r.Seen, RowsSeen.Rows, tag + " - это всё ещё пати");
+                TestKit.Eq(r.Members, 2, tag + ": участников");
+                TestKit.Ok(Math.Abs(r.LockedDy - dy) <= PartyRows.TopWindow,
+                           tag + ": сдвиг назван (" + r.LockedDy + ")");
+                TestKit.Ok(r.Why.IndexOf(r.LockedDy.ToString(), StringComparison.Ordinal) >= 0,
+                           tag + ": и сдвиг попал в причину - " + r.Why);
+                if (r.Members == 2)
+                {
+                    TestKit.Ok(Math.Abs(r.Rows[0].ClickY
+                               - (PartyRows.SlotTop(0, 1080) + dy + PartyRows.PortraitDy))
+                               <= PartyRows.TopWindow,
+                               tag + ": правый клик идёт за панелью (y " + r.Rows[0].ClickY + ")");
+                    TestKit.Ok(Math.Abs(r.Rows[1].ClickY
+                               - (PartyRows.SlotTop(1, 1080) + dy + PartyRows.PortraitDy))
+                               <= PartyRows.TopWindow,
+                               tag + ": и во втором слоте тоже (y " + r.Rows[1].ClickY + ")");
+                }
+                PartyRow runner = r.Find("Runner1");
+                TestKit.Ok(runner != null && runner.Slot == 0, tag + ": бегун найден в своём слоте");
+                TestKit.Ok(r.AllNamed, tag + ": и оба имени прочитаны");
+            }
+
+            // The measured row still wins: an unshifted panel locks on 0 and
+            // reads exactly as it did before the search existed.
+            RowsReading home = PartyRows.Read(Shifted(0, 2), 1920, 1080, true, When);
+            TestKit.Eq(home.Members, 2, "панель на измеренной строке: участников");
+            TestKit.Eq(home.LockedDy, 0, "и сдвига у неё нет");
+
+            // The honest edge of the band. Below it the answer goes back to the
+            // old blindness - never a wrong count, which is the only direction
+            // this reader is allowed to be wrong in. How far the panel really
+            // travels is HIS measurement to make; widening this band on a guess
+            // is how the Social panel or the chat window becomes a party.
+            RowsReading far = PartyRows.Read(Shifted(PartyRows.SearchDown + 5, 2),
+                                             1920, 1080, true, When);
+            TestKit.Eq(far.Seen, RowsSeen.None, "дальше полосы поиска панель не читается");
+            TestKit.Eq(far.Members, 0, "и никого лишнего там не насчитали");
+        }
+
+        // A painted panel of `members` framed and named rows, the whole stack
+        // pushed `dy` rows down. The fake reader answers for every rectangle
+        // the search may settle on: the lock is only as precise as the frame
+        // window around the line it found.
+        private static PanelEyes Shifted(int dy, int members)
+        {
+            PanelEyes e = PanelEyes.Panel();
+            for (int k = 0; k < members; k++)
+            {
+                int t = PartyRows.SlotTop(k, 1080) + dy;
+                e.Portrait(t, true, true, true);
+                e.NameInk(t, 98, 170);
+                for (int d = -PartyRows.TopWindow; d <= PartyRows.TopWindow; d++)
+                    e.Says(t + d, k == 0 ? "Runner1" : "Buyer" + k);
+            }
+            return e;
         }
     }
 }
