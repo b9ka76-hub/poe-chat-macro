@@ -412,6 +412,8 @@ namespace PoeChatMacro
     //                                  UTF-8 character (the log-tail area; E2ELogScenarios.cs)
     //   replace shorter <message> / replace longer <first> ;; <last>   Client.txt replaced by
     //                                  another file (the log-tail area; E2ELogScenarios.cs)
+    //   bot <what> ... within <ms>     what reached the Telegram stand-in (E2ETelegramScenarios2 lists the sub-words)
+    //   refuse <mode> <method>         how that stand-in refuses from now on (same file)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -444,6 +446,8 @@ namespace PoeChatMacro
                                                      "count", "last", "nojournal", "field", "check", "frame", "panel",
                                                      "aged" };
                                                      "logsplit", "replace" };
+                                                   "bot" };
+                                                     "refuse" };
 
         public bool Expects
         {
@@ -762,6 +766,13 @@ namespace PoeChatMacro
                 // write into Client.txt in a way "log" cannot.
                 case "logsplit": return E2ELogSteps.Split(h, st.Arg, out detail);
                 case "replace": return E2ELogSteps.Replace(h, st.Arg, out detail);
+                // The two steps the Telegram refusals need. Only that area
+                // needs them, so they live with its scenarios
+                // (tests\E2ETelegramScenarios2.cs, where the sub-words are
+                // listed) and are only dispatched here.
+                case "bot":
+                case "refuse":
+                    return E2ETelegramScenarios2.Step(h, st, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
