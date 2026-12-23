@@ -538,12 +538,16 @@ namespace PoeChatMacro
         {
             int right = Kit.SectionW;
 
-            Kit.Caption(s, "Collect payment (bind)", 0, y);
+            // The badge goes on the CAPTION, not on the field: the field ends on the section's own
+            // right edge, so a badge after it lands outside the section (x 383 of 344 once the bar
+            // takes its column) and the window-clipping check catches it. Page.Settings.cs:153 makes
+            // the same move for the same reason.
+            Label collectCaption = Kit.Caption(s, "Collect payment (bind)", 0, y);
             hkCollect = Kit.Hotkey(s, right - Kit.FieldW * 2, y, Kit.FieldW * 2);
             hkCollect.Key = collectKey;
             hkCollect.KeyChanged += delegate { RebindHotkeys(); };
             partyPinned.Add(hkCollect);
-            Kit.Help(s, hkCollect,
+            Kit.Help(s, collectCaption,
                 "Одна клавиша собирает оплату со всей пати: программа сама шлёт "
                 + "/tradewith по тетради сверху вниз, смотрит, что положили в "
                 + "чужую половину окна, читает каждый предмет через Ctrl+C и "
