@@ -391,6 +391,7 @@ namespace PoeChatMacro
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
     //   panel <n>                      one reading of the party panel (E2EHarness.Panel)
+    //   aged <line>                    queue that line in the sender's inbox, stamped two minutes ago
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -412,7 +413,8 @@ namespace PoeChatMacro
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
                                                    "queued", "journal", "status", "grabbed" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame", "panel" };
+                                                     "count", "last", "nojournal", "field", "check", "frame", "panel",
+                                                     "aged" };
 
         public bool Expects
         {
@@ -690,6 +692,20 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+
+                // The queue's own ageing (MainForm.Typing.cs InboxMaxAgeMs, 90 s)
+                // cannot be reached by waiting: this hands the window's send
+                // inbox a line already two minutes old, through the overload
+                // MainForm keeps for the suites. E2EInviteScenarios2 explains
+                // why that is the only way, and tests the step itself.
+                case "aged":
+                {
+                    object f = E2EHarness.F(h, "form");
+                    if (f == null) { detail = "the window is gone"; return false; }
+                    E2EHarness.Call(f, "PostChatLine", st.Arg, DateTime.UtcNow.AddMinutes(-2));
+                    detail = "queued as if it had waited two minutes";
+                    return true;
+                }
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;

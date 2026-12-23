@@ -43,6 +43,7 @@ namespace PoeChatMacro
             HaggleTests.RunAll();
             LedgerTests.RunAll();
             E2EScenarios.RunAll();
+            E2EInviteScenarios2.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0

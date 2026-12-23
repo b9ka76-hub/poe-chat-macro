@@ -60,6 +60,9 @@ set RSP2=%TEMP%\pcm-invite-%RANDOM%.rsp
 > "%RSP2%" echo -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS%
 >> "%RSP2%" echo %SRC% %NEW%
 >> "%RSP2%" echo "tests\TestKit.cs" "tests\TestMain.cs" "tests\ChatLogTests.cs" "tests\ClassifierTests.cs" "tests\ModelClassifierTests.cs" "tests\EngineTests.cs" "tests\WiringTests.cs" "tests\SeamTests.cs" "tests\ChatFeedTests.cs" "tests\OverlayFeedTests.cs" "tests\TaughtTests.cs" "tests\OverlayModelTests.cs" "tests\OverlayWindowTests.cs" "tests\OverlayHostTests.cs" "tests\UpdaterTests.cs" "tests\VocabTests.cs" "tests\TelegramTests.cs" "tests\PartyPanelTests.cs" "tests\PayPanelTests.cs" "tests\ThemeTests.cs" "tests\StencilTests.cs" "tests\InviteBackTests.cs" "tests\ControlsTests.cs" "tests\JournalTests.cs" "tests\QuestionsTests.cs" "tests\DebtorsTests.cs" "tests\GameEyesTests.cs" "tests\PromoteTests.cs" "tests\InviteNoticeTests.cs" "tests\FeedTests.cs" "tests\HaggleTests.cs" "tests\LedgerTests.cs" "tests\E2EHarness.cs" "tests\E2EScenarios.cs"
+rem Each wave of E2E scenario files goes on a line of its own: the long list
+rem above is edited from several worktrees at once.
+>> "%RSP2%" echo "tests\E2EInviteScenarios2.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul
