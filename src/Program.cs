@@ -1771,9 +1771,14 @@ namespace PoeChatMacro
             Keys ks = hkStart != null ? hkStart.Key : Keys.F8;
             Keys kp = hkStop != null ? hkStop.Key : Keys.F9;
 
-            bool a = ks != Keys.None &&
+            // A key the owner CLEARED is not a fault. RegisterHotKey is never called for Keys.None,
+            // so no other program can be holding it and nothing refused it - it is simply not set.
+            // Written as "|| Register..." and not as "!= None && Register...", which short-circuited
+            // to false and lit the rail's fault light over a key he had deliberately emptied, and told
+            // him another program had taken it (E2E settings S7, hotkey-none-is-a-fault).
+            bool a = ks == Keys.None ||
                 RegisterHotKey(Handle, HK_START, HotkeyBox.ModifiersOf(ks), HotkeyBox.VirtualKeyOf(ks));
-            bool b = kp != Keys.None &&
+            bool b = kp == Keys.None ||
                 RegisterHotKey(Handle, HK_STOP, HotkeyBox.ModifiersOf(kp), HotkeyBox.VirtualKeyOf(kp));
 
             int bound = 0, refused = 0;
@@ -1796,12 +1801,43 @@ namespace PoeChatMacro
             hotkeyMacrosBound = bound;
             hotkeyMacrosRefused = refused;
 
-            string names = HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp);
             string extra = bound > 0 ? "  · макросов " + bound : "";
             if (refused > 0) extra += "  · занято чужими: " + refused;
-            UpdateStatus(a && b
-                ? "горячие клавиши " + names + " работают" + extra
-                : names + " заняты другой программой — выбери другие клавиши: Settings -> Typing and window" + extra);
+            UpdateStatus(HotkeyLine(ks, a, kp, b, extra));
+        }
+
+        // What the owner reads after a rebind: first the keys another program holds,
+        // because those are the ones he has to change; else the keys that work; else
+        // that he has set none - a cleared key is reported as not set, never as taken.
+        internal static string HotkeyLine(Keys start, bool startOk, Keys stop, bool stopOk, string extra)
+        {
+            string taken = HotkeyTaken(start, !startOk, stop, !stopOk);
+            if (taken.Length > 0)
+                return taken + " — выбери " + (!startOk && !stopOk ? "другие клавиши" : "другую клавишу")
+                    + ": Settings -> Typing and window" + extra;
+            string set = HotkeyNames(start, start != Keys.None, stop, stop != Keys.None);
+            return set.Length > 0
+                ? "горячие клавиши " + set + " работают" + extra
+                : "горячие клавиши не назначены" + extra;
+        }
+
+        // The one sentence about keys another program holds: "F8 занята другой
+        // программой", "F8 / F9 заняты другой программой", "" when none was refused.
+        // The rail paints it as its fault word and the status line adds what to do
+        // about it, so the two cannot drift apart (docs/REDESIGN.md section 12).
+        internal static string HotkeyTaken(Keys start, bool startBad, Keys stop, bool stopBad)
+        {
+            string names = HotkeyNames(start, startBad, stop, stopBad);
+            if (names.Length == 0) return "";
+            return names + (startBad && stopBad ? " заняты" : " занята") + " другой программой";
+        }
+
+        // The names the two flags pick out, in the owner's order: "F8", "F9" or "F8 / F9".
+        private static string HotkeyNames(Keys start, bool takeStart, Keys stop, bool takeStop)
+        {
+            string s = takeStart ? HotkeyBox.KeyName(start) : "";
+            if (takeStop) s += (s.Length > 0 ? " / " : "") + HotkeyBox.KeyName(stop);
+            return s;
         }
 
         private void SelectPreset(int slot)

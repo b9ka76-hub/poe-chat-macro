@@ -523,14 +523,14 @@ namespace PoeChatMacro
             return m;
         }
 
-        // A bound Start or Stop key that RebindHotkeys could not register. Worded as RebindHotkeys' own status line
-        // words it (no new Russian): both names, then "заняты другой программой".
+        // A Start or Stop key that RebindHotkeys could not register, in RebindHotkeys' own words - the one
+        // sentence builder both use (Program.cs HotkeyTaken), so the rail and the status bar never disagree.
+        // Only a key the owner really CHOSE can be held by another program: one he cleared is not a fault and
+        // is not named here (Program.cs RebindHotkeys, E2E settings S7).
         private string HotkeyFault()
         {
             Keys ks = StartKey(), kp = StopKey();
-            bool bad = (ks != Keys.None && !hotkeyStartOk) || (kp != Keys.None && !hotkeyStopOk);
-            if (!bad) return "";
-            return HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp) + " заняты другой программой";
+            return HotkeyTaken(ks, ks != Keys.None && !hotkeyStartOk, kp, kp != Keys.None && !hotkeyStopOk);
         }
 
         // ---------------------------------------------------------------- status bar (section 5.2)

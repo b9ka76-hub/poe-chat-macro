@@ -101,6 +101,7 @@ namespace PoeChatMacro
             NothingClipsTheWindow();
             CollapseNeverEnablesStart();
             HotkeysIgnoreTheCollapse();
+            AClearedHotkeyIsNotAFault();
             NothingIsLitWhileStopped();
             TheRailSaysWhatTheSenderIsDoing();
             TheActiveVersionIsNotLit();
@@ -4357,6 +4358,68 @@ namespace PoeChatMacro
         }
 
         // ---------------------------------------------------------------
+        // A key the owner CLEARED is not a fault. RegisterHotKey is never
+        // called for Keys.None, so nothing can be holding it and nothing
+        // refused it: the rail's fault lever must stay dark and the status bar
+        // must say it is not set. The check used to read
+        // "ks != Keys.None && RegisterHotKey(...)", which short-circuits to
+        // false, so an emptied key came back as refused and the window told him
+        // another program had taken the key he had just cleared (E2E settings
+        // S7, hotkey-none-is-a-fault).
+        //
+        // Safe wherever this suite is run, the owner's own desktop included:
+        // with both keys cleared RebindHotkeys registers NOTHING, so no key of
+        // his is taken from him here.
+        // ---------------------------------------------------------------
+        private static void AClearedHotkeyIsNotAFault()
+        {
+            TestKit.Suite("A hotkey the owner cleared is not a fault");
+
+            // The sentence on its own: every answer a rebind can give.
+            TestKit.Eq(MainForm.HotkeyLine(Keys.None, true, Keys.None, true, ""),
+                "горячие клавиши не назначены",
+                "both cleared: not set, and not a word about another program");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.F8, true, Keys.F9, true, ""),
+                "горячие клавиши F8 / F9 работают", "both registered: they work");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.None, true, Keys.F9, true, ""),
+                "горячие клавиши F9 работают",
+                "a cleared key is not named among the ones that work");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.F8, false, Keys.None, true, ""),
+                "F8 занята другой программой — выбери другую клавишу: Settings -> Typing and window",
+                "one taken, one cleared: only the taken one is named, and in the singular");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.F8, false, Keys.F9, false, "  · макросов 2"),
+                "F8 / F9 заняты другой программой — выбери другие клавиши: Settings -> Typing and window"
+                + "  · макросов 2",
+                "both taken: both named, and what the macros did is still on the end");
+
+            // And on the window itself, through the real RebindHotkeys. The
+            // handle is made AFTER both keys are cleared, so the rebind
+            // OnHandleCreated does registers nothing either.
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ((HotkeyBox)F(f, "hkStart")).Key = Keys.None;
+                ((HotkeyBox)F(f, "hkStop")).Key = Keys.None;
+                foreach (object m in (Array)F(f, "macros")) SetF(m, "Key", 0);
+                TestKit.Ok(!f.IsHandleCreated, "no handle yet, so nothing has been registered");
+                TestKit.Ok(f.Handle != IntPtr.Zero, "the window has a handle now");   // -> RebindHotkeys
+                Call(f, "RebindHotkeys");
+
+                TestKit.Ok((bool)F(f, "hotkeyStartOk") && (bool)F(f, "hotkeyStopOk"),
+                    "neither cleared key is stored as refused");
+                TestKit.Eq(((StatusBarView)F(f, "statusBar")).Shown, "горячие клавиши не назначены",
+                    "and the status bar says they are not set");
+
+                Call(f, "RailChanged");
+                RailModel m2 = ((RailView)F(f, "rail")).Model;
+                TestKit.Ok(m2.Run != RailRun.Fault, "the rail's lever is not lit as broken, it says " + m2.Run);
+                TestKit.Ok(string.IsNullOrEmpty(m2.FaultText),
+                    "and it has no fault sentence to paint: \"" + m2.FaultText + "\"");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
         // The colour law (docs/REDESIGN.md section 4.2): Live means "happening
         // right now", so a stopped window holds no Live at all, and Await is
         // painted only by the rail, never by a control. This is the control
@@ -4435,10 +4498,12 @@ namespace PoeChatMacro
                 RailSays(rail, RailRun.PartyFull, "Пати полная", "a full party, stopped");
                 SetF(f, "engine", null);
 
-                // A Start key another program holds. The fault names both keys,
-                // the way RebindHotkeys' own status line does.
-                Keys ks = ((HotkeyBox)F(f, "hkStart")).Key, kp = ((HotkeyBox)F(f, "hkStop")).Key;
-                string fault = HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp) + " заняты другой программой";
+                // A Start key another program holds. The fault names the key that
+                // was refused - and only that one: the Stop key registered, so it
+                // is not in the sentence (MainForm.HotkeyTaken, which RebindHotkeys'
+                // own status line is built from too).
+                Keys ks = ((HotkeyBox)F(f, "hkStart")).Key;
+                string fault = HotkeyBox.KeyName(ks) + " занята другой программой";
                 SetF(f, "hotkeyStartOk", false);
                 Call(f, "RailChanged");
                 RailSays(rail, RailRun.Fault, fault, "a Start key that could not be registered");
