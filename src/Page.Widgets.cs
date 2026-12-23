@@ -178,8 +178,10 @@ namespace PoeChatMacro
             y += Kit.RowH + Kit.Gap4;
 
             const string demoNote = "Пример строк оплаты напротив панели пати - выдуманные покупатели, "
-                                  + "твоя цена. Ничего не записывается. Нужен оверлей включённым и "
-                                  + "нажатая Calibrate, иначе строки не встанут напротив портретов.";
+                                  + "твоя цена. Ничего не записывается. Нужен включённый оверлей и "
+                                  + "кнопка \"Calibrate the party panel\" - она в Settings -> Party and "
+                                  + "screen, самая первая, НАД передачей пати (не путай с \"Calibrate "
+                                  + "invites\" ниже). Без неё строки не встанут напротив портретов.";
             Kit.Note(s, demoNote, x, y, Kit.SectionW, Kit.NoteHeight(demoNote, Kit.SectionW));
 
             SealWidgetSection(s, null);
