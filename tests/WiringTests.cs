@@ -2689,7 +2689,6 @@ namespace PoeChatMacro
             { "lblScreen", "Settings > Party and screen" }, { "chkResume", "Settings > Party and screen" },
             { "chkInviteBack", "Settings > Party and screen" }, { "inpSocialKey", "Settings > Party and screen" },
             { "chkPromote", "Settings > Party and screen" }, { "inpRunner", "Settings > Party and screen" },
-            { "chkOverlay", "Settings > Party and screen" },
 
             { "inpLogPath", "Settings > Auto-invite" }, { "selModel", "Settings > Auto-invite" },
             { "inpApiKey", "Settings > Auto-invite" }, { "chkApi", "Settings > Auto-invite" },
@@ -2700,7 +2699,19 @@ namespace PoeChatMacro
             { "chkTgDaily", "Settings > Telegram" }, { "chkTgQuestions", "Settings > Telegram" },
             { "btnTgUpload", "Settings > Telegram" }, { "lblTg", "Settings > Telegram" },
 
-            { "btnUpdate", "Settings > Updates" }, { "lblUpdate", "Settings > Updates" }
+            { "btnUpdate", "Settings > Updates" }, { "lblUpdate", "Settings > Updates" },
+
+            // The Widgets page took the Settings page's shape on 2026-12-23: a section list on the left, one
+            // section at a time. `chkOverlay` is the SAME box as chkOverlayWidgets (one switch, not two), so
+            // its home is the overlay section of this page and no longer Settings > Party and screen.
+            { "chkOverlay", "Widgets > Оверлей" }, { "chkOverlayWidgets", "Widgets > Оверлей" },
+
+            { "chkFeedMine", "Widgets > Лента" }, { "chkFeedOut", "Widgets > Лента" },
+            { "chkFeedIn", "Widgets > Лента" }, { "chkFeedOthers", "Widgets > Лента" },
+            { "selFeedChannel", "Widgets > Лента" },
+
+            { "numGlass", "Widgets > Окно" }, { "numScale", "Widgets > Окно" },
+            { "inpCharName", "Widgets > Окно" }
         };
 
         // The buttons a builder keeps in locals: found by caption, on the pages only.
@@ -2711,7 +2722,10 @@ namespace PoeChatMacro
             { "Save as", "Settings > Profile" }, { "Delete", "Settings > Profile" },
             { "Calibrate", "Settings > Party and screen" }, { "Calibrate invites", "Settings > Party and screen" },
             { "Browse", "Settings > Auto-invite" }, { "Show", "Settings > Auto-invite" },
-            { "Find my chat", "Settings > Telegram" }, { "How to set up", "Settings > Telegram" }
+            { "Find my chat", "Settings > Telegram" }, { "How to set up", "Settings > Telegram" },
+            { "Показать пример", "Widgets > Оверлей" },
+            { "All on", "Widgets > Лента" }, { "All off", "Widgets > Лента" },
+            { "Reset position", "Widgets > Окно" }
         };
 
         private static void EveryControlLivesWhereTheContractSaysIt()
