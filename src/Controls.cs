@@ -557,7 +557,36 @@ namespace PoeChatMacro
         public const int TextX = Box + 8;      // = Kit.CheckGlyphW
 
         private bool hover;
-        public bool Checked;
+        private bool isChecked;
+
+        // A real property, not a field: `box.Checked = false` from code has to reach the handler behind the
+        // box, or a box the program itself clears is drawn, changed and heard by nobody (the automatic
+        // handover went on reading the screen after the box was cleared, because nothing downstream ran).
+        // Only a CHANGE raises it, so putting a value back that is already there fires nothing - which is
+        // what every "put the controls back in step" pass in the program relies on.
+        public bool Checked
+        {
+            get { return isChecked; }
+            set
+            {
+                if (isChecked == value) return;
+                isChecked = value;
+                Invalidate();
+                if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+            }
+        }
+
+        // The ONE way to set the box without its handler, for the single place that needs a box which only
+        // SHOWS ticked: tests\OverlayFeedTests.cs Untick, where a real log-reading thread runs underneath
+        // and the auto-invite must never actually come on. Nothing in src\ uses this - a quiet set is how
+        // the bug above got in, so it stays a named exception rather than the default.
+        internal void SetCheckedQuietly(bool value)
+        {
+            if (isChecked == value) return;
+            isChecked = value;
+            Invalidate();
+        }
+
         public event EventHandler CheckedChanged;
 
         public ShadCheck()
@@ -578,9 +607,7 @@ namespace PoeChatMacro
 
         protected override void OnClick(EventArgs e)
         {
-            Checked = !Checked;
-            Invalidate();
-            if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+            Checked = !Checked;   // the property raises CheckedChanged and repaints
             base.OnClick(e);
         }
 

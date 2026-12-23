@@ -470,6 +470,14 @@ namespace PoeChatMacro
         // H8 writes the CONTROL, not the field: `set autoHandover = false` would miss the whole point, which
         // is the box's own CheckedChanged handler. Ticking it again re-arms at once (K#9 is not about this
         // cancel), which the last step reads back.
+        //
+        // `set chkAutoHandover.Checked`, not `click`, and now for a reason rather than for want of anything
+        // better: ShadCheck.Checked is a property that raises CheckedChanged on a change, and OnClick's only
+        // body is `Checked = !Checked` - so the step goes through the very line a click goes through. The
+        // `click` step is the truer gesture in one respect only, and costs more than it buys: E2EUi.Collect
+        // takes a caption only while the control is VISIBLE and enabled, so H8 would have to switch to
+        // Settings -> Party and screen in the middle of a committed run, and the scenario would be partly
+        // about page navigation rather than about the cancel. The assertions below are untouched either way.
 
         private static readonly string[] TheBoxClearedMidRun =
         {
