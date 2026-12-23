@@ -407,6 +407,7 @@ namespace PoeChatMacro
     //                                  (checks: panel, panel-shape, plate, plate-again, notices)
     //   set <path> = <value>           write one value into the window (the settings area; E2EUi.Set)
     //   click <caption>                click the one shown, enabled button or switch that says it (E2EUi.Click)
+    //   aged <line>                    queue that line in the sender's inbox, stamped two minutes ago
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -436,6 +437,8 @@ namespace PoeChatMacro
                                                    "says", "grabs" };
                                                      "tab", "press-text", "frame-read" };
                                                      "set", "click" };
+                                                     "count", "last", "nojournal", "field", "check", "frame", "panel",
+                                                     "aged" };
 
         public bool Expects
         {
@@ -737,6 +740,19 @@ namespace PoeChatMacro
                     detail = E2EUi.Set(h, st.Arg, st.Want);
                 case "click":
                     detail = E2EUi.Click(h, st.Arg);
+                // The queue's own ageing (MainForm.Typing.cs InboxMaxAgeMs, 90 s)
+                // cannot be reached by waiting: this hands the window's send
+                // inbox a line already two minutes old, through the overload
+                // MainForm keeps for the suites. E2EInviteScenarios2 explains
+                // why that is the only way, and tests the step itself.
+                case "aged":
+                {
+                    object f = E2EHarness.F(h, "form");
+                    if (f == null) { detail = "the window is gone"; return false; }
+                    E2EHarness.Call(f, "PostChatLine", st.Arg, DateTime.UtcNow.AddMinutes(-2));
+                    detail = "queued as if it had waited two minutes";
+                    return true;
+                }
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
