@@ -300,12 +300,14 @@ namespace PoeChatMacro
             MaximumSize = outer;
         }
 
-        // HOOK: the typing path does not publish what it typed yet; every typed line passes through UpdateStatus
-        // (Emit -> Post -> pendingStatus), mixed with other news. While the loop runs that is, nearly always, the
-        // line just typed. Replace with the writer snapshot the typing-path window is adding.
+        // The writer's own snapshot (WriterNow, design v5 5.2): the last line the sender really typed, not
+        // whatever news happened to reach the status line last. The status line is the fallback while a run
+        // has typed nothing yet - a round that is still waiting for the game window has something to say.
         private string LastTypedLine()
         {
-            return running ? (pendingStatus ?? "") : "";
+            if (!running) return "";                       // a stopped collapsed row carries no note
+            string typedLine = WriterNow().LastTyped;
+            return !string.IsNullOrEmpty(typedLine) ? typedLine : (pendingStatus ?? "");
         }
 
         private void UpdateCollapsedNote()
@@ -433,9 +435,25 @@ namespace PoeChatMacro
             UpdateCollapsedNote();
         }
 
+        // 0..1 between the line that has just gone and the one that is due, or < 0 when there is no wait to
+        // show: no job desired, no line typed yet, or a deadline already past (the sender is at the gate).
+        private static double WaitSoFar(WriterView writer, DateTime now)
+        {
+            if (writer == null || writer.NextSendNotBefore == DateTime.MinValue) return -1.0;
+            if (writer.LastTypedAt == DateTime.MinValue) return -1.0;
+            double whole = (writer.NextSendNotBefore - writer.LastTypedAt).TotalMilliseconds;
+            if (whole <= 0.0) return -1.0;
+            double gone = (now - writer.LastTypedAt).TotalMilliseconds;
+            if (gone <= 0.0) return 0.0;
+            return gone >= whole ? 1.0 : gone / whole;
+        }
+
         private RailModel ReadRail()
         {
             RailModel m = new RailModel();
+            // One reading of the sender, taken once: a snapshot with no side effects (5.11), so the three
+            // things the rail asks it can never disagree with each other.
+            WriterView writer = WriterNow();
             m.StartKey = KeyLabel(StartKey());
             m.StopKey = KeyLabel(StopKey());
             m.ChStart = numTradeStart != null ? numTradeStart.Value : 1;
@@ -444,9 +462,10 @@ namespace PoeChatMacro
             // whole range. A pointer outside the range is snapped the way InitRun snaps it before the next send.
             if (m.ChMax < m.ChStart) m.ChMax = m.ChStart;
             m.ChNow = tradeNum < m.ChStart || tradeNum > m.ChMax ? m.ChStart : tradeNum;
-            // HOOK: nothing publishes when the next send is due yet (needs a deadline and a phase from the typing
-            // path, REDESIGN.md section 12). Unknown is < 0.
-            m.NextSend = -1.0;
+            // How far along the wait between two lines is, 0..1 (Bands.cs paints the fill): the sender
+            // publishes the deadline, the last line it typed says where the wait began. Unknown is < 0,
+            // which is what a sender with no job desired reads as.
+            m.NextSend = WaitSoFar(writer, DateTime.UtcNow);
             // Side-effect free: a copy of every open question taken under the Questions lock (as HasPhoneLeftovers).
             m.Questions = questions.Expired(DateTime.MaxValue).Length;
 
@@ -488,11 +507,15 @@ namespace PoeChatMacro
                 m.ClockDigits = clock.Substring(cut + 1);
             }
 
-            // HOOK: "Ждёт окно игры" needs the volatile phase flag WorkerLoop sets at its focus gate and clears after it
-            // (REDESIGN.md section 12). WorkerLoop belongs to the typing-path window; until it publishes the flag a
-            // running loop always reads as Running.
-            bool waitingForGame = false;
+            // The sender says so itself now: its last attempt met no game in front, and WriterNow carries
+            // the reason as well (the title test, or a window that is not the game's own).
+            bool waitingForGame = writer.WaitingForGame;
             string fault = HotkeyFault();
+            // The other fault: the LAST line the sender tried to send threw - a failure older than the last
+            // line that really went out is answered and says nothing. Only while nothing runs, and never
+            // over a hotkey fault, which is about keys the owner cannot use at all.
+            if (fault.Length == 0 && !running && writer.LastFailedAt > writer.LastTypedAt)
+                fault = "Строка не ушла";
             if (running)
             {
                 m.Run = waitingForGame ? RailRun.WaitingForGame : RailRun.Running;
@@ -500,7 +523,6 @@ namespace PoeChatMacro
             }
             else if (fault.Length > 0)
             {
-                // HOOK: "the last send failed" is the other fault; it needs the typing path to say so.
                 m.Run = RailRun.Fault;
                 m.FaultText = fault;
                 m.Word = fault;

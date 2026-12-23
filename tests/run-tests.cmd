@@ -51,7 +51,7 @@ set NEW=%NEW% "src\PartyRows.cs"
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
 rem and in the order README's build line has them: csc runs a partial class's
 rem field initializers file by file, in the order the files are given.
-set SRC=%SRC% "src\MainForm.LogEngine.cs" "src\MainForm.ScreenParty.cs" "src\MainForm.Settings.cs" "src\MainForm.Telegram.cs" "src\MainForm.Typing.cs"
+set SRC=%SRC% "src\MainForm.LogEngine.cs" "src\MainForm.ScreenParty.cs" "src\MainForm.Sender.cs" "src\MainForm.Settings.cs" "src\MainForm.Telegram.cs" "src\MainForm.Typing.cs"
 
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 

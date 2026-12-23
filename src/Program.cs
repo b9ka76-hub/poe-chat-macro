@@ -267,6 +267,12 @@ namespace PoeChatMacro
         [DataMember] public int ScreenEdge;
         [DataMember] public bool ResumeOnLeave;
 
+        // "Keep inviting and answering while the spam is stopped" (handover
+        // design v5, Q2). Off on every profile that predates it, and off on a
+        // fresh install: a Stop means stop, in his own words, and the box is
+        // the only thing that lets a line be typed with no run behind it.
+        [DataMember] public bool TypeWhenStopped;
+
         // Inviting back the people who invite us. Off, no key and no harvested
         // notice is exactly what an old profile deserialises to, and that is
         // the off state: the program has never moved his mouse before, so the
@@ -645,6 +651,10 @@ namespace PoeChatMacro
         private string socialKey = "";
         private string stencilNotice = "";
         private bool resumeOnLeave;
+        // His box: with it ticked the bot may keep inviting and answering while
+        // the spam is stopped. The core reads its own live copy (5.2); this is
+        // the UI's, and SyncTypeWhenStopped is the one road between them.
+        private bool typeWhenStopped;
         private PanelShape panel;
         // The title to match, kept here because the watcher thread must not
         // touch the text box it comes from.
@@ -706,6 +716,7 @@ namespace PoeChatMacro
         private ShadCheck chkGameFull;
         private ShadCheck chkScreen;
         private ShadCheck chkResume;
+        private ShadCheck chkTypeStopped;
         private ShadCheck chkInviteBack;
         private ShadCheck chkPromote;
         private ShadInput inpRunner;
@@ -834,6 +845,11 @@ namespace PoeChatMacro
             KeyPreview = true;
             DoubleBuffered = true;
 
+            // The one sender, before the UI: BuildUi tells it about the "type
+            // when stopped" box, and a form the suites build and never show must
+            // still have something to post lines at (design v5, 5.1).
+            sender = new ChatSender(this);
+
             feed = new ChatFeed(ChatFeed.DefaultCapacity, PostFeed);
 
             BuildUi(cfg);
@@ -851,7 +867,7 @@ namespace PoeChatMacro
             CreateRailTimer();
             if (DebugStartCollapsed()) { uiLocked = true; ApplyCollapse(); }
 
-            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); CloseOverlay(); StopWatcher(null); StopMacro(); lock (pollGate) { pollerRun = false; } };
+            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); CloseOverlay(); StopWatcher(null); StopMacro(); CloseSender(); lock (pollGate) { pollerRun = false; } };
         }
 
         // Shown, not constructed: the suite builds forms it never shows, and

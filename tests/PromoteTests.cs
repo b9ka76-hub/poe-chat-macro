@@ -399,7 +399,13 @@ namespace PoeChatMacro
                            "у формы есть признак запуска");
                 if (runOn == null || pending == null || worker == null || resume == null || stopAll == null) return;
 
-                // No real sender may start in a test: "alive" is faked.
+                // No real sender may start in a test: "alive" is faked, on the
+                // core as well as on the form's own mirror, so the resume below
+                // finds one alive and launches no thread of its own.
+                ChatSender snd = (ChatSender)Field(f, "sender");
+                snd.FakeAlive(SenderJob.Cycle);
+                snd.StartCycle(new SenderCursor(0, 1, 1));
+                snd.EngineStop("0 of 4 on screen");
                 worker.SetValue(f, true);
 
                 runOn.SetValue(f, false);

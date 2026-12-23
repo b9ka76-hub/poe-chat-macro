@@ -130,6 +130,8 @@ namespace PoeChatMacro
                 new Rectangle(cfg.OverlayX, cfg.OverlayY, cfg.OverlayW, cfg.OverlayH));
             screenOn = cfg.ScreenOn;
             resumeOnLeave = cfg.ResumeOnLeave;
+            typeWhenStopped = cfg.TypeWhenStopped;
+            SyncTypeWhenStopped();
             inviteBackOn = cfg.InviteBackOn;
             promoteOn = cfg.PromoteOn;
             runnerNick = cfg.RunnerNick == null ? "" : cfg.RunnerNick;
@@ -217,6 +219,7 @@ namespace PoeChatMacro
                 OverlayH = OverlayBounds.Height,
                 ScreenOn = screenOn,
                 ResumeOnLeave = resumeOnLeave,
+                TypeWhenStopped = typeWhenStopped,
                 InviteBackOn = inviteBackOn,
                 PromoteOn = promoteOn,
                 RunnerNick = runnerNick,

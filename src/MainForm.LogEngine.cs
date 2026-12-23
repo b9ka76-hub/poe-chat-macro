@@ -541,8 +541,9 @@ namespace PoeChatMacro
         // echo arrives within a poll or two, and an old line that happens to
         // match somebody else's words would name the wrong man.
         //
-        // Nothing calls NoteTyped yet. The send path is being reworked on its
-        // own, and the one call it needs is added there once that lands.
+        // The one call is ISenderHost.Typed (src\MainForm.Sender.cs): every line
+        // the sender really typed, stamped with the moment it left, after the
+        // gate was released.
         internal const int EchoWindowMs = 15000;
         private const int TypedCap = 8;
 
@@ -997,11 +998,12 @@ namespace PoeChatMacro
                     break;
                 case ActionKind.StopCycle:
                     J(Journal.Cycle, "stop asked: " + a.Text);
-                    stopReason = a.Text;
-                    stopPending = true;
-                    // Nothing is going to drain the inbox if the cycle is not
-                    // running, so there is nothing to wait for.
-                    if (!workerRunning) FlushStop();
+                    // One call, one critical section: while a job is desired the
+                    // stop waits behind that job's own lines (the fifth /invite
+                    // goes first); with nothing desired it is the visible stop at
+                    // once. The old check-then-act from two threads is gone
+                    // (design v5, 5.3; C#12).
+                    Sender.EngineStop(a.Text);
                     break;
             }
         }

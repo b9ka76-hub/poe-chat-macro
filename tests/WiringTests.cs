@@ -107,6 +107,7 @@ namespace PoeChatMacro
             AManualLapIsNotRewound();
             NothingIsLitWhileStopped();
             TheRailSaysWhatTheSenderIsDoing();
+            TheSenderIsTheOneWriter();
             TheActiveVersionIsNotLit();
             JournalShapesSurviveTheSummary();
             PicturesAreCappedAndTheCapSaysSo();
@@ -1154,7 +1155,16 @@ namespace PoeChatMacro
 
                 var sent = new List<string>();
                 SetF(f, "sendSink", new Action<string>(sent.Add));
-                SetF(f, "workerRunning", true);      // the sender is alive and will drain
+
+                // A sender that is alive and running a cycle, with no real
+                // thread behind it: the pending stop only means something while
+                // a job is DESIRED (design v5, 5.3), and no test may start a
+                // sender of its own. FakeAlive first, so the start below finds
+                // one alive and launches nothing.
+                ChatSender snd = (ChatSender)F(f, "sender");
+                snd.FakeAlive(SenderJob.Cycle);
+                snd.StartCycle(new SenderCursor(0, 1, 1));
+                SetF(f, "workerRunning", true);
 
                 object c = Call(f, "Snapshot");
 
@@ -1184,17 +1194,20 @@ namespace PoeChatMacro
                 // The other half: while the game is unfocused nothing can be
                 // typed, so the stop must not fire either - it would strand the
                 // invite in a queue nobody will ever drain.
+                snd.StartCycle(new SenderCursor(0, 1, 1));   // the cycle runs again
                 ((ShadCheck)F(f, "chkFocus")).Checked = true;
                 object focused = Call(f, "Snapshot");
                 Call(f, "PostChatLine", "/invite Later");
                 Call(f, "ApplyInviteAction",
                     new InviteAction(ActionKind.StopCycle, "Later", "Party full - 5 invited."));
+                TestKit.Eq(F(f, "stopPending"), true, "the stop waits behind the cycle's own lines");
                 TestKit.Eq(Call(f, "ServeInbox", focused), false,
                     "an unfocused game defers the stop with the invite");
                 TestKit.Eq(Call(f, "InboxCount"), 1, "and the invite is still there");
 
                 // With no sender running there is nothing to wait for, so the
                 // stop must not be swallowed.
+                snd.StopJob();
                 SetF(f, "workerRunning", false);
                 SetF(f, "stopPending", false);
                 Call(f, "ApplyInviteAction",
@@ -2349,8 +2362,12 @@ namespace PoeChatMacro
                 // the built-in window title and no sink, which could type into
                 // the game if it happened to be in front.
                 SetF(f, "runOn", true);
+                ChatSender snd = (ChatSender)F(f, "sender");
+                snd.FakeAlive(SenderJob.Cycle);
+                snd.StartCycle(new SenderCursor(0, 1, 1));
+                snd.EngineStop("3 of 5 on screen");
                 SetF(f, "workerRunning", true);
-                SetF(f, "stopPending", true);
+                TestKit.Ok((bool)F(f, "stopPending"), "a stop is waiting for the cycle's own lines");
                 Call(f, "ResumeMacro", "3 of 5 on screen");
                 TestKit.Ok(!(bool)F(f, "stopPending"), "resuming clears the pending stop");
             }
@@ -4777,8 +4794,161 @@ namespace PoeChatMacro
                 RailSays(rail, RailRun.Fault, fault, "a Start key that could not be registered");
                 SetF(f, "hotkeyStartOk", true);
 
+                // "Ждёт окно игры" and "the last send failed" are the sender's own
+                // two words, and until the typing went through ChatSender nothing
+                // published either: a run blocked at the focus gate read as
+                // Running, and a line that threw read as nothing at all. Both are
+                // set here by a real pass, on this thread, with no sender thread
+                // started and nothing typed into any window.
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = true;
+                ((ShadInput)F(f, "inpSteps")).Inner.Text = "/trade {t} ru|0";
+                ChatSender snd = (ChatSender)F(f, "sender");
+                snd.FakeAlive(SenderJob.Cycle);
+                snd.StartCycle(new SenderCursor(0, 1, 1));
+                snd.RunOnePass();
+                TestKit.Ok(snd.Now().WaitingForGame,
+                    "a pass that met no game in front says so in the writer's snapshot");
+                SetF(f, "running", true);
                 Call(f, "RailChanged");
-                RailSays(rail, RailRun.Idle, "Ожидание", "each of them undone, back to waiting");
+                RailSays(rail, RailRun.WaitingForGame, "Ждёт окно игры", "a run that cannot see the game");
+
+                // The other fault: the line itself threw. The sink is what throws,
+                // so nothing reaches a keyboard either way.
+                ((ShadCheck)F(f, "chkFocus")).Checked = false;
+                SetF(f, "sendSink", new Action<string>(delegate { throw new InvalidOperationException("e2e"); }));
+                snd.FakeAlive(SenderJob.Cycle);
+                snd.StartCycle(new SenderCursor(0, 1, 1));
+                snd.RunOnePass();
+                TestKit.Ok(!string.IsNullOrEmpty(snd.Now().LastFailed),
+                    "a send that threw is remembered as the last failure");
+                SetF(f, "running", false);
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.Fault, "Строка не ушла", "a line the game never took");
+
+                // And it answers itself: a failure older than the last line that
+                // really went out is not a fault any more. Without this the rail
+                // would carry that word for the rest of the session.
+                SetF(f, "sendSink", new Action<string>(delegate { }));
+                snd.FakeAlive(SenderJob.Cycle);
+                snd.StartCycle(new SenderCursor(0, 1, 1));
+                snd.RunOnePass();
+                WriterView w = snd.Now();
+                TestKit.Ok(w.LastTypedAt > w.LastFailedAt,
+                    "the line that went out is the newer of the two");
+                snd.StopJob();
+                SetF(f, "running", false);
+                Call(f, "RailChanged");
+                RailSays(rail, RailRun.Idle, "Ожидание", "a failure older than the last line out");
+                SetF(f, "sendSink", null);
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
+        // The one sender, and the one box that changes what it may do with the
+        // spam stopped (handover design v5, sections 5.2-5.4 and Q2).
+        //
+        // Two claims, each with the reading that tells it from its opposite:
+        //
+        //   1. a Stop stops the QUEUE. With the box clear and no run desired, an
+        //      /invite the engine decided on is not something the sender may
+        //      type at all: it counts as queued, it is not counted as servable,
+        //      and the pass ENDS the sender instead of typing it. Ticking the box
+        //      makes the same line servable - that difference, and not a timing,
+        //      is what the box does.
+        //
+        //   2. nothing is typed into a window that is not the game, in any state.
+        //      The loose test - the owner's "only while the game is in front" box
+        //      - says yes here, because he turned it OFF; the strict one says no,
+        //      because the window in front is not the game's. A line with no run
+        //      behind it is refused on the strict test, and the control is that
+        //      the loose test would have let it through.
+        // ---------------------------------------------------------------
+        private static void TheSenderIsTheOneWriter()
+        {
+            TestKit.Suite("One sender, and the box for a stopped spam");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                // Belt and braces, as the inbox suite does it: even if a line
+                // escaped, it would wait for a window that does not exist.
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = false;
+                ((ShadInput)F(f, "inpSteps")).Inner.Text = "/trade {t} ru|0";
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+
+                ChatSender snd = (ChatSender)F(f, "sender");
+                ShadCheck box = (ShadCheck)F(f, "chkTypeStopped");
+
+                // ---- the box, where he finds it and what it says ----------
+                TestKit.Ok(box != null, "the box exists");
+                if (box == null) return;
+                TestKit.Ok(!box.Checked, "and it is clear when he opens the window: a Stop means stop");
+                TestKit.Ok(TestKit.IsDescendant(box, TestKit.SettingsSection(f, "Party and screen")),
+                    "it is in Settings, in the Party and screen section, found in " + TestKit.WhereIs(f, box));
+                HelpBadge memo = TestKit.BadgeBeside(box);
+                TestKit.Ok(memo != null, "the box carries a help badge");
+                TestKit.Ok(memo != null && memo.Help.IndexOf("\u0441\u0442\u043e\u043f") >= 0,
+                    "which says what the default does");
+
+                // ---- claim 1: a Stop stops the queue ----------------------
+                // A sender that is alive with nothing desired - what a Stop
+                // leaves behind - and no thread of its own.
+                snd.FakeAlive(SenderJob.None);
+                Call(f, "PostChatLine", "/invite Buyer_One");
+                TestKit.Eq(Call(f, "InboxCount"), 1, "the engine's line is queued after the stop");
+                TestKit.Eq(snd.Now().Queued, 0,
+                    "with the box clear it is not a line the sender may type");
+                TestKit.Eq(snd.RunOnePass(), SenderPass.Exited,
+                    "so the pass ends the sender instead of typing it");
+                TestKit.Eq(sent.Count, 0, "and nothing was typed after the press");
+
+                snd.FakeAlive(SenderJob.None);
+                Call(box, "OnClick", EventArgs.Empty);           // what ticking it does
+                TestKit.Eq(box.Checked, true, "the box ticks");
+                TestKit.Eq(F(f, "typeWhenStopped"), true, "ticking the box reaches the setting");
+                TestKit.Eq(snd.Now().Queued, 1,
+                    "and the very same line becomes one the sender may type");
+
+                // ---- claim 2: never into a window that is not the game -----
+                object c = Call(f, "Snapshot");
+                TestKit.Eq(Call(f, "GameFocused", c), true,
+                    "the loose test says yes: his \"only while the game is in front\" box is off");
+                TestKit.Eq(Call(f, "StrictlyTheGame", c), false,
+                    "the strict one says no: the window in front is not the game's");
+                TestKit.Eq(snd.RunOnePass(), SenderPass.NotNow,
+                    "so the line waits instead of being typed");
+                TestKit.Eq(snd.LastNotNow, NotNow.NoGame, "refused by the window test and nothing else");
+                TestKit.Eq(sent.Count, 0, "and still nothing was typed");
+                WriterView w = snd.Now();
+                TestKit.Ok(w.WaitingForGame, "the writer says it is waiting for the game window");
+                TestKit.Ok(w.WaitingWhy != null && w.WaitingWhy.IndexOf("window") >= 0,
+                    "and why, got '" + (w.WaitingWhy ?? "nothing") + "'");
+
+                Call(box, "OnClick", EventArgs.Empty);
+                TestKit.Eq(F(f, "typeWhenStopped"), false, "unticking it reaches the setting too");
+                TestKit.Eq(snd.Now().Queued, 0, "and puts the line back out of reach");
+
+                // ---- what the writer publishes once a line really goes -----
+                Call(f, "OneStep", c);
+                TestKit.Eq(sent.Count, 1, "a step of his own run is typed");
+                WriterView after = snd.Now();
+                TestKit.Eq(after.LastTyped, "/trade 1 ru", "and the writer names the line it typed");
+                TestKit.Ok(after.LastTypedAt > DateTime.MinValue, "with the moment it left");
+                TestKit.Ok(!after.WaitingForGame, "and it is no longer waiting for a window");
+
+                // ---- and the box round-trips like every other setting ------
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.TypeWhenStopped, false, "a clear box is saved clear");
+                SetF(f, "typeWhenStopped", true);
+                snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.TypeWhenStopped, true, "CaptureSettings keeps TypeWhenStopped");
+                Call(f, "BuildUi", Reserialize(snap));
+                TestKit.Eq(F(f, "typeWhenStopped"), true, "and a save/load round trip puts it back");
+                TestKit.Eq(((ShadCheck)F(f, "chkTypeStopped")).Checked, true, "with the box ticked again");
             }
             finally { f.Dispose(); }
         }

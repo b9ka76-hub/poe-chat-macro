@@ -15,25 +15,13 @@ namespace PoeChatMacro
 {
     internal sealed partial class MainForm : Form
     {
-        // The sender's priority inbox: /invite and answer lines the watcher
-        // produced, drained by WorkerLoop between steps. Guarded by its own
-        // lock because the watcher thread writes it and the sender reads it.
-        private readonly Queue<InboxLine> inbox = new Queue<InboxLine>();
-        private readonly object inboxLock = new object();
-
-        // An invite is only worth sending while the buyer is still waiting.
-        // DrainInbox holds everything while the game is unfocused, so a long
-        // alt-tab would otherwise grow the queue without bound and then type a
-        // ten-minute-old /invite at a buyer who has given up.
-        private const int InboxMaxAgeMs = 90000;
-
-        private struct InboxLine
-        {
-            public string Text;
-            public DateTime When;
-
-            public InboxLine(string text, DateTime when) { Text = text; When = when; }
-        }
+        // The sender's priority inbox, its thread, its queue and its gate are
+        // ChatSender's now (design v5, sections 5.1-5.11; the form's side of it
+        // is src\MainForm.Sender.cs). What is left here is the chat line itself
+        // - the keys, the clipboard, the focus test - and the entry points the
+        // owner's buttons and the engine call, each of which is one call into
+        // the core. An /invite still ages out after ninety seconds; the number
+        // lives in ChatSender.InboxMaxAgeMs.
 
         // Test seam. Null in the app, so every line goes through SendChatLine
         // and the real keyboard; the wiring suite sets it to record lines
@@ -51,14 +39,11 @@ namespace PoeChatMacro
 
         // A macro is a one-shot sequence: it does not touch the channel number,
         // the counter or the pool - only the lines you wrote, with your delays.
+        // It is a JOB of the one sender now, so the refusal of a second run is
+        // the core's own ("Busy - stop the current run first.", design v5 5.3).
         private void RunMacro(int index)
         {
             if (macros == null || index < 0 || index >= macros.Length) return;
-            if (worker != null && worker.IsAlive)
-            {
-                UpdateStatus("Busy - stop the current run first.");
-                return;
-            }
 
             MacroBind mb = macros[index];
             List<Step> st = ParseSteps(mb.Variants[mb.ActiveVariant].Steps);
@@ -68,56 +53,26 @@ namespace PoeChatMacro
                 return;
             }
 
+            string why = Sender.StartMacro(MacroJob(st));
+            MirrorRun();
+            if (why.Length > 0) { UpdateStatus(why); return; }
+
             pendingMacro = st;
             StashClipboard();
-            workerRunning = true;
-            running = true;
             btnStart.Enabled = false;
             btnStop.Enabled = true;
-
-            worker = new Thread(MacroWorker);
-            worker.IsBackground = true;
-            worker.SetApartmentState(ApartmentState.STA);
-            worker.Start();
 
             string label = macros[index].Name.Trim();
             UpdateStatus("Macro " + (label.Length > 0 ? label : (index + 1).ToString(CultureInfo.InvariantCulture)) + " running.");
         }
 
-        private void MacroWorker()
+        // The macro as the core takes it: a line and the wait after it.
+        private static List<KeyValuePair<string, int>> MacroJob(List<Step> st)
         {
-            try
-            {
-                RunCfg c = Snapshot();
-                List<Step> st = pendingMacro;
-                if (c == null || st == null) { PostStop(null); return; }
-
-                for (int i = 0; i < st.Count && workerRunning; i++)
-                {
-                    if (PoeInput.PanicKeyDown()) { runOn = false; PostStop("Panic key pressed."); return; }
-
-                    if (!GameFocused(c))
-                    {
-                        Post("Waiting for '" + c.WindowTitle + "'");
-                        if (!SleepUnlessStopped(300)) break;
-                        i--;                       // retry the same line once the game is back
-                        continue;
-                    }
-
-                    string text = Expand(st[i].Text, c);
-                    SendChatLine(text, c);
-                    sentTotal++;
-                    Post(text);
-
-                    if (!SleepUnlessStopped(st[i].Delay + Jitter(c))) break;
-                }
-                PostStop(null);
-            }
-            catch (Exception ex)
-            {
-                J(Journal.Error, "macro failed: " + ex);
-                PostStop("Macro failed: " + ex.Message);
-            }
+            var lines = new List<KeyValuePair<string, int>>();
+            for (int i = 0; i < st.Count; i++)
+                lines.Add(new KeyValuePair<string, int>(st[i].Text, st[i].Delay));
+            return lines;
         }
 
         private string CurrentMessage()
@@ -176,6 +131,16 @@ namespace PoeChatMacro
             public bool UseClipboard, ClearFirst, CloseAfter, OnlyFocused, Rotate;
             public string WindowTitle, Tag, Cmd, Lang, Msg;
             public double Price;
+
+            // A new config, never a changed one: the pass that took this one
+            // goes on reading it while the line is typed.
+            public RunCfg KeysOnly()
+            {
+                RunCfg k = (RunCfg)MemberwiseClone();
+                k.UseClipboard = false;
+                k.ClearFirst = true;
+                return k;
+            }
         }
 
         // Called from the worker; hops to the UI thread to read the controls.
@@ -431,12 +396,19 @@ namespace PoeChatMacro
             return PoeInput.ActiveWindowTitle().IndexOf(c.WindowTitle, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        // One step NOW, at the cursor the form holds, through the core's own
+        // gate - with no desire behind it and without moving the core's cursor
+        // (ChatSender.StepNow). The sender's loop no longer calls this: it is
+        // the primitive a lap and the suites step with, so the form's own
+        // counters are moved here, as they always were, and nothing counts twice.
+        //
         // Returns true when the cycle wrapped (channel advanced).
         private bool OneStep(RunCfg c)
         {
-            Step step = c.Steps[stepIndex];
-            string text = Expand(step.Text, c);
-            Emit(text, c);
+            senderCfg = c;
+            // A step the gate refused was not typed, so the cursor does not move
+            // either (5.5): the same step goes out when the game comes back.
+            if (!Sender.StepNow(new SenderCursor(stepIndex, tradeNum, counter))) return false;
 
             stepIndex++;
             if (stepIndex >= c.Steps.Count)
@@ -454,21 +426,6 @@ namespace PoeChatMacro
                 return true;
             }
             return false;
-        }
-
-        // Sleeps in slices so Stop and the panic key are honoured promptly.
-        private bool SleepUnlessStopped(int ms)
-        {
-            int left = Math.Max(0, ms);
-            while (left > 0)
-            {
-                if (!workerRunning) return false;
-                if (PoeInput.PanicKeyDown()) return false;
-                int slice = Math.Min(50, left);
-                Thread.Sleep(slice);
-                left -= slice;
-            }
-            return workerRunning;
         }
 
         // One place where a chat line leaves this app, so the inbox and the
@@ -494,14 +451,22 @@ namespace PoeChatMacro
         private void PostChatLine(string line, DateTime when)
         {
             if (string.IsNullOrEmpty(line)) return;
-            lock (inboxLock) inbox.Enqueue(new InboxLine(line, when));
+            RememberPosted(Sender.Post(line, LineSource.Engine, null, when));
         }
 
         // A method, not a property: the wiring suite reaches it by reflection
         // and a property would hide behind get_InboxCount.
+        //
+        // The prune is this call's own, as it always was, and so is saying what
+        // it dropped: an /invite is only worth sending while the buyer is still
+        // waiting, and a long alt-tab would otherwise grow the queue and then
+        // type a ten-minute-old invite at a man who has given up.
         private int InboxCount()
         {
-            lock (inboxLock) { PruneInboxLocked(DateTime.UtcNow); return inbox.Count; }
+            int before = Sender.InboxCount(false);
+            int left = Sender.InboxCount(true);
+            if (left < before) Post((before - left) + " queued line(s) went stale and were dropped.");
+            return left;
         }
 
         // A round types only what that round decided. Whatever the last one
@@ -523,68 +488,37 @@ namespace PoeChatMacro
         // and is invited like anybody - and the owner is told what was dropped.
         private void DropQueuedLines()
         {
-            int dropped;
-            lock (inboxLock)
-            {
-                dropped = inbox.Count;
-                inbox.Clear();
-            }
+            // The engine's lines carry no owner token (5.7), so this takes the
+            // round's own queue and closes nothing: the next round posts again.
+            int dropped = Sender.Withdraw((object)null, "a new round");
             if (dropped <= 0) return;
             J(Journal.Cycle, "dropped " + dropped + " queued line(s) from the last round");
             Post(dropped + " queued line(s) from the last round were dropped.");
         }
 
-        // Caller holds inboxLock. Stale lines are dropped from the head; the
-        // queue is in arrival order, so the first fresh entry ends the scan.
-        private void PruneInboxLocked(DateTime now)
-        {
-            int dropped = 0;
-            while (inbox.Count > 0)
-            {
-                if ((now - inbox.Peek().When).TotalMilliseconds <= InboxMaxAgeMs) break;
-                inbox.Dequeue();
-                dropped++;
-            }
-            if (dropped > 0) Post(dropped + " queued line(s) went stale and were dropped.");
-        }
-
-        // Drained by WorkerLoop AFTER a line has been sent and before the next
-        // step begins. Splicing an /invite into the middle of "/trade 12 ру"
-        // would corrupt the line and break the channel hop, so this is never
-        // called from inside SendChatLine.
+        // Every queued line, FIFO, whatever is eligible, through the cycle's own
+        // path (ChatSender.DrainAll). Splicing an /invite into the middle of
+        // "/trade 12 ру" would corrupt the line and break the channel hop, so a
+        // line is only ever begun between two of them - which is what the gate
+        // guarantees now, for every state, and not this call.
+        //
+        // Kept as the unconditional primitive the suites step with: three of
+        // them drain with no sender alive and expect the lines typed.
         private void DrainInbox(RunCfg c)
         {
-            while (true)
-            {
-                string line;
-                double waited;
-                lock (inboxLock)
-                {
-                    PruneInboxLocked(DateTime.UtcNow);
-                    if (inbox.Count == 0) return;
-                    if (!GameFocused(c)) return; // keep them queued, do not type elsewhere
-                    InboxLine got = inbox.Dequeue();
-                    line = got.Text;
-                    waited = (DateTime.UtcNow - got.When).TotalSeconds;
-                }
-                Emit(line, c);
-                // The decision was journalled the moment it was made; this is
-                // the moment it actually reached the game. The owner asked why
-                // an answer sometimes takes forty seconds and neither of us
-                // could tell, because only the first half was ever recorded.
-                J(Journal.Say, "typed after " + waited.ToString("0.0",
-                    CultureInfo.InvariantCulture) + "s in the queue: " + line);
-            }
+            senderCfg = c;
+            Sender.DrainAll(delegate { return GameFocused(c); });
         }
 
         // Drain, then honour a stop that was waiting for the queue to empty.
         // Returns true when the cycle must not continue. This is the whole fix
         // for the fifth invite: StopCycle arrives in the same batch as the
-        // Invite it caps, and the invite must be typed first.
+        // Invite it caps, and the invite must be typed first. The sender's own
+        // pass does the same thing for a running job (5.4, step 4).
         private bool ServeInbox(RunCfg c)
         {
             DrainInbox(c);
-            if (!stopPending) return false;
+            if (!Sender.StopPending) return false;
             if (InboxCount() > 0) return false;
             FlushStop();
             return true;
@@ -592,10 +526,10 @@ namespace PoeChatMacro
 
         private void FlushStop()
         {
-            if (!stopPending) return;
-            stopPending = false;
-            string reason = stopReason;
-            stopReason = "";
+            if (!Sender.StopPending) return;
+            string reason = Sender.StopReason;
+            Sender.StopJob();            // the pending stop goes with the desire
+            MirrorRun();
             PostStop(reason);
         }
 
@@ -612,50 +546,21 @@ namespace PoeChatMacro
                 J(Journal.Cycle, "resume refused - the owner stopped the run: " + why);
                 return;
             }
-            stopPending = false;
-            stopReason = "";
+            // The refill, and ONLY the refill: the cursor and the round stay
+            // where they are, and the core refuses it while the panic key has
+            // silenced the typing or a macro of his own is running (5.3, V2).
+            // It no longer matters whether the old sender thread has left yet:
+            // a live one adopts the new desire at its next pass, and that is
+            // the half of the refill that used to be swallowed (e2e P5).
+            if (!Sender.Resume())
+            {
+                MirrorRun();
+                J(Journal.Cycle, "resume refused by the sender: " + why);
+                return;
+            }
+            MirrorRun();
             J(Journal.Cycle, "resume: " + why);
             UpdateStatus("Running again - " + why);
-            if (!workerRunning) LaunchWorker(false);
-        }
-
-        private void WorkerLoop(object state)
-        {
-            bool once = (bool)state;
-            try
-            {
-                while (workerRunning)
-                {
-                    RunCfg c = Snapshot();
-                    if (c == null || c.Steps.Count == 0) { PostStop("No steps defined."); return; }
-
-                    if (PoeInput.PanicKeyDown()) { runOn = false; PostStop("Panic key pressed."); return; }
-
-                    if (!GameFocused(c))
-                    {
-                        Post("Waiting for '" + c.WindowTitle + "'");
-                        if (!SleepUnlessStopped(300)) break;
-                        continue;
-                    }
-
-                    bool wrapped = OneStep(c);
-
-                    // Between lines, never inside one. A stop the engine asked
-                    // for is honoured here, after the queue has emptied.
-                    if (ServeInbox(c)) return;
-
-                    if (once && wrapped) { PostStop(null); return; }
-
-                    int wait = wrapped ? c.CycleDelay : c.Steps[stepIndex].Delay;
-                    if (!SleepUnlessStopped(wait + Jitter(c))) break;
-                }
-                PostStop(PoeInput.PanicKeyDown() ? "Panic key pressed." : null);
-            }
-            catch (Exception ex)
-            {
-                J(Journal.Error, "send failed: " + ex);
-                PostStop("Send failed: " + ex.Message);
-            }
         }
 
         private bool InitRun()
@@ -678,21 +583,25 @@ namespace PoeChatMacro
             return true;
         }
 
+        // The owner's own start: a Cycle, or one lap in manual mode. It writes a
+        // DESIRE and nothing else - there is one sender thread, the core decides
+        // whether it needs launching, and a live one adopts the new desire at
+        // its next pass. The old "if (worker != null && worker.IsAlive) return;"
+        // is what swallowed a Start pressed while the stopped line was still
+        // being typed (e2e 5c), and it is gone with the second thread.
         private void LaunchWorker(bool once)
         {
-            if (worker != null && worker.IsAlive) return;
-
             StashClipboard();          // borrowed for the whole run, given back on stop
-            workerRunning = true;
-            running = true;
+            SenderCursor at = new SenderCursor(stepIndex, tradeNum, counter);
+            bool ok = once ? Sender.StartLap(at) : Sender.StartCycle(at);
+            MirrorRun();
+            if (!ok)
+            {
+                UpdateStatus("Busy - stop the current run first.");
+                return;
+            }
             btnStart.Enabled = false;
             btnStop.Enabled = true;
-
-            worker = new Thread(WorkerLoop);
-            worker.IsBackground = true;
-            // STA or the clipboard calls throw - OLE clipboard needs an STA thread.
-            worker.SetApartmentState(ApartmentState.STA);
-            worker.Start(once);
         }
 
         private void StartMacro()
@@ -768,10 +677,17 @@ namespace PoeChatMacro
         }
 
         // Never joins the worker: it calls Invoke, so waiting here would deadlock.
+        //
+        // Every visible stop is also an OWNER stop: nothing is desired after it,
+        // and the thread decides for itself whether it holds or ends (5.3). That
+        // is what makes a Stop stop the QUEUE too - a line queued behind the one
+        // in flight is no longer eligible, so it is never typed after the press
+        // (e2e 5b). Whatever is still there ages out, and whatever survives to
+        // the next Start goes then (DropQueuedLines).
         private void StopMacro(string reason)
         {
-            workerRunning = false;
-            running = false;
+            Sender.StopJob();
+            MirrorRun();
             J(Journal.Cycle, "stop: " + (string.IsNullOrEmpty(reason) ? "Stopped." : reason));
             // Freeze the run clock where it stands, then redraw once and let the
             // ticker go: a frozen number needs no timer behind it.
@@ -789,13 +705,13 @@ namespace PoeChatMacro
         //
         // A press while a lap is still being typed is REFUSED, as the Start lever
         // refuses its own click (Shell.cs BuildRunButtons: "if (running) return;").
-        // Without this guard F8 rewound the lap: stepIndex = 0 was written first and
-        // LaunchWorker then returned at "worker != null && worker.IsAlive" without
-        // undoing it, so the sender - still inside OneStep, with the advert in flight
-        // - carried on from step 0 and posted the advert into the SAME trade channel
-        // twice (E2E sender S2b, manual-f8-rewinds-the-lap). A live sender with
-        // `running` already false is the other half of the same thing: nothing would
-        // start, and the rewind would be all the press did.
+        // Without this guard F8 rewound the lap: stepIndex = 0 was written first
+        // and the launch was then refused behind a sender that had not left yet,
+        // so the lap in flight carried on from step 0 and posted the advert into
+        // the SAME trade channel twice (E2E sender S2b, manual-f8-rewinds-the-lap).
+        // The guard is asked FIRST, here, and a sender whose thread is still
+        // winding down after a stop is the other half of it: the lap that press
+        // would open is not the lap that is ending.
         private void ManualCycle()
         {
             if (running || (worker != null && worker.IsAlive)) return;

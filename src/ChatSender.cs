@@ -329,6 +329,17 @@ namespace PoeChatMacro
         internal bool StopPending { get { lock (senderLock) return stopPending; } }
         internal bool Suspended { get { return suspended; } }
 
+        /// <summary>The form's `running`: a job - Cycle, Lap or Macro - is desired
+        /// (5.3, V9). A sender that only HOLDS is not running.</summary>
+        internal bool Running { get { lock (senderLock) return desireKind != SenderJob.None; } }
+
+        /// <summary>Why the engine asked for a stop, while one is pending.</summary>
+        internal string StopReason { get { lock (senderLock) return stopReason; } }
+
+        /// <summary>Where the run stands. The cursor is the thread's; the form
+        /// mirrors it so the status line and {t}/{n} read the step that went out.</summary>
+        internal SenderCursor At { get { lock (senderLock) return cursor; } }
+
         /// <summary>Why the gate last refused a line. A test hook: the design's own
         /// surface returns only <see cref="SenderPass"/>, which cannot say which
         /// check refused (tests 17, 24).</summary>

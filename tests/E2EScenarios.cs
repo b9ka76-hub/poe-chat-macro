@@ -76,22 +76,31 @@ namespace PoeChatMacro
 
         // The program's bugs these scenarios found. A "known" step names one;
         // it is reported, never counted, and fails the day it passes.
-        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
-        {
-            {
-                "stop-types-queued",
-                "Stop does not stop the sender's queue: the line in flight finishes, then WorkerLoop calls "
-                + "ServeInbox -> DrainInbox, which never looks at workerRunning, so every /invite or answer queued "
-                + "behind that line is typed AFTER the owner pressed Stop (Program.cs WorkerLoop, DrainInbox)"
-            },
-            {
-                "start-swallowed",
-                "Start pressed while the stopped line is still being typed is lost: StartMacro opens the round "
-                + "(NewRound, roundOpen, runOn) but LaunchWorker returns at 'if (worker != null && worker.IsAlive)' "
-                + "because the old sender has not left yet; that sender then sees workerRunning == false, leaves, "
-                + "and its PostStop(null) stops the round it never served (Program.cs StartMacro, LaunchWorker, WorkerLoop)"
-            }
-        };
+        //
+        // Both findings are FIXED, so the table is empty and every step of 5b
+        // and 5c is a counted one. Kept for the record, with what the fix was:
+        //
+        //   stop-types-queued    Stop did not stop the sender's QUEUE. The line
+        //       in flight finished, then WorkerLoop called ServeInbox ->
+        //       DrainInbox, which never looked at workerRunning, so every
+        //       /invite or answer queued behind that line was typed AFTER the
+        //       press. Fixed by the one sender (handover design v5, section 5):
+        //       a Stop clears the DESIRE, the thread adopts that at its next
+        //       pass, and a queued engine line is eligible only while a job is
+        //       desired - or while the owner's own box says it may be typed with
+        //       the spam stopped (MainForm.Typing.cs StopMacro,
+        //       ChatSender.StopJob / EligibleQueued).
+        //
+        //   start-swallowed      Start pressed while the stopped line was still
+        //       being typed was lost: StartMacro opened the round (NewRound,
+        //       roundOpen, runOn) but LaunchWorker returned at "if (worker !=
+        //       null && worker.IsAlive)" because the old sender had not left
+        //       yet; that sender then saw workerRunning == false, left, and its
+        //       PostStop(null) stopped the round it never served. Fixed by the
+        //       same thing: there is ONE thread, a live one adopts the new
+        //       desire, and EndJob posts a stop only while the desire it ran is
+        //       still the current one (ChatSender.Settle / EndJobLocked).
+        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>();
 
         // ------------------------------------------------------------------ 1
 
@@ -258,7 +267,7 @@ namespace PoeChatMacro
             "press     btnStop",
             "release",
             "stopped                                    within 4000",
-            "known stop-types-queued: count /invite Buyer5 = 0",
+            "count     /invite Buyer5 = 0",
             "last      $WTS e2e advert"
         };
 
@@ -272,7 +281,7 @@ namespace PoeChatMacro
             "mark",
             "press     btnStart",
             "release",
-            "known start-swallowed: typed /trade 1 en   within 4000",
+            "typed     /trade 1 en                      within 4000",
             "press     btnStop",
             "stopped                                    within 4000"
         };

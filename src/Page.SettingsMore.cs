@@ -136,6 +136,33 @@ namespace PoeChatMacro
                 460);
             y += Kit.ListPitch;
 
+            // ---- what the bot may still do once the spam is stopped. Off by default: a Stop means stop,
+            // in his own words, and with the box clear an /invite the engine decided on after the press
+            // waits in the queue and ages out (handover design v5, Q2).
+            chkTypeStopped = Kit.Check(s, "Keep inviting and answering while the spam is stopped", 0, y);
+            chkTypeStopped.Checked = typeWhenStopped;
+            chkTypeStopped.CheckedChanged += delegate
+            {
+                typeWhenStopped = chkTypeStopped.Checked;
+                SyncTypeWhenStopped();
+            };
+            Kit.Help(s, chkTypeStopped,
+                "Что боту можно, когда спам остановлен.\r\n\r\n"
+                + "Выключено (как было и как по умолчанию): стоп - значит стоп. "
+                + "Программа дочитывает лог и записывает, кто просился, но в "
+                + "чат не печатает ничего: строка, которую она решила отправить "
+                + "после нажатия, ждёт в очереди и через полторы минуты "
+                + "выбрасывается.\r\n\r\n"
+                + "Включено: спам стоит, а инвайты и ответы покупателям идут "
+                + "дальше - по одной строке, между делом. Удобно, когда пати "
+                + "уже набралась, а люди ещё пишут.\r\n\r\n"
+                + "Такая строка печатается ТОЛЬКО когда в игре активно её окно: "
+                + "у неё за спиной нет запущенного круга, поэтому галочка "
+                + "\"only while the game is in front\" на неё не влияет - "
+                + "программа сама проверяет окно перед каждой буквой.",
+                470);
+            y += Kit.ListPitch;
+
             // ---- inviting back the people who invite us: the switch that moves the mouse, off until he says so
             chkInviteBack = Kit.Check(s, "Invite back whoever invites me", 0, y);
             chkInviteBack.Checked = inviteBackOn;
