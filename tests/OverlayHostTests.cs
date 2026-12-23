@@ -475,11 +475,17 @@ namespace PoeChatMacro
             TestKit.Ok(was - letters >= 2, "the 9 pt mono face it used to use inks " + was
                 + " px to the letters' " + letters + " px, so this test would have caught that strip");
 
-            // And the fix is a size, not a re-layout: the strip's own numbers take the very same room,
-            // so nothing on the line moves and no item wraps that did not wrap before.
-            foreach (string sample in new[] { "3/5", "4:12", "1", "12", "40" })
-                TestKit.Eq(Kit.TextW(sample, Theme.FontStripDigits), Kit.TextW(sample, Theme.FontDigits),
-                    "«" + sample + "» takes the same width as before the size came down");
+            // The clock must not twitch: a strip item is redrawn every second, so its digits have to
+            // be TABULAR - every figure the same width - or the words beside them would shuffle as the
+            // numbers change. The mono face gave that by its nature; this one is measured for it.
+            int w0 = Kit.TextW("0", Theme.FontStripDigits);
+            for (char d = '1'; d <= '9'; d++)
+                TestKit.Eq(Kit.TextW(d.ToString(), Theme.FontStripDigits), w0,
+                    "the strip's figure " + d + " is as wide as 0, so the line cannot twitch");
+            TestKit.Eq(Kit.TextW("4:12", Theme.FontStripDigits), Kit.TextW("0:00", Theme.FontStripDigits),
+                "a clock measures by its shape, not by which digits it holds");
+            TestKit.Eq(Kit.TextW("40", Theme.FontStripDigits), Kit.TextW("00", Theme.FontStripDigits),
+                "and so does a two-figure count");
         }
 
         // The painter, run straight onto a bitmap: no handle, no desktop, nothing shown.

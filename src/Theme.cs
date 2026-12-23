@@ -391,7 +391,7 @@ namespace PoeChatMacro
         /// The main window still pairs 9 pt mono with 9 pt body the old way (Bands, FeedList,
         /// Kit.ReadoutView - listed with their measurements in docs/overlay/HANDOFF.md section 9);
         /// that is a separate pass and his call, so this role stays the strip's.</summary>
-        public static Font FontStripDigits { get { return fStripDigits ?? (fStripDigits = Make(monoMedium, 8f, monoMediumStyle)); } }
+        public static Font FontStripDigits { get { return fStripDigits ?? (fStripDigits = Make(bodySemi, 9f, bodySemiStyle)); } }
         /// <summary>12 pt mono wide (Martian Mono Nr) Bold: the party fraction in the rail.</summary>
         public static Font FontParty { get { return fParty ?? (fParty = Make(monoWide, 12f, FontStyle.Bold)); } }
         /// <summary>7.5 pt Medium: the "?" inside a help badge (Mock.cs Help()).</summary>
