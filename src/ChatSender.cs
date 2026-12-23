@@ -702,6 +702,43 @@ namespace PoeChatMacro
             lock (senderLock) { suspended = true; suspendedWhy = why; wakeStamp++; }
         }
 
+        /// <summary>Asked by the form BEFORE it opens the next round (5.3: "the refusal is checked
+        /// FIRST"): "" = the automatic start would be taken, else why it would not be ("panic" or the
+        /// panic's own word, "busy" for a Macro of his own). The AUTHORITY is still CycleStart's one
+        /// senderLock section; this question only keeps a whole round from being opened in front of a
+        /// refusal that was already standing. It writes nothing - it can neither clear `suspended` nor
+        /// take a desire - so a panic latched on another thread cannot be wiped or raced by asking.
+        /// The form's `running` cannot answer it: that mirrors "any job is desired", and his own macro
+        /// IS a job, so the refusal of the macro half was invisible to it.</summary>
+        internal string WhyNextRoundWouldBeRefused()
+        {
+            lock (senderLock)
+            {
+                if (suspended) return string.IsNullOrEmpty(suspendedWhy) ? "panic" : suspendedWhy;
+                if (desireKind == SenderJob.Macro) return "busy";
+                return "";
+            }
+        }
+
+        /// <summary>The FORM's give-back, taken under the gate (5.9, V5). The clipboard is the form's,
+        /// not the core's (ISenderHost.ReadConfig says why `UseClipboard` is false), so `borrowed` is
+        /// never set and the gated give-backs below it never run - but the GATE is still the one thing
+        /// that knows whether a line of ours is between its Ctrl+V and its Enter, and that line must
+        /// finish before the owner's text goes back. true = given back; false = a line was still typing
+        /// and nothing was touched. Never called from the sender's own thread.</summary>
+        internal bool GiveBackNow(int waitMs)
+        {
+            if (!Monitor.TryEnter(gate, waitMs < 0 ? 0 : waitMs)) return false;
+            try
+            {
+                lock (senderLock) borrowed = false;
+                host.GiveBack();
+            }
+            finally { Monitor.Exit(gate); }
+            ReleaseNotice();
+            return true;
+        }
+
         /// <summary>The form is closing. true = the gate was got; the clipboard is
         /// then given back under it, and never without it (V5).</summary>
         internal bool Closing(int waitMs)

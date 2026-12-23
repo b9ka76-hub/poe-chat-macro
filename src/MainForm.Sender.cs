@@ -207,7 +207,13 @@ namespace PoeChatMacro
             // - so a panic over a committed run, or over the countdown to his next round, cancelled nothing
             // at all and left the controller to notice the key by itself at its next tick.
             if (from == StopOrigin.Panic && HandoverRunning()) CancelHandover("panic");
-            if (from != StopOrigin.Panic && sender != null && seq != sender.DesireSeq)
+            // A panic is never dropped WHOLE - its UI part is the two lines above and has just run,
+            // whatever raced it (5.11's table: "only the cosmetic part is skipped when stale"). What was
+            // exempted from the staleness guard as well, and must not be, is the VISIBLE stop: the key
+            // was latched for the round before this one, and StopMacro takes the desire, the run clock,
+            // the phone's push and the clipboard off the round he has just started - so his Start is
+            // eaten with nothing anywhere to say why, and he presses it a second time.
+            if (sender != null && seq != sender.DesireSeq)
             {
                 J(Journal.Cycle, "stop of an older run dropped: "
                     + (string.IsNullOrEmpty(reason) ? "Stopped." : reason));

@@ -20,6 +20,38 @@ internal static class MacroTests
         if (!ok) fails++;
     }
 
+    // Said honestly, the way the four frame and fixture checks of the other suite say it: neither a
+    // pass nor a failure, and counted as a skip by the runner's own report.
+    private static void Skip(string name, string why)
+    {
+        Console.WriteLine("SKIP  " + name + "   [" + why + "]");
+    }
+
+    // Can ANY window on this station register a hotkey at all?
+    //
+    // The two checks below are worth nothing without this question. Their only evidence is
+    // RegisterHotKey coming back FALSE for a key the program is supposed to be holding - and inside the
+    // quiet runner's non-interactive window station the system refuses RegisterHotKey to everyone with
+    // error 1459, so `stolen` is false whatever the program did. Proven by mutation: with RebindHotkeys'
+    // macro loop taken out, the suite still printed "macro 7 0 0 ALL TESTS PASSED" with both checks
+    // passing by name and no macro hotkey registered anywhere.
+    //
+    // So the control is a key NOTHING in this program ever binds (F24, which no slot and no lever can
+    // be set to). If even that cannot be registered, the station refuses all comers and the checks are
+    // skipped; if it can, a refusal really does mean another window holds the key.
+    private const uint VK_F24 = 0x87;
+
+    private static bool CanRegisterAnything(IntPtr probeWindow, out string why)
+    {
+        bool ok = RegisterHotKey(probeWindow, 997, 0, VK_F24);
+        int err = ok ? 0 : Marshal.GetLastWin32Error();
+        if (ok) UnregisterHotKey(probeWindow, 997);
+        why = ok ? "" : "this window station refuses RegisterHotKey to everyone (win32 error "
+                        + err.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + "), so \"the app holds it\" cannot be told from \"nobody may hold it\"";
+        return ok;
+    }
+
     private static object F(object o, string name)
     {
         FieldInfo fi = o.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
@@ -78,10 +110,19 @@ internal static class MacroTests
 
         Form probe = new Form();
         IntPtr ph = probe.Handle;
-        bool stolen = RegisterHotKey(ph, 999, 0, 0x76 /* VK_F7 */);
-        if (stolen) UnregisterHotKey(ph, 999);
-        Check(!stolen, "F7 is held by the app (a second window cannot take it)",
-              stolen ? "another window got F7 -> the macro bind was never registered" : "");
+        string stationWhy;
+        bool station = CanRegisterAnything(ph, out stationWhy);
+        if (!station)
+        {
+            Skip("F7 is held by the app (a second window cannot take it)", stationWhy);
+        }
+        else
+        {
+            bool stolen = RegisterHotKey(ph, 999, 0, 0x76 /* VK_F7 */);
+            if (stolen) UnregisterHotKey(ph, 999);
+            Check(!stolen, "F7 is held by the app (a second window cannot take it)",
+                  stolen ? "another window got F7 -> the macro bind was never registered" : "");
+        }
 
         // 3. The lines actually parse into steps the worker can send.
         IList parsed = (IList)Call(f, "ParseSteps", new object[] { stored });
@@ -115,9 +156,16 @@ internal static class MacroTests
         Application.DoEvents();
         Call(f, "RebindHotkeys");
         Application.DoEvents();
-        bool stolen6 = RegisterHotKey(ph, 998, 0, 0x75 /* VK_F6 */);
-        if (stolen6) UnregisterHotKey(ph, 998);
-        Check(!stolen6, "an empty slot's bind is registered too (no silent dead key)", "");
+        if (!station)
+        {
+            Skip("an empty slot's bind is registered too (no silent dead key)", stationWhy);
+        }
+        else
+        {
+            bool stolen6 = RegisterHotKey(ph, 998, 0, 0x75 /* VK_F6 */);
+            if (stolen6) UnregisterHotKey(ph, 998);
+            Check(!stolen6, "an empty slot's bind is registered too (no silent dead key)", "");
+        }
 
         probe.Dispose();
         Console.WriteLine(fails == 0 ? "ALL TESTS PASSED" : fails + " TEST(S) FAILED");
