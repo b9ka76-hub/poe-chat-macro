@@ -14,9 +14,9 @@ set ROOT=%~dp0..
 pushd "%ROOT%"
 set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set SRC="src\Theme.cs" "src\Controls.cs" "src\Program.cs"
-set NEW="src\ChatLog.cs" "src\Classifier.cs" "src\InviteEngine.cs" "src\DecisionLog.cs" "src\Updater.cs" "src\Telegram.cs" "src\ScreenGrab.cs" "src\PartyPanel.cs" "src\Stencil.cs" "src\InviteBack.cs" "src\VocabEditor.cs src\WordTeach.cs" "src\Journal.cs" "src\Questions.cs" "src\GameText.cs" "src\GameEyes.cs" "src\Promote.cs" "src\InviteNotice.cs"
+set NEW="src\ChatLog.cs" "src\Classifier.cs" "src\InviteEngine.cs" "src\DecisionLog.cs" "src\Updater.cs" "src\Telegram.cs" "src\ScreenGrab.cs" "src\PartyPanel.cs" "src\Stencil.cs" "src\InviteBack.cs" "src\VocabEditor.cs" "src\WordTeach.cs" "src\Journal.cs" "src\Questions.cs" "src\GameText.cs" "src\GameEyes.cs" "src\Promote.cs" "src\InviteNotice.cs"
 rem the redesign (docs/REDESIGN.md): its window shell, kit and pages
-set NEW=%NEW% "src\Kit.cs" "src\Bands.cs" "src\FeedList.cs" "src\Shell.cs src\Page.Widgets.cs" "src\Page.Session.cs" "src\Page.Messages.cs" "src\Page.Settings.cs" "src\Page.SettingsMore.cs"
+set NEW=%NEW% "src\Kit.cs" "src\Bands.cs" "src\FeedList.cs" "src\Shell.cs" "src\Page.Widgets.cs" "src\Page.Session.cs" "src\Page.Messages.cs" "src\Page.Settings.cs" "src\Page.SettingsMore.cs"
 rem The evidence frames live outside git: the tests that need them skip
 rem honestly when they are not there. Both paths can be set from outside,
 rem which is how a second worktree of this repository points at the one
@@ -26,7 +26,7 @@ if not defined POE_FRAMES set POE_FRAMES=%~dp0..\..\poe-craft\ocr-handoff\frames
 
 rem The overlay's own sources go on a line of their own: the long list above
 rem is edited from two branches at once.
-set NEW=%NEW% "src\ChatFeed.cs src\FeedFilter.cs"
+set NEW=%NEW% "src\ChatFeed.cs" "src\FeedFilter.cs"
 set NEW=%NEW% "src\Taught.cs"
 rem payment collection (docs/superpowers/specs/2026-12-23-payment-collection-design.md)
 set NEW=%NEW% "src\Debtors.cs"
@@ -52,7 +52,7 @@ rem carried over by the merge
 set NEW=%NEW% "src\PartyRows.cs"
 rem taking the trades: the amount, read from the item's own text, not from pixels
 rem (docs\superpowers\specs\2026-12-23-payment-collection-design.md, 11)
-set NEW=%NEW% "src\TradeItem.cs src\TradeLive.cs"
+set NEW=%NEW% "src\TradeItem.cs" "src\TradeLive.cs"
 rem carried over by the merge
 set NEW=%NEW% "src\TradeSight.cs"
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
@@ -89,6 +89,7 @@ set RSP2=%TEMP%\pcm-invite-%RANDOM%.rsp
 rem Each new suite goes on a LINE OF ITS OWN in the response file, not appended
 rem to the one above: three worktrees add suites to this script at the same time.
 >>"%RSP2%" echo "tests\TradeItemTests.cs"
+>>"%RSP2%" echo "tests\WidgetsPageTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul
