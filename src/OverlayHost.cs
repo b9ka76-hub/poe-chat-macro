@@ -1587,7 +1587,9 @@ namespace PoeChatMacro
         {
             OverlayState s = new OverlayState();
             s.Checks = StripChecks.Default;
-            s.Filter = FeedFilter.AllOn();
+            // His four tick boxes live in feedFilter (Page.Widgets). This used to hard-code AllOn,
+            // so every box was drawn, clicked, and read by nothing.
+            s.Filter = feedFilter ?? FeedFilter.AllOn();
             s.MyName = characterName ?? "";
 
             StripFacts f = new StripFacts();

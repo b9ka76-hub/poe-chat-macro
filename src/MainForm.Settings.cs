@@ -128,6 +128,8 @@ namespace PoeChatMacro
             overlayOn = cfg.OverlayOn;
             overlayBounds = OverlayChatWindow.Repair(
                 new Rectangle(cfg.OverlayX, cfg.OverlayY, cfg.OverlayW, cfg.OverlayH));
+            ReadWidgetSettings(cfg);
+            ReadCollectSettings(cfg);
             payOffset = new Point(cfg.PayDx, cfg.PayDy);
             screenOn = cfg.ScreenOn;
             resumeOnLeave = cfg.ResumeOnLeave;
@@ -227,6 +229,16 @@ namespace PoeChatMacro
                 OverlayH = OverlayBounds.Height,
                 PayDx = PayOffset.X,
                 PayDy = PayOffset.Y,
+                FeedHideMine = !FeedFilterNow.Mine,
+                FeedHideWhispersOut = !FeedFilterNow.WhispersOut,
+                FeedHideWhispersIn = !FeedFilterNow.WhispersIn,
+                FeedHideOthers = !FeedFilterNow.Others,
+                FeedOthersGlobal = FeedFilterNow.OthersChannel == FeedChannel.Global,
+                OverlayGlass = OverlayGlass,
+                OverlayScale = OverlayScale,
+                CollectKey = CollectKeySaved,
+                CollectRounds = CollectRoundsSaved,
+                CollectRemind = CollectRemindSaved,
                 ScreenOn = screenOn,
                 ResumeOnLeave = resumeOnLeave,
                 TypeWhenStopped = typeWhenStopped,

@@ -275,6 +275,7 @@ namespace PoeChatMacro
 
             // The automatic handover's own rows, beside the two above (handover design v5, section 9).
             BuildHandoverRows(s, ref y);
+            BuildCollectRows(s, ref y);
 
             // Ticking "Hand it over by itself when the party is full" over five slots armed NOTHING: the
             // party holds six and the sixth seat is the runner's, so HandoverSettings.Ready refuses five and

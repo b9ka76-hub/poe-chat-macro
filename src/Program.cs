@@ -326,6 +326,13 @@ namespace PoeChatMacro
         // How far he has dragged the overlay's player list from its anchor beside the game's party
         // panel. Zero is the anchor itself, which is also what an old profile deserialises to - and
         // the anchor is the right place to start, so nothing has to repair it.
+        // Collecting payment: the bind he presses, how many rounds it walks the unpaid, and the one
+        // reminder it whispers. A key of 0 is Keys.None, which is the bind switched off; rounds of 0
+        // is "never set" and means 3; a null reminder is the built-in line, "" is "say nothing".
+        [DataMember] public int CollectKey;
+        [DataMember] public int CollectRounds;
+        [DataMember] public string CollectRemind;
+
         [DataMember] public int PayDx;
         [DataMember] public int PayDy;
 

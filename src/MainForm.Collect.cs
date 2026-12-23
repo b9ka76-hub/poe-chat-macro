@@ -91,6 +91,21 @@ namespace PoeChatMacro
         }
 
         /// <summary>What the panel and the rail read: the live run's view, else the last one, else off.</summary>
+        /// <summary>The profile into the form. A key of 0 is Keys.None - the bind off, which is the
+        /// default; rounds of 0 is a profile that predates this page and means 3.</summary>
+        private void ReadCollectSettings(Settings cfg)
+        {
+            if (cfg == null) return;
+            collectKey = (Keys)cfg.CollectKey;
+            collectRounds = cfg.CollectRounds > 0 && cfg.CollectRounds <= CollectRoundsMax
+                          ? cfg.CollectRounds : 3;
+            collectRemind = cfg.CollectRemind;
+        }
+
+        internal int CollectKeySaved { get { return (int)(hkCollect != null ? hkCollect.Key : collectKey); } }
+        internal int CollectRoundsSaved { get { return collectRounds; } }
+        internal string CollectRemindSaved { get { return collectRemind; } }
+
         internal CollectView CollectNow()
         {
             Collector r = collectRun;
