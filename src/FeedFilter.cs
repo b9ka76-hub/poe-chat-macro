@@ -66,8 +66,11 @@ namespace PoeChatMacro
         {
             if (l == null) return false;
             if (l.Channel == FeedChannel.WhisperIn) return WhispersIn;
-            // An @To is mine by definition, even before the program knows my name.
-            if (l.Channel == FeedChannel.WhisperOut) return MineWhispersOut || Mine;
+            // An @To is HIS OWN category (б), and only that one: each box hides exactly what it names
+            // and nothing else, so (а) must not drag an outgoing whisper back onto the screen after he
+            // unticked (б). It used to read "MineWhispersOut || Mine", which made (б) unusable while
+            // (а) was on - and (а) is on by default.
+            if (l.Channel == FeedChannel.WhisperOut) return MineWhispersOut;
             if (!string.IsNullOrEmpty(myName) && string.Equals(l.Name, myName, StringComparison.Ordinal))
                 return Mine;
             if (l.Channel == OtherChannel) return OtherLines;

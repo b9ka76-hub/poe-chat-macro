@@ -1315,6 +1315,10 @@ namespace PoeChatMacro
             overlay.PayOffset = payOffset;
             SetFeedWanted(true);
             overlay.Show(overlayBounds);
+            // The glass and the scale the profile carries: the window is made here, so here is the
+            // only place it can be told. Without this the two numbers reached it only when he turned
+            // one of the spinners, and a profile with a 60 % glass opened solid.
+            PushGlassAndScale();
         }
 
         private void CloseOverlay()
@@ -1546,7 +1550,10 @@ namespace PoeChatMacro
         {
             OverlayState s = new OverlayState();
             s.Checks = StripChecks.Default;
-            s.Filter = FeedFilter.AllOn();
+            // His four tick boxes (Page.Widgets.cs), not a fresh AllOn: this is the only place the
+            // painter ever learns what he unticked. It used to be hardcoded here, so every box on the
+            // Widgets page drew nothing at all.
+            s.Filter = feedFilter != null ? feedFilter.Copy() : FeedFilter.AllOn();
             s.MyName = characterName ?? "";
 
             StripFacts f = new StripFacts();

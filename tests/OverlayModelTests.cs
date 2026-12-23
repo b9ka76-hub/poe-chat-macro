@@ -158,10 +158,12 @@ namespace PoeChatMacro
                 "(c) a whisper to me needs its own box, not mine or others");
             TestKit.Ok(OverlayModel.Shows(none.WithWhispersOut(true), Line(FeedChannel.WhisperOut, Other), Me),
                 "(b) my whisper out shows with its box");
-            TestKit.Ok(OverlayModel.Shows(none.WithMine(true), Line(FeedChannel.WhisperOut, Other), Me),
-                "(a) my whisper out is mine too");
-            TestKit.Ok(OverlayModel.Shows(none.WithMine(true), Line(FeedChannel.WhisperOut, Other), ""),
-                "(a) my whisper out is mine even when my name is unknown");
+            // (b) owns the @To ALONE: every box hides exactly what it names and nothing else, so (a)
+            // must not drag an outgoing whisper back after he unticked (b) - and (a) is on by default.
+            TestKit.Ok(!OverlayModel.Shows(none.WithMine(true), Line(FeedChannel.WhisperOut, Other), Me),
+                "(b) my whisper out needs its own box, not (a)");
+            TestKit.Ok(!OverlayModel.Shows(none.WithMine(true), Line(FeedChannel.WhisperOut, Other), ""),
+                "(b) and not even when my name is unknown");
             TestKit.Ok(OverlayModel.Shows(none.WithMine(true), Line(FeedChannel.Local, Me), Me),
                 "(a) my line in local shows");
             TestKit.Ok(OverlayModel.Shows(none.WithMine(true), Line(FeedChannel.Global, Me), Me),
@@ -225,7 +227,7 @@ namespace PoeChatMacro
         private static bool Oracle(FeedFilter f, FeedChannel ch, string who, string mine)
         {
             if (ch == FeedChannel.WhisperIn) return f.WhispersIn;
-            if (ch == FeedChannel.WhisperOut) return f.WhispersOut || f.Mine;
+            if (ch == FeedChannel.WhisperOut) return f.WhispersOut;
             bool isMine = mine.Length > 0 && who == mine;
             if (isMine) return f.Mine;
             return ch == f.OthersChannel && f.Others;

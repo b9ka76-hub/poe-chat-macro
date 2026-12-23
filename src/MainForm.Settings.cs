@@ -225,6 +225,17 @@ namespace PoeChatMacro
                 OverlayY = OverlayBounds.Y,
                 OverlayW = OverlayBounds.Width,
                 OverlayH = OverlayBounds.Height,
+                // The Widgets page (overlay brief 1.6). Stored INVERTED, so a profile written before
+                // this page existed reads back as "everything shown" - which is what the window has
+                // always drawn. Forgotten here, the four boxes, the channel, the glass and the scale
+                // were lost on every save and every theme switch.
+                FeedHideMine = !feedFilter.Mine,
+                FeedHideWhispersOut = !feedFilter.MineWhispersOut,
+                FeedHideWhispersIn = !feedFilter.WhispersIn,
+                FeedHideOthers = !feedFilter.OtherLines,
+                FeedOthersGlobal = feedFilter.OtherChannel == FeedChannel.Global,
+                OverlayGlass = overlayGlass,
+                OverlayScale = overlayScale,
                 PayDx = PayOffset.X,
                 PayDy = PayOffset.Y,
                 ScreenOn = screenOn,
