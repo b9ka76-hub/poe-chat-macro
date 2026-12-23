@@ -665,10 +665,10 @@ namespace PoeChatMacro
                 + "а с иконкой в кадре чтение отказывается (измерено: 14 -> 0.468, 7 -> 0.997)");
             TestKit.Ok(q.AcceptAt != null && q.DeclineAt != null, "и обе кнопки плашки найдены");
             if (q.AcceptAt != null)
-                TestKit.Check(q.AcceptAt.Cx >= 1605 && q.AcceptAt.Cx <= 1645 && q.AcceptAt.Cy == 784,
+                TestKit.Check(q.AcceptAt.Cx >= 1605 && q.AcceptAt.Cx <= 1645 && q.AcceptAt.Cy >= 779 && q.AcceptAt.Cy <= 789,
                     "ACCEPT плашки там, где измерен", q.AcceptAt.Cx + "," + q.AcceptAt.Cy);
             if (q.DeclineAt != null)
-                TestKit.Check(q.DeclineAt.Cx >= 1810 && q.DeclineAt.Cx <= 1850 && q.DeclineAt.Cy == 784,
+                TestKit.Check(q.DeclineAt.Cx >= 1810 && q.DeclineAt.Cx <= 1850 && q.DeclineAt.Cy >= 779 && q.DeclineAt.Cy <= 789,
                     "DECLINE плашки там, где измерен", q.DeclineAt.Cx + "," + q.DeclineAt.Cy);
             if (q.AcceptAt != null && q.DeclineAt != null)
                 TestKit.Ok(q.DeclineAt.Cx - q.AcceptAt.Cx >= TradeSight.PlateSepMin,

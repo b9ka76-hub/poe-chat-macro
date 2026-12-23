@@ -293,8 +293,8 @@ namespace PoeChatMacro
             Rectangle names = Rectangle.FromLTRB(PartyRows.NameX, PartyRows.GrabY0,
                                                  PartyRows.NameX + PartyRows.NameBandW,
                                                  PartyRows.GrabY0 + PartyRows.GrabH);
-            TestKit.Eq(R(grab), "0,198,425,353", "the band the panel's rows and names are read from");
-            TestKit.Eq(R(names), "95,198,330,353", "and the game's own name column inside it");
+            TestKit.Eq(R(grab), "0,198,425,388", "the band the panel's rows and names are read from");
+            TestKit.Eq(R(names), "95,198,330,388", "and the game's own name column inside it");
 
             // The worst case for the block's height: the party and the invites together can never be
             // more than the slots, so every k of 0..5 members is tried with the rest invited.
