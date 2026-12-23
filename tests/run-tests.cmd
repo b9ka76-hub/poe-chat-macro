@@ -38,12 +38,23 @@ set SRC=%SRC% "%~dp0..\src\MainForm.LogEngine.cs" "%~dp0..\src\MainForm.ScreenPa
 
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
 
+rem The program's sources go to csc in a RESPONSE FILE, not on the command line.
+rem cmd truncates one command at 8191 characters AFTER it expands the variables,
+rem and in a git worktree %~dp0 is 88 characters: the invite suite's line reached
+rem 8729 and was cut, csc was handed the bare "^" of a continued line (error
+rem CS2001: Source file '^' could not be found), the suite was never built, and
+rem the run still reported exit 0 with the macro suite alone (measured
+rem 2026-12-23). The list below stays as it is - only where it is handed over
+rem changed - so the build has ~5 KB of room again however deep the tree sits.
+set RSP=%TEMP%\PoEChatMacro-sources-%RANDOM%.rsp
+>"%RSP%" echo %SRC% %NEW%
+
 set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
-"%CSC%" -nologo -target:exe -platform:x64 -main:MacroTests -out:"%OUT1%" %REFS% %SRC% %NEW% "%~dp0MacroTests.cs"
+"%CSC%" -nologo -target:exe -platform:x64 -main:MacroTests -out:"%OUT1%" %REFS% @"%RSP%" "%~dp0MacroTests.cs"
 if errorlevel 1 exit /b 1
 
 set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
-"%CSC%" -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% %SRC% %NEW% ^
+"%CSC%" -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% @"%RSP%" ^
   "%~dp0TestKit.cs" "%~dp0TestMain.cs" "%~dp0ChatLogTests.cs" "%~dp0ClassifierTests.cs" ^
   "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs" ^
   "%~dp0SeamTests.cs" "%~dp0ChatFeedTests.cs" "%~dp0OverlayFeedTests.cs" "%~dp0TaughtTests.cs" "%~dp0OverlayModelTests.cs" "%~dp0OverlayWindowTests.cs" ^
@@ -53,8 +64,10 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0DebtorsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
   "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" "%~dp0LedgerTests.cs" ^
+  "%~dp0E2ETelegramScenarios.cs" ^
   "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"
 if errorlevel 1 exit /b 1
+del "%RSP%" 2>nul
 
 echo --- macro suite
 "%OUT1%"
