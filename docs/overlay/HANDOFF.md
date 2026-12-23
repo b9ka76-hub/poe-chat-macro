@@ -115,6 +115,14 @@ Small), can be moved, resized, scaled and scrolled, shows its scrollbar only und
 about the game's chat settings goes on the Widgets tab, in README and READ-ME-FIRST; answers and invites
 from the overlay do not stop the spam; the program proposes the answer text.
 
+One departure from «covers all of it», made 2026-12-23 and not to be undone silently: the window OPENS at
+x 160–701 (`OverlayChatWindow.Default`), not x 0–701. The first 160 columns of the screen are the band the
+party count is grabbed from (`MainForm.ScreenBandW` × `ScreenBandH` = 160 × 900) and his measured panel's
+rows reach y 589 inside the chat box, so a window starting at x 0 is hidden by the shield on every party
+read — it would blink twice a second — and at a wider calibration it would blind the count. Dragging it
+left is still his to do; only the default moved. The check box's bubble says so, and
+`OverlayHostTests.TheDefaultPlaceIsOutsideTheReadBands` holds it against his measured panel.
+
 ## 5. Gates
 
 | Gate | State | What was taken |
@@ -214,7 +222,7 @@ occupied party rows and the leader-notice stack, not the whole 160×900 band.
 | 4 | Queue | «очередь 3» | `engine.Queue.Count` |
 | 5 | To answer | «вопросы 1» — Await only while a question is open; at 0 Dim/Ledger | open questions (`Questions` pending; `engine.Pending`) |
 | 6 | Spam | «Работает» (Live, only while sending) / «Ждёт окно игры» / «По кнопке» / «Ожидание» (Ink) / «Пати полная» (Live) | the same sources as the redesign's rail state (worker running, game in front, manual cycle, party full) |
-| 7 | Whispers | «лички 12 за 5 мин», «последняя 40 с назад» | `ChatFeed` snapshot: inbound whispers in the last 5 min (`FeedLine.Time` is local) |
+| 7 | Whispers | «dm 12 за 5 мин», «последнее 40 с назад» — his own word for a whisper (REDESIGN.md §11) | `ChatFeed` snapshot: inbound whispers in the last 5 min (`FeedLine.Time` is local) |
 | 8 | Gateway | «шлюз отвечает» / «шлюз выключен» (Dim) / «шлюз не отвечает» (Fault) | `model == null` → off; recent `Reading.Failed` / `DecisionLog.Health` → down |
 | 9 | Today | «сегодня: групп 6, позвано 28, в среднем 3:05» — nouns from the day summary (`Journal.cs`: «Групп собрано:») | `Journal.Summarize` of today's journal (`PollDaySummary`) |
 | 10 | Last event | «зашёл <ник> 12 с назад» / «вышел <ник> 12 с назад» | needs a field set in `HearLine` for `Joined`/`Left` — not written (Program.cs is frozen for the split) |

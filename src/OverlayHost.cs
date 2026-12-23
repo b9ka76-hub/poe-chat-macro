@@ -1,6 +1,6 @@
-﻿// The overlay the owner actually sees: one window over the game's chat box, the chat feed in it, and
-// the party strip as its first line. Contract: handoff/OVERLAY-BRIEF.md, docs/REDESIGN.md sections 4
-// and 8, docs/redesign/KIT.md section 6 (the drawing primitives).
+﻿// The overlay the owner actually sees: one window over the game's chat box, the chat feed scrolling
+// in it, and the party strip pinned above the feed. Contract: handoff/OVERLAY-BRIEF.md,
+// docs/REDESIGN.md sections 4 and 8, docs/redesign/KIT.md section 6 (the drawing primitives).
 //
 // Three things live here, in one file because they are one feature:
 //   OverlayChatWindow  the painted window (an OverlayForm: never takes the game's focus),
@@ -13,7 +13,8 @@
 //
 // There are no child controls on purpose. OverlayForm answers WM_NCHITTEST itself (the body drags,
 // the edges resize), and a child window would take that hit test away from it - so the window paints
-// its own feed, strip and scrollbar. One consequence is honest and documented: a window that never
+// its own header, feed and scrollbar, and the scrollbar measures the feed's own window (the client
+// minus the pinned strip). One consequence is honest and documented: a window that never
 // takes the focus is never sent WM_MOUSEWHEEL, so the wheel only reaches it when the system happens
 // to deliver it; the scrollbar is dragged instead, and it is the scrollbar that is the contract.
 
@@ -45,9 +46,17 @@ namespace PoeChatMacro
 
     internal sealed class OverlayChatWindow : OverlayForm
     {
-        // The game's chat box with Chat Box Height at its minimum and Font Small, measured off his
-        // frames: x 0..701, y 560..829. The overlay covers the whole of it, input line included.
-        public const int DefaultX = 0, DefaultY = 560, DefaultW = 702, DefaultH = 270;
+        // Where it opens, before he ever drags it. The game's chat box, with Chat Box Height at its
+        // minimum and Font Small, is x 0..701, y 560..829 - measured off his frames. The overlay takes
+        // the right-hand part of that box and leaves the first 160 columns alone, because those are
+        // what the program reads off the screen:
+        //   MainForm.ScreenBandW x ScreenBandH = 160 x 900 is the band the party count is grabbed
+        //   from, every couple of seconds, and his measured panel's rows (Y0 204, pitch 70, x 0..120)
+        //   reach y 589 - 29 px into the chat box.
+        // Both can be true at once, so neither is given up: 160..701 is still the chat box, and the
+        // shield no longer has to hide the window on every party read (a window that blinks twice a
+        // second), nor does a wider calibration blind the count. Dragging it left is still his to do.
+        public const int DefaultX = 160, DefaultY = 560, DefaultW = 542, DefaultH = 270;
 
         public const int Pad = 8;            // left and right of the text
         public const int BarW = 8;           // the scrollbar column, always reserved (D9)
@@ -59,7 +68,8 @@ namespace PoeChatMacro
         public static readonly string[] Buttons = { "Reply", "Invite", "Reply and invite", "Skip" };
 
         private readonly List<RowView> rows = new List<RowView>();
-        private readonly List<OverlayLine> lines = new List<OverlayLine>();
+        private readonly List<OverlayLine> lines = new List<OverlayLine>();        // the feed: scrolls
+        private readonly List<OverlayLine> stripLines = new List<OverlayLine>();   // the strip: pinned
         private List<StripItem> strip = new List<StripItem>();
 
         private int scroll;                  // pixels hidden above the first line
@@ -99,6 +109,20 @@ namespace PoeChatMacro
 
         public OverlayLine LineAt(int i) { return lines[i]; }
 
+        // The pinned header. It is NOT part of the scrolling content: the party line is the one thing
+        // he reads without looking for it, and as the feed's first line it scrolled away the moment
+        // the feed overflowed.
+        public int StripLineCount { get { return stripLines.Count; } }
+
+        public OverlayLine StripLineAt(int i) { return stripLines[i]; }
+
+        public int StripHeight { get { return stripLines.Count * Kit.LineH; } }
+
+        // The feed's own window: what is left of the client under the pinned strip.
+        public int ViewTop { get { return StripHeight; } }
+
+        public int ViewHeight { get { return Math.Max(0, ClientSize.Height - StripHeight); } }
+
         // Oldest first, as the feed hands them over.
         public void SetRows(IList<RowView> next)
         {
@@ -115,7 +139,7 @@ namespace PoeChatMacro
 
         public int ContentHeight { get { return lines.Count * Kit.LineH + 2 * Pad; } }
 
-        public int MaxScroll { get { return Math.Max(0, ContentHeight - ClientSize.Height); } }
+        public int MaxScroll { get { return Math.Max(0, ContentHeight - ViewHeight); } }
 
         public void ScrollBy(int px)
         {
@@ -134,16 +158,18 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------------------ layout
 
-        // Every painted line, top to bottom: the strip first (its own line, or lines when it wraps),
-        // then one or more lines per feed row, with the verdict under each judged dm as a grey line
-        // (question 1a) and the buttons on the question's own line.
+        // Two lists, because the window has two parts. The strip is the pinned header (its own line,
+        // or lines when it wraps); the feed scrolls under it, one or more lines per row, with the
+        // verdict under each judged dm as a grey line (question 1a) and the buttons on the question's
+        // own line.
         private void Relayout()
         {
             lines.Clear();
+            stripLines.Clear();
             int w = TextWidth();
 
             foreach (List<StripItem> one in OverlayModel.Wrap(strip, Measure, w, Kit.Gap12))
-                lines.Add(new OverlayLine { Kind = OverlayLineKind.Strip, Items = one });
+                stripLines.Add(new OverlayLine { Kind = OverlayLineKind.Strip, Items = one });
 
             foreach (RowView row in rows)
             {
@@ -241,20 +267,23 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------------------ the scrollbar
 
+        // The bar belongs to the feed, so it starts under the pinned strip.
         public Rectangle BarRect()
         {
-            return new Rectangle(ClientSize.Width - BarW, 0, BarW, ClientSize.Height);
+            return new Rectangle(ClientSize.Width - BarW, ViewTop, BarW, ViewHeight);
         }
 
         public Rectangle ThumbRect()
         {
-            int h = ClientSize.Height;
-            int content = Math.Max(h, ContentHeight);
+            int h = ViewHeight;
+            int content = Math.Max(h, ContentHeight);          // ContentHeight is never 0: 2 * Pad
             int thumb = Math.Max(24, (int)((long)h * h / content));
+            if (thumb > h) thumb = h;
             int span = h - thumb;
             int max = MaxScroll;
             int top = max <= 0 ? 0 : (int)((long)span * scroll / max);
-            return new Rectangle(ClientSize.Width - BarW + BarInset, top, BarW - 2 * BarInset, thumb);
+            return new Rectangle(ClientSize.Width - BarW + BarInset, ViewTop + top,
+                                 BarW - 2 * BarInset, thumb);
         }
 
         private bool HitsBar(Point p)
@@ -267,8 +296,7 @@ namespace PoeChatMacro
             base.OnMouseMove(e);
             if (dragging)
             {
-                int h = ClientSize.Height;
-                int span = Math.Max(1, h - ThumbRect().Height);
+                int span = Math.Max(1, ViewHeight - ThumbRect().Height);
                 SetScroll(dragScroll + (int)((long)(e.Y - dragFrom) * MaxScroll / span));
                 return;
             }
@@ -287,7 +315,7 @@ namespace PoeChatMacro
                 return;
             }
             // A click above or below the thumb pages by a screen, as every list does.
-            SetScroll(scroll + (e.Y < ThumbRect().Top ? -ClientSize.Height : ClientSize.Height));
+            SetScroll(scroll + (e.Y < ThumbRect().Top ? -ViewHeight : ViewHeight));
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -346,21 +374,41 @@ namespace PoeChatMacro
             Kit.StrokeRound(g, new Rectangle(0, 0, w, ClientSize.Height), 0,
                             Banned ? Theme.P.Fault : Theme.P.Line);
 
-            int y = Pad - scroll;
+            // The feed first, the pinned header over it. The header's own fill is what hides the
+            // line being scrolled under it - a clipping region would NOT: Kit.DrawAt puts its text
+            // down with GDI (TextRenderer), which ignores the GDI+ clip, and the first render of
+            // this window came back with a feed line printed straight across the strip.
+            int top = ViewTop;
+            int y = top + Pad - scroll;
             for (int i = 0; i < lines.Count; i++, y += Kit.LineH)
             {
-                if (y + Kit.LineH < 0) continue;
+                if (y + Kit.LineH < top) continue;
                 if (y > ClientSize.Height) break;
                 PaintLine(g, lines[i], y);
             }
+            PaintHeader(g);
             PaintBar(g);
+        }
+
+        // The pinned strip: always at the top, however long the feed grows, with a hairline under it
+        // so the two parts read as two parts.
+        private void PaintHeader(Graphics g)
+        {
+            if (stripLines.Count == 0) return;
+            int w = ClientSize.Width;
+            int h = StripHeight;
+            Kit.FillRect(g, 0, 0, w, h, Theme.P.Well);
+            for (int i = 0; i < stripLines.Count; i++)
+            {
+                int y = i * Kit.LineH;
+                PaintStrip(g, stripLines[i], Kit.Baseline(y, Kit.LineH, Theme.FontBody));
+            }
+            Kit.FillRect(g, 0, h - 1, w, 1, Theme.P.Line);
         }
 
         private void PaintLine(Graphics g, OverlayLine line, int y)
         {
             int baseline = Kit.Baseline(y, Kit.LineH, Theme.FontBody);
-            if (line.Kind == OverlayLineKind.Strip) { PaintStrip(g, line, y, baseline); return; }
-
             if (line.Kind == OverlayLineKind.Message)
             {
                 Kit.DrawAt(g, line.Text, Theme.FontBody, Theme.P.Ink, Pad, baseline);
@@ -382,9 +430,9 @@ namespace PoeChatMacro
             }
         }
 
-        private void PaintStrip(Graphics g, OverlayLine line, int y, int baseline)
+        // One line of the header. The background is the header's, not this line's.
+        private void PaintStrip(Graphics g, OverlayLine line, int baseline)
         {
-            Kit.FillRect(g, 0, y, ClientSize.Width - BarW, Kit.LineH, Theme.P.Well);
             int x = Pad;
             foreach (StripItem item in line.Items)
             {
@@ -427,7 +475,10 @@ namespace PoeChatMacro
     internal sealed class OverlayHost : IDisposable
     {
         private readonly ChatFeed feed;
-        private readonly OverlayShield shield;
+        // The shield is asked for, never kept: MainForm stops and drops it when the overlay is
+        // switched off, so a host holding the instance would register the next window with a dead
+        // shield - hidden from neither the program's own screen grabs nor its own clicks.
+        private readonly Func<OverlayShield> shieldNow;
         private readonly Func<OverlayState> read;
         private readonly Action<string> log;
         private readonly Action<FeedLine, bool> onChanged;
@@ -440,15 +491,32 @@ namespace PoeChatMacro
         private OverlayChatWindow window;
         private Rectangle bounds = OverlayChatWindow.Default();
 
-        public OverlayHost(ChatFeed feed, OverlayShield shield, Func<OverlayState> read, Action<string> log)
+        public OverlayHost(ChatFeed feed, Func<OverlayShield> shield, Func<OverlayState> read, Action<string> log)
         {
             if (feed == null) throw new ArgumentNullException("feed");
             if (read == null) throw new ArgumentNullException("read");
             this.feed = feed;
-            this.shield = shield;
+            this.shieldNow = shield;
             this.read = read;
             this.log = log;
             onChanged = delegate { Reload(); };
+        }
+
+        // Whoever is shielding right now; null when nobody is. A throw out of the supplier would
+        // take a close or a half-second refresh down with it, so it is caught and journaled.
+        private OverlayShield Shield
+        {
+            get
+            {
+                Func<OverlayShield> ask = shieldNow;
+                if (ask == null) return null;
+                try { return ask(); }
+                catch (Exception ex)
+                {
+                    Say("overlay shield: " + ex.GetType().Name + ": " + ex.Message);
+                    return null;
+                }
+            }
         }
 
         // Where the window may NOT be put: the party rows and the notice stack, which the program
@@ -488,7 +556,8 @@ namespace PoeChatMacro
             window = null;                      // before Close(): FormClosed comes back here
             bounds = w.Bounds;
             feed.Changed -= onChanged;
-            if (shield != null && w.IsHandleCreated) shield.Unregister(w.Handle);
+            OverlayShield live = Shield;
+            if (live != null && w.IsHandleCreated) live.Unregister(w.Handle);
             try { w.Close(); w.Dispose(); }
             catch (Exception ex) { Say("overlay close: " + ex.GetType().Name + ": " + ex.Message); }
         }
@@ -499,7 +568,8 @@ namespace PoeChatMacro
             if (window == null) return;
             OverlayState s = read();
             window.SetStrip(OverlayModel.Items(s.Facts, s.Checks ?? StripChecks.Default));
-            if (shield != null && window.IsHandleCreated) shield.Update(window.Handle, window.Bounds);
+            OverlayShield live = Shield;
+            if (live != null && window.IsHandleCreated) live.Update(window.Handle, window.Bounds);
         }
 
         // Every line the filter shows, oldest first. The whole tail is rebuilt rather than appended
@@ -518,8 +588,9 @@ namespace PoeChatMacro
 
         private void Register()
         {
-            if (shield == null || window == null || !window.IsHandleCreated) return;
-            shield.Register(window.Handle, window.Bounds);
+            OverlayShield live = Shield;
+            if (live == null || window == null || !window.IsHandleCreated) return;
+            live.Register(window.Handle, window.Bounds);
             OverlayShield.TryExcludeFromCapture(window.Handle);
         }
 
@@ -571,11 +642,15 @@ namespace PoeChatMacro
             {
                 overlayShield = new OverlayShield(OverlayShield.Ops.Real(),
                                                   delegate(string s) { J(Journal.App, s); });
-                overlayShield.Start();
+                // Somebody else holding the seam means the window would show up in the program's own
+                // grabs: say so in the journal rather than find out from a wrong party count.
+                if (!overlayShield.Start())
+                    J(Journal.Error, "щит не встал: снимок или клик уже кем-то перехвачен");
             }
             if (overlay == null)
             {
-                overlay = new OverlayHost(feed, overlayShield, ReadOverlay,
+                // The LIVE shield, read on every register: CloseOverlay drops the instance.
+                overlay = new OverlayHost(feed, delegate() { return overlayShield; }, ReadOverlay,
                                           delegate(string s) { J(Journal.Error, s); });
                 overlay.Allowed = OverlayPlaceAllowed;
             }

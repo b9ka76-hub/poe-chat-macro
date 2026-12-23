@@ -669,9 +669,10 @@ namespace PoeChatMacro
         // The whole panel fits in the first 160 columns and the first 900 rows
         // at 1080p; grabbing from the screen's own origin keeps the calibrated
         // numbers in screen coordinates, so they mean the same thing wherever
-        // they are stored.
-        private const int ScreenBandW = 160;
-        private const int ScreenBandH = 900;
+        // they are stored. Internal, not private: this band is what the overlay's
+        // default place has to stay clear of, and its test says so by name.
+        internal const int ScreenBandW = 160;
+        internal const int ScreenBandH = 900;
         private const int PanelRows = 5;      // the owner is not in the panel
         private int tgStatusId;
         private int tgFullId;

@@ -167,18 +167,50 @@ namespace PcmOverlayShot
             OverlayChatWindow w = host.Window;
             Settle();
             Save(w, "overlay-over-the-chat.png");
+            Console.WriteLine("full window      : strip " + w.StripHeight + " px pinned, feed "
+                              + w.ContentHeight + " px in a " + w.ViewHeight + " px view, scroll "
+                              + w.MaxScroll);
 
-            w.SetBarHot(true);
-            Settle();
-            Save(w, "overlay-scrollbar-lit.png");
-
+            // The bar is drawn only where the feed really overflows, so the shot of the lit bar is
+            // taken on a window short enough for it to. At the full height this feed very nearly
+            // fits, which is how the old "lit" shot came out byte-identical to the plain one.
             w.Size = new Size(OverlayChatWindow.DefaultW, 170);
             w.SetBarHot(false);
             Settle();
-            Save(w, "overlay-resized-short.png");
+            string plain = Save(w, "overlay-resized-short.png");
+
+            w.SetBarHot(true);
+            Settle();
+            string lit = Save(w, "overlay-scrollbar-lit.png");
+            int overflow = w.MaxScroll;         // read before the window is taken down
+            Console.WriteLine("short window     : feed " + w.ContentHeight + " px in a " + w.ViewHeight
+                              + " px view, scroll " + overflow + ", bar hot " + w.BarHot);
 
             host.Dispose();
+
+            // The control. A name is not evidence: if the two shots of the same window are the same
+            // bytes, there is no bar in the lit one and the render has failed.
+            if (overflow <= 0)
+            {
+                Console.WriteLine("REFUSED: nothing overflows, so a lit scrollbar cannot be shown");
+                return 6;
+            }
+            if (!Differ(plain, lit))
+            {
+                Console.WriteLine("REFUSED: the lit shot is byte-identical to the plain one - no bar in it");
+                return 6;
+            }
+            Console.WriteLine("control          : the lit shot differs from the plain one   OK");
             return 0;
+        }
+
+        private static bool Differ(string a, string b)
+        {
+            byte[] x = File.ReadAllBytes(a);
+            byte[] y = File.ReadAllBytes(b);
+            if (x.Length != y.Length) return true;
+            for (int i = 0; i < x.Length; i++) if (x[i] != y[i]) return true;
+            return false;
         }
 
         private static StripFacts Facts()
@@ -225,7 +257,7 @@ namespace PcmOverlayShot
             for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(25); }
         }
 
-        private static void Save(Form f, string name)
+        private static string Save(Form f, string name)
         {
             string path = Path.Combine(outDir, name);
             using (Bitmap bmp = new Bitmap(f.Width, f.Height))
@@ -240,7 +272,8 @@ namespace PcmOverlayShot
                 if (!ok) f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
                 bmp.Save(path, ImageFormat.Png);
             }
-            Console.WriteLine("wrote            : " + path + (f.Width + "x" + f.Height));
+            Console.WriteLine("wrote            : " + path + "   " + f.Width + "x" + f.Height);
+            return path;
         }
     }
 }

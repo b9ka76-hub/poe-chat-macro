@@ -72,7 +72,11 @@ namespace PoeChatMacro
             Run("Overlay: the feed reaches the painter", TheFeedReachesThePainter);
             Run("Overlay: the question line's buttons", TheQuestionLineHasButtons);
             Run("Overlay: the party strip", ThePartyStrip);
+            Run("Overlay: the party strip is pinned", ThePartyStripIsPinned);
             Run("Overlay: the shield knows the window", TheShieldKnowsTheWindow);
+            Run("Overlay: the live shield after a reopen", TheLiveShieldAfterAReopen);
+            Run("Overlay: the default place is outside what the program reads",
+                TheDefaultPlaceIsOutsideTheReadBands);
             Run("Overlay: the window's styles and place", TheWindowStylesAndPlace);
             return TestKit.Fails;
         }
@@ -187,7 +191,7 @@ namespace PoeChatMacro
             s.MyName = Seller;
             state = s;
             OverlayState copy = s;
-            return new OverlayHost(feed, shield, delegate() { return copy; }, null);
+            return new OverlayHost(feed, delegate() { return shield; }, delegate() { return copy; }, null);
         }
 
         private static List<string> TextLines(OverlayChatWindow w)
@@ -276,9 +280,9 @@ namespace PoeChatMacro
             {
                 host.Show(OverlayChatWindow.Default());
                 OverlayChatWindow w = host.Window;
-                TestKit.Ok(w.LineCount >= 1 && w.LineAt(0).Kind == OverlayLineKind.Strip,
-                    "the strip is the first line of the window, above everything else");
-                TestKit.Ok(w.LineAt(0).Items != null && w.LineAt(0).Items.Count == 2,
+                TestKit.Eq(w.StripLineCount, 1,
+                    "the strip is the pinned header of the window, above everything else");
+                TestKit.Ok(w.StripLineAt(0).Items != null && w.StripLineAt(0).Items.Count == 2,
                     "by default it carries the party and the clock, and nothing else");
 
                 StripFacts f = new StripFacts();
@@ -319,6 +323,97 @@ namespace PoeChatMacro
             finally { host.Dispose(); }
         }
 
+        // The strip was the feed's first line, so it scrolled away the moment the feed overflowed -
+        // which is every open window after a minute of trade chat (the reviewer caught it in
+        // overlay-resized-short.png). It is a pinned header now, and this says so with a feed long
+        // enough to have carried it off the top.
+        private static void ThePartyStripIsPinned()
+        {
+            ChatFeed feed = new ChatFeed(10, null);
+            OverlayState state;
+            OverlayHost host = Host(feed, null, out state);
+            try
+            {
+                host.Show(OverlayChatWindow.Default());
+                OverlayChatWindow w = host.Window;
+                w.ClientSize = new Size(OverlayChatWindow.DefaultW, OverlayChatWindow.DefaultH);
+
+                TestKit.Eq(w.StripLineCount, 1, "one pinned line to start with");
+                TestKit.Eq(w.StripHeight, Kit.LineH, "as tall as one line of a list");
+                TestKit.Eq(w.ViewTop, w.StripHeight, "and the feed starts under it");
+
+                var many = new List<RowView>();
+                for (int i = 0; i < 200; i++) many.Add(MadeRow("line number " + i));
+                w.SetRows(many);
+
+                TestKit.Ok(w.MaxScroll > 0, "two hundred lines are more than the window holds");
+                TestKit.Eq(w.ScrollOffset, w.MaxScroll, "and it is scrolled to the newest of them");
+                TestKit.Eq(w.StripLineCount, 1, "the strip is still there, scrolled to the bottom");
+                TestKit.Eq(w.StripLineAt(0).Kind, OverlayLineKind.Strip, "and it is still the strip");
+                int strips = 0;
+                for (int i = 0; i < w.LineCount; i++)
+                    if (w.LineAt(i).Kind == OverlayLineKind.Strip) strips++;
+                TestKit.Eq(strips, 0, "no strip line is left in the scrolling content");
+
+                // What the scrollbar measures is the feed's own window, not the whole client.
+                TestKit.Eq(w.ViewHeight, w.ClientSize.Height - w.StripHeight,
+                    "the feed's view is the window minus the pinned strip");
+                TestKit.Eq(w.MaxScroll, w.ContentHeight - w.ViewHeight,
+                    "and the scroll range is measured against that view");
+                TestKit.Eq(w.BarRect().Top, w.StripHeight,
+                    "the scrollbar belongs to the feed, so it starts under the strip");
+                TestKit.Ok(w.ThumbRect().Top >= w.StripHeight,
+                    "and its thumb never climbs into the strip");
+                TestKit.Ok(w.ThumbRect().Bottom <= w.ClientSize.Height,
+                    "nor past the bottom of the window");
+
+                // And it is pinned in PAINT, not only in the lists. Two renders of the same window
+                // at two scroll positions must put the very same pixels in the strip's band: a feed
+                // line scrolling under it may not show through. (It did: Kit.DrawAt writes its text
+                // with GDI, which ignores the GDI+ clip, so the header has to be painted OVER the
+                // feed rather than clipped away from it. The first render of this window had a chat
+                // line printed across the strip.)
+                Bitmap bottom = Painted(w);
+                w.SetScroll(0);
+                Bitmap top = Painted(w);
+                try
+                {
+                    TestKit.Eq(SameBand(bottom, top, 0, w.StripHeight), true,
+                        "the strip's band is the same whatever the feed is scrolled to");
+                    // The control: the two renders really are different renders.
+                    TestKit.Eq(SameBand(bottom, top, w.StripHeight, w.ClientSize.Height), false,
+                        "while the feed under it did move");
+                }
+                finally { bottom.Dispose(); top.Dispose(); }
+
+                TestKit.Eq(w.StripLineCount, 1, "scrolling to the top does not double the strip");
+                TestKit.Eq(w.ViewTop, Kit.LineH, "the header keeps its line");
+            }
+            finally { host.Dispose(); }
+        }
+
+        // The painter, run straight onto a bitmap: no handle, no desktop, nothing shown.
+        private static Bitmap Painted(OverlayChatWindow w)
+        {
+            Bitmap bmp = new Bitmap(w.ClientSize.Width, w.ClientSize.Height);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Theme.P.Ground);
+                using (PaintEventArgs pe = new PaintEventArgs(g, new Rectangle(Point.Empty, w.ClientSize)))
+                    Call(w, "OnPaint", pe);
+            }
+            return bmp;
+        }
+
+        private static bool SameBand(Bitmap a, Bitmap b, int y0, int y1)
+        {
+            if (a.Width != b.Width || a.Height != b.Height) return false;
+            for (int y = y0; y < y1 && y < a.Height; y++)
+                for (int x = 0; x < a.Width; x++)
+                    if (a.GetPixel(x, y) != b.GetPixel(x, y)) return false;
+            return true;
+        }
+
         // ------------------------------------------------------------------ the shield
 
         private static int Registered(OverlayShield shield)
@@ -345,6 +440,84 @@ namespace PoeChatMacro
             finally { host.Dispose(); }
         }
 
+        // Switching the overlay off stops the shield and drops it, so the host must not keep the
+        // instance: with the old code the second window was registered with the stopped shield and
+        // was hidden from neither the program's own screen grabs nor its own clicks.
+        private static void TheLiveShieldAfterAReopen()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                f.SetOverlayOn(true);
+                OverlayShield first = (OverlayShield)F(f, "overlayShield");
+                TestKit.Ok(first != null, "switching it on makes a shield");
+                TestKit.Eq(Registered(first), 1, "and the first window is on its register");
+
+                f.SetOverlayOn(false);
+                TestKit.Eq(Registered(first), 0, "switching it off takes that window off again");
+
+                f.SetOverlayOn(true);
+                OverlayShield live = (OverlayShield)F(f, "overlayShield");
+                TestKit.Ok(live != null, "a second open has a shield again");
+                TestKit.Ok(!ReferenceEquals(live, first), "a NEW one: the first was stopped");
+                TestKit.Eq(Registered(live), 1,
+                    "the second window is registered with the LIVE shield");
+                TestKit.Eq(Registered(first), 0,
+                    "and nothing is handed to the stopped one, which hides nothing any more");
+
+                Call(f, "CloseOverlay");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ where it opens
+
+        // The default place must be clear of every band the program reads off the screen, measured
+        // against HIS panel - the one in his own frames - and not against a friendly panel the test
+        // calibrated for itself.
+        private static void TheDefaultPlaceIsOutsideTheReadBands()
+        {
+            Rectangle def = OverlayChatWindow.Default();
+
+            PanelShape his = new PanelShape();
+            his.Y0 = 204; his.Pitch = 70; his.X0 = 0; his.X1 = 120; his.Edge = 2300;
+            Rectangle rows = Placement.PartyRows(his, Settings.DefaultSlots);
+            TestKit.Ok(rows.Height > 0, "his measured panel really has rows to keep clear of");
+            TestKit.Eq(def.IntersectsWith(rows), false,
+                "the default place misses his party rows (y " + rows.Top + ".." + rows.Bottom
+                + ", x " + rows.Left + ".." + rows.Right + ")");
+
+            // The band the party count itself is grabbed from, every couple of seconds.
+            Rectangle band = new Rectangle(0, 0, MainForm.ScreenBandW, MainForm.ScreenBandH);
+            TestKit.Eq(def.IntersectsWith(band), false,
+                "and the whole band the party is read from (" + band.Width + "x" + band.Height + ")");
+
+            // And the leader-notice stack, on his 1080p screen.
+            Rectangle notices = Placement.NoticeStack(1920, 1080);
+            TestKit.Ok(notices.Height > 0, "the notice stack is a real band at 1080p");
+            TestKit.Eq(def.IntersectsWith(notices), false, "which it also misses");
+
+            // Still over the game's chat box: x 0..701, y 560..829 at Chat Box Height minimum and
+            // Font Small, measured off his frames. Both can be true, so both are.
+            Rectangle chat = Rectangle.FromLTRB(0, 560, 702, 830);
+            TestKit.Eq(Rectangle.Intersect(def, chat), def, "it lies wholly over the game's chat box");
+            TestKit.Ok(def.Width >= 320, "and is wide enough to read a chat line in");
+
+            // The form's own ban agrees, with his panel calibrated into it.
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Call(f, "SetPanel", his);
+                f.SetOverlayOn(true);
+                OverlayChatWindow w = ((OverlayHost)F(f, "overlay")).Window;
+                TestKit.Eq(w.Allowed(def), true,
+                    "the window's own ban allows the default place at his measured panel");
+                TestKit.Eq(w.Bounds, def, "and that is where it opened");
+                f.SetOverlayOn(false);
+            }
+            finally { f.Dispose(); }
+        }
+
         // ------------------------------------------------------------------ the window itself
 
         private static void TheWindowStylesAndPlace()
@@ -352,8 +525,8 @@ namespace PoeChatMacro
             OverlayChatWindow w = new OverlayChatWindow();
             try
             {
-                TestKit.Eq(w.Bounds, new Rectangle(0, 560, 702, 270),
-                    "it opens over the whole chat box, measured off his frames");
+                TestKit.Eq(w.Bounds, new Rectangle(160, 560, 542, 270),
+                    "it opens over the right-hand part of the chat box, clear of the read band");
                 TestKit.Eq(w.FormBorderStyle, FormBorderStyle.None, "no border of the system's");
                 TestKit.Eq(w.ShowInTaskbar, false, "and nothing in the taskbar");
 
@@ -379,7 +552,7 @@ namespace PoeChatMacro
 
                 // The scrollbar column is reserved for ever (text must not jump) but is only drawn
                 // while the cursor is on it.
-                w.ClientSize = new Size(702, 270);
+                w.ClientSize = new Size(OverlayChatWindow.DefaultW, OverlayChatWindow.DefaultH);
                 TestKit.Ok(w.BarRect().Width == OverlayChatWindow.BarW
                     && w.BarRect().Right == w.ClientSize.Width, "the scrollbar keeps its column");
                 TestKit.Eq(w.BarHot, false, "and is dark until the cursor is on it");
