@@ -391,6 +391,10 @@ namespace PoeChatMacro
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
     //   panel <n>                      one reading of the party panel (E2EHarness.Panel)
+    //   logsplit <k> <message> / logsplit rest   a line written in two pieces, the cut inside a
+    //                                  UTF-8 character (the log-tail area; E2ELogScenarios.cs)
+    //   replace shorter <message> / replace longer <first> ;; <last>   Client.txt replaced by
+    //                                  another file (the log-tail area; E2ELogScenarios.cs)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -412,7 +416,8 @@ namespace PoeChatMacro
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
                                                    "queued", "journal", "status", "grabbed" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame", "panel" };
+                                                     "count", "last", "nojournal", "field", "check", "frame", "panel",
+                                                     "logsplit", "replace" };
 
         public bool Expects
         {
@@ -690,6 +695,10 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+                // The log-tail area's own two steps (E2ELogScenarios.cs), which
+                // write into Client.txt in a way "log" cannot.
+                case "logsplit": return E2ELogSteps.Split(h, st.Arg, out detail);
+                case "replace": return E2ELogSteps.Replace(h, st.Arg, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
