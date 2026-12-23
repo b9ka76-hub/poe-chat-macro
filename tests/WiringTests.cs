@@ -5372,14 +5372,18 @@ namespace PoeChatMacro
             }
             TestKit.Eq(guardless, 0, "every cancel site asks HandoverRunning() first" + bad);
 
-            // EXACTLY ten: one declaration and nine owner actions (the box, Stop, the owner's Start, the
-            // owner's stop of a watch, a manual lap, the panic's UI part, F8, a profile load, the window
-            // closing). A floor of ">= 8" left two whole paths inside the slack - proven by deleting the
-            // box's cancel and the profile load's and running the suite: 8931 / 3, every failure unrelated,
-            // and this sweep still PASS at "owner actions: 8". A deleted site now has to be re-argued here,
-            // and the two that the floor was hiding are driven end to end in E2EHandoverScenarios (H8, H9).
-            TestKit.Eq(calls.Count, 10,
-                "exactly one declaration and nine owner actions reach the cancel: " + calls.Count + every);
+            // EXACTLY twelve: one declaration and eleven call sites - ten owner actions (the box, Stop, the
+            // owner's Start, the owner's stop of a watch, a manual lap, a MACRO press, the panic's UI part,
+            // F8, a profile load, the window closing) and the UI half of an untick the handover THREAD saw
+            // first (PostHandoverBoxCleared: the thread cancels the run on its own thread so nothing more is
+            // typed, and posts the window's half - the withdraw, the rail, the strip - here, where every
+            // other cancel of it runs). A floor of ">= 8" left two whole paths inside the slack - proven by
+            // deleting the box's cancel and the profile load's and running the suite: 8931 / 3, every failure
+            // unrelated, and this sweep still PASS at "owner actions: 8". A deleted site now has to be
+            // re-argued here, and the two that the floor was hiding are driven end to end in
+            // E2EHandoverScenarios (H8, H9).
+            TestKit.Eq(calls.Count, 12,
+                "exactly one declaration and eleven cancel sites reach the cancel: " + calls.Count + every);
 
             // The two sites the old floor was hiding, by the reason each names. Read off the RAW source:
             // CodeOnly blanks string literals, so in `code` the reason is gone and only the count above can
@@ -5701,11 +5705,18 @@ namespace PoeChatMacro
             TestKit.Eq(HandoverSettings.Ready(s), "",
                 "a promote-only press is ready anyway - it neither watches nor writes");
 
-            // ...but the two names it reads are still its own, exactly as the old button's were: the
-            // character to find his row by, the account to recognise the menu header by.
+            // ...and of the two names it reads, only the ACCOUNT is demanded: an updated 1.15.0 profile
+            // carries no RunnerChar key at all, and a by-hand press - which at 1.15.0 needed the account and
+            // nothing else - finds his row by the account in the menu header (src\HandoverRun.cs:134, pinned
+            // by «кнопка работает от одного аккаунта»). The character stays the better path and the
+            // AUTOMATIC run still demands it.
             s.RunnerChar = "";
+            TestKit.Eq(HandoverSettings.Ready(s), "",
+                "a promote-only press works from the account alone, got \"" + HandoverSettings.Ready(s) + "\"");
+            s.PromoteOnly = false;
             TestKit.Ok(HandoverSettings.Ready(s).IndexOf("ник") >= 0,
-                "it still wants the runner's character, got \"" + HandoverSettings.Ready(s) + "\"");
+                "the automatic run still wants the character, got \"" + HandoverSettings.Ready(s) + "\"");
+            s.PromoteOnly = true;
             s.RunnerChar = "RunnerOne";
             s.RunnerAccount = "";
             TestKit.Ok(HandoverSettings.Ready(s).IndexOf("аккаунт") >= 0,
