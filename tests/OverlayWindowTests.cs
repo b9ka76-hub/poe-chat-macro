@@ -50,9 +50,22 @@ namespace PoeChatMacro
             AnUnregisteredWindowIsNotShownBack();
             TheJournalIsTerse();
 
+            TestKit.Suite("Overlay shield: proved out of the picture");
+            AGrabLeavesAProvedWindowAlone();
+            AnUnprovenWindowIsStillHiddenForEveryGrab();
+            AClickHidesBothKinds();
+            TheCountIsRightWithBothKindsFromTwoThreads();
+            TheVerdictSurvivesAMove();
+
+            TestKit.Suite("Overlay shield: the capture probe");
+            TheProbeBelievesAMeasuredDisappearance();
+            TheProbeRefusesWhateverTheApiSays();
+            TheProbeNeverThrowsAndPutsTheExclusionBack();
+
             TestKit.Suite("Overlay shield: the hooks and the native side");
             StartStopOwnTheHooks();
             TheRealFlagsAreAsyncAndNoActivate();
+            TheOnThreadFlagsAreSynchronous();
             ExcludeFromCaptureRefusesNoWindow();
         }
 
@@ -1098,6 +1111,308 @@ namespace PoeChatMacro
             TestKit.Ok(real.Hide != null && real.Show != null && real.IsVisible != null && real.Flush != null
                 && real.Now != null && real.Pause != null && real.Schedule != null,
                 "the real operations are all there (none was called)");
+        }
+
+        // ---- proved out of the picture ---------------------------------------
+        //
+        // The whole of the blinking the owner reported: the party strip is
+        // grabbed every couple of seconds and the waits inside a send re-grab
+        // every 60 ms, and every one of those hid the overlay. A window the
+        // probe proved absent from the program's own copies is left alone.
+
+        private static void AGrabLeavesAProvedWindowAlone()
+        {
+            Fake fake = new Fake();
+            OverlayShield s = Shield(fake, null);
+            TestKit.Ok(!s.IsOutOfShot(One), "a window starts unproven");
+            s.OutOfShot(One);
+            TestKit.Ok(s.IsOutOfShot(One), "and the measurement's verdict is kept");
+
+            int before = fake.Touched;
+            s.OnGrab(new Rectangle(0, 0, 160, 900), false);
+            s.OnGrab(new Rectangle(0, 0, 160, 900), true);
+            TestKit.Eq(fake.Touched - before, 0, "the party strip: not one window operation");
+            TestKit.Ok(fake.Shown(One), "the overlay stays up through the grab");
+            TestKit.Eq(s.Depth, 0, "and nothing is held");
+        }
+
+        // The other half, and the dangerous one: SetWindowDisplayAffinity may
+        // say true while the copy still contains the window, and then the
+        // program would read its own text as the game's chat.
+        private static void AnUnprovenWindowIsStillHiddenForEveryGrab()
+        {
+            Fake fake = new Fake();
+            fake.PollsToHide = 2;
+            OverlayShield s = Shield(fake, null);
+            fake.Forget();
+
+            s.OnGrab(new Rectangle(0, 0, 160, 900), false);
+            TestKit.Eq(fake.Calls, "visible?1 hide1 visible?1 pause visible?1 pause visible?1 flush",
+                "unproven: hide, ask until it is gone, then flush - exactly as before");
+            TestKit.Ok(!fake.Shown(One), "the window is hidden when the copy starts");
+            TestKit.Eq(s.Depth, 1, "the grab is held");
+            s.OnGrab(new Rectangle(0, 0, 160, 900), true);
+            TestKit.Eq(s.Depth, 0, "released");
+        }
+
+        private static void AClickHidesBothKinds()
+        {
+            Fake fake = new Fake();
+            OverlayShield s = Shield(fake, null);
+            fake.Window(Two);
+            s.Register(Two, new Rectangle(0, 560, 702, 270));
+            s.OutOfShot(One);
+            fake.Forget();
+
+            s.OnSend(60, 614, true, false);
+            TestKit.Eq(fake.Count("hide1"), 1, "a click hides the window proved out of the picture");
+            TestKit.Eq(fake.Count("hide2"), 1, "and the one that was not");
+            TestKit.Ok(!fake.Shown(One) && !fake.Shown(Two), "both are gone before the click goes out");
+            s.OnSend(60, 614, true, true);
+            fake.Advance(OverlayShield.QuietMs);
+            TestKit.Eq(fake.Count("show1"), 1, "both come back after the quiet period");
+            TestKit.Eq(fake.Count("show2"), 1, "both come back after the quiet period");
+            TestKit.Eq(s.Depth, 0, "released");
+        }
+
+        // A grab and a click, overlapping, over one proved and one unproven
+        // window: the grab must leave the proved one alone and the count must
+        // still come back to nothing.
+        private static void TheCountIsRightWithBothKindsFromTwoThreads()
+        {
+            Fake fake = new Fake();
+            OverlayShield s = Shield(fake, null);
+            fake.Window(Two);
+            s.Register(Two, new Rectangle(0, 560, 702, 270));
+            s.OutOfShot(One);
+            Rectangle strip = new Rectangle(0, 0, 1920, 1080);
+
+            ManualResetEvent aIn = new ManualResetEvent(false), aGo = new ManualResetEvent(false), aOut = new ManualResetEvent(false);
+            ManualResetEvent bIn = new ManualResetEvent(false), bGo = new ManualResetEvent(false), bOut = new ManualResetEvent(false);
+            Thread a = new Thread(delegate() { s.OnGrab(strip, false); aIn.Set(); aGo.WaitOne(5000); s.OnGrab(strip, true); aOut.Set(); });
+            Thread b = new Thread(delegate() { s.OnSend(60, 614, true, false); bIn.Set(); bGo.WaitOne(5000); s.OnSend(60, 614, true, true); bOut.Set(); });
+            a.IsBackground = true;
+            b.IsBackground = true;
+            try
+            {
+                a.Start();
+                TestKit.Ok(aIn.WaitOne(5000), "the grab got in");
+                // Before the click: the grab alone has run, and it must have
+                // left the proved window alone. Without this the hide count
+                // below proves nothing - a window the grab hid is not hidden
+                // twice, so the click's own hide would never show up as a second.
+                TestKit.Ok(fake.Shown(One), "the grab left the proved window up");
+                TestKit.Eq(fake.Count("hide1"), 0, "and never touched it");
+                b.Start();
+                TestKit.Ok(bIn.WaitOne(5000), "the click got in while the grab is inside");
+                TestKit.Eq(s.Depth, 2, "two threads inside: the count says two");
+                TestKit.Ok(!fake.Shown(Two), "the unproven window is hidden for both");
+                TestKit.Ok(!fake.Shown(One), "the proved one is hidden too - the click wanted it gone");
+                TestKit.Eq(fake.Count("hide1"), 1, "but only the click ever hid it, not the grab");
+
+                aGo.Set();
+                TestKit.Ok(aOut.WaitOne(5000), "the grab came out");
+                TestKit.Eq(s.Depth, 1, "the click is still inside");
+                bGo.Set();
+                TestKit.Ok(bOut.WaitOne(5000), "the click came out");
+                TestKit.Eq(s.Depth, 0, "and the count is back to nothing");
+                fake.Advance(OverlayShield.QuietMs);
+                TestKit.Ok(fake.Shown(One) && fake.Shown(Two), "both windows are back up");
+            }
+            finally
+            {
+                aGo.Set();
+                bGo.Set();
+                a.Join(5000);
+                b.Join(5000);
+            }
+        }
+
+        // Update runs twice a second off Refresh. A verdict dropped there would
+        // never be taken again - the probe runs once, at Show.
+        private static void TheVerdictSurvivesAMove()
+        {
+            Fake fake = new Fake();
+            OverlayShield s = Shield(fake, null);
+            s.OutOfShot(One);
+            s.Update(One, new Rectangle(0, 300, 702, 270));
+            TestKit.Ok(s.IsOutOfShot(One), "moved: still proved out of the picture");
+            int before = fake.Touched;
+            s.OnGrab(new Rectangle(0, 0, 160, 900), false);
+            s.OnGrab(new Rectangle(0, 0, 160, 900), true);
+            TestKit.Eq(fake.Touched - before, 0, "and a grab over its new place leaves it alone");
+
+            s.Register(One, new Rectangle(0, 400, 702, 270));
+            TestKit.Ok(s.IsOutOfShot(One), "registering the same window again keeps the verdict");
+            s.Unregister(One);
+            s.Register(One, Default);
+            TestKit.Ok(!s.IsOutOfShot(One), "a window registered afresh is unproven until measured");
+        }
+
+        // ---- the capture probe ------------------------------------------------
+
+        // The four copies the probe takes, in the order it takes them: the
+        // window up and not excluded, the background twice, the window up and
+        // excluded. Each is "how many pixels differ from a plain background".
+        private sealed class Shots
+        {
+            private readonly List<byte[]> queue = new List<byte[]>();
+            public int Taken;
+            public Rectangle Last;
+
+            public void Add(byte[] shot) { queue.Add(shot); }
+
+            public byte[] Next(Rectangle r)
+            {
+                Last = r;
+                byte[] shot = Taken < queue.Count ? queue[Taken] : null;
+                Taken++;
+                return shot;
+            }
+        }
+
+        private const int Cells = 400;
+
+        // A copy of Cells pixels of which the first `changed` stand out: against
+        // Field(0) that is exactly `changed` pixels apart.
+        private static byte[] Field(int changed)
+        {
+            byte[] shot = new byte[Cells];
+            for (int i = 0; i < changed && i < Cells; i++) shot[i] = 200;
+            return shot;
+        }
+
+        private sealed class Affinity
+        {
+            public bool PlainAnswers = true;
+            public bool ExcludeAnswers = true;
+            public int Plains, Excludes;
+            public string Order = "";
+
+            public bool Plain(IntPtr h) { Plains++; Order += "plain "; return PlainAnswers; }
+            public bool Exclude(IntPtr h) { Excludes++; Order += "exclude "; return ExcludeAnswers; }
+        }
+
+        private static CaptureProbe Probing(Fake fake, Affinity affinity, Shots shots)
+        {
+            fake.Owner = Thread.CurrentThread;      // on the window's own thread a hide lands at once
+            fake.Window(One);
+            return new CaptureProbe(fake.Ops(), affinity.Plain, affinity.Exclude, shots.Next);
+        }
+
+        private static readonly Rectangle Patch = new Rectangle(0, 560, 20, 20);
+
+        private static void TheProbeBelievesAMeasuredDisappearance()
+        {
+            Fake fake = new Fake();
+            Affinity affinity = new Affinity();
+            Shots shots = new Shots();
+            shots.Add(Field(200));      // A: the window shows up strongly
+            shots.Add(Field(0));        // B1: the background
+            shots.Add(Field(0));        // B2: and it is not moving
+            shots.Add(Field(10));       // C: excluded, all but gone
+            string why;
+            bool proven = Probing(fake, affinity, shots).Proven(One, Patch, out why);
+
+            TestKit.Check(proven, "control 200, noise 0, excluded 10: proved out of the picture", why);
+            TestKit.Eq(shots.Taken, 4, "four copies: window, background, background, window excluded");
+            TestKit.Eq(shots.Last, Patch, "of the window's own place on the screen");
+            TestKit.Eq(why, "в снимке 10 против 200 (шум 0, всего 400)", "and says what it measured");
+            TestKit.Ok(affinity.Order.StartsWith("plain ", StringComparison.Ordinal),
+                "the positive control comes first: the exclusion is taken off");
+            TestKit.Ok(fake.Shown(One), "the window is back up");
+            TestKit.Eq(fake.Count("flush"), 4, "a flush before every copy");
+        }
+
+        // The verification's own test, and the reason it exists: the API says
+        // true and the window is still in the copy.
+        private static void TheProbeRefusesWhateverTheApiSays()
+        {
+            string[] names = { "still in the shot", "no control", "the screen itself moving", "no exclusion to take off" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                Fake fake = new Fake();
+                Affinity affinity = new Affinity();
+                Shots shots = new Shots();
+                if (i == 0) { shots.Add(Field(200)); shots.Add(Field(0)); shots.Add(Field(0)); shots.Add(Field(200)); }
+                if (i == 1) { shots.Add(Field(10)); shots.Add(Field(0)); shots.Add(Field(0)); shots.Add(Field(0)); }
+                if (i == 2) { shots.Add(Field(200)); shots.Add(Field(0)); shots.Add(Field(100)); shots.Add(Field(0)); }
+                if (i == 3) { affinity.PlainAnswers = false; }
+
+                string why;
+                bool proven = Probing(fake, affinity, shots).Proven(One, Patch, out why);
+                TestKit.Check(!proven, names[i] + ": not proved, so grabs go on hiding it", why);
+                TestKit.Ok(why.Length > 0, names[i] + ": and the journal is told why (" + why + ")");
+                TestKit.Ok(fake.Shown(One), names[i] + ": the window is back up all the same");
+                TestKit.Ok(affinity.Excludes > 0, names[i] + ": and left excluded, which costs nothing");
+            }
+
+            // The exclusion accepted by the window manager is not the verdict.
+            Fake lying = new Fake();
+            Affinity says = new Affinity();
+            Shots seen = new Shots();
+            seen.Add(Field(200));
+            seen.Add(Field(0));
+            seen.Add(Field(0));
+            seen.Add(Field(200));       // excluded, and every bit as visible
+            string said;
+            bool believed = Probing(lying, says, seen).Proven(One, Patch, out said);
+            TestKit.Ok(says.ExcludeAnswers && !believed,
+                "SetWindowDisplayAffinity answering true does not make it true");
+            TestKit.Eq(said, "окно всё ещё в снимке: 200 против 200", "the measurement is what answers");
+        }
+
+        private static void TheProbeNeverThrowsAndPutsTheExclusionBack()
+        {
+            string[] ops = { "hide", "show", "visible?", "flush" };
+            for (int i = 0; i < ops.Length; i++)
+            {
+                Fake fake = new Fake();
+                Affinity affinity = new Affinity();
+                Shots shots = new Shots();
+                shots.Add(Field(200));
+                shots.Add(Field(0));
+                shots.Add(Field(0));
+                shots.Add(Field(10));
+                CaptureProbe probe = Probing(fake, affinity, shots);
+                fake.ThrowOn = ops[i];
+
+                string why = null;
+                bool proven = true;
+                string threw = Thrown(delegate { proven = probe.Proven(One, Patch, out why); });
+                fake.ThrowOn = null;
+                TestKit.Eq(threw, "", "only " + ops[i] + " throwing: nothing comes out of the probe");
+                TestKit.Ok(!proven, "only " + ops[i] + " throwing: and nothing is proved");
+                TestKit.Ok(why != null && why.Length > 0, "only " + ops[i] + " throwing: the fault is the reason");
+                TestKit.Ok(affinity.Excludes > 0, "only " + ops[i] + " throwing: the exclusion is put back");
+            }
+
+            // A sampler that answers nothing is a refusal, not a disappearance.
+            Fake blind = new Fake();
+            Affinity affinity2 = new Affinity();
+            Shots nothing = new Shots();
+            string said;
+            TestKit.Ok(!Probing(blind, affinity2, nothing).Proven(One, Patch, out said),
+                "no copy came back: not proved");
+            TestKit.Eq(said, "снимки не сравнить", "and it says so");
+            TestKit.Ok(blind.Shown(One), "the window is up");
+
+            Fake tiny = new Fake();
+            Affinity affinity3 = new Affinity();
+            TestKit.Ok(!Probing(tiny, affinity3, new Shots()).Proven(One, Rectangle.Empty, out said),
+                "a window with no place on the screen: not proved");
+            TestKit.Eq(said, "окну негде быть на экране", "and nothing was touched to find out");
+            TestKit.Eq(affinity3.Plains, 0, "not even the affinity");
+        }
+
+        private static void TheOnThreadFlagsAreSynchronous()
+        {
+            OverlayShield.Ops here = OverlayShield.Ops.Here();
+            TestKit.Ok(here.Hide != null && here.Show != null && here.IsVisible != null && here.Flush != null
+                && here.Now != null && here.Pause != null && here.Schedule != null,
+                "the on-thread operations are all there (none was called)");
+            TestKit.Ok((OverlayShield.HideFlags & 0x4000) != 0 && (OverlayShield.ShowFlags & 0x4000) != 0,
+                "the shield's own flags stay asynchronous: it works off the window's thread");
         }
 
         // Asked about no window at all, the native call must refuse, not throw.

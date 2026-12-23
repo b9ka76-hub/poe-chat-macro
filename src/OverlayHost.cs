@@ -1641,12 +1641,65 @@ namespace PoeChatMacro
             return null;
         }
 
+        // Asks the window manager to keep the overlay out of screen captures, then MEASURES whether
+        // that actually holds for the kind of copy this program takes - and only a measurement that
+        // came out yes lets grabs stop hiding the window. The probe runs before Register on purpose:
+        // unregistered, no grabbing thread can be hiding the same window while it measures.
         private void Register()
         {
             OverlayShield live = Shield;
             if (live == null || window == null || !window.IsHandleCreated) return;
-            live.Register(window.Handle, window.Bounds);
-            OverlayShield.TryExcludeFromCapture(window.Handle);
+            IntPtr h = window.Handle;
+            bool proven = false;
+            // A window that is not on the screen cannot be measured, and the suites show none:
+            // OverlayHost.Shower is swapped for one that only makes the handle, because somebody
+            // is playing on the machine they run on. Unmeasured means hidden, as before.
+            if (!window.Visible)
+                Say("оверлей ещё не на экране: мерить нечего, прячу под каждый снимок");
+            else if (!OverlayShield.TryExcludeFromCapture(h))
+                Say("оверлей попадает в снимки, прячу под каждый: Windows не приняла исключение");
+            else
+            {
+                // Painted before it is photographed: Register runs the instant after Show, and an
+                // overlay still blank would show up in no capture at all - which the probe would
+                // read as "nothing to see here" and refuse. Refresh sends WM_PAINT and waits,
+                // which is also the glass path (OverlayWindow.WndProc -> Redraw).
+                string why;
+                try { window.Refresh(); }
+                catch (Exception ex) { Say("overlay paint: " + ex.GetType().Name + ": " + ex.Message); }
+                proven = Measure(h, window.Bounds, out why);
+                Say(proven ? "оверлей вне снимков программы, прятать не нужно: " + why
+                           : "оверлей попадает в снимки, прячу под каждый: " + why);
+            }
+            live.Register(h, window.Bounds);
+            if (proven) live.OutOfShot(h);
+        }
+
+        // The seam the suites drive: set, it answers in place of the live measurement, so a
+        // scenario can say "proven" or "not proven" where no screen can be read. null in the
+        // program, and then the real probe runs.
+        internal static volatile Func<IntPtr, Rectangle, bool> MeasureHook;
+
+        private static bool Measure(IntPtr hwnd, Rectangle at, out string why)
+        {
+            Func<IntPtr, Rectangle, bool> hook = MeasureHook;
+            if (hook != null)
+            {
+                why = "по сценарию";
+                try { return hook(hwnd, at); }
+                catch (Exception ex) { why = ex.GetType().Name + ": " + ex.Message; return false; }
+            }
+            CaptureProbe probe = new CaptureProbe(OverlayShield.Ops.Here(),
+                OverlayShield.TryPlainCapture, OverlayShield.TryExcludeFromCapture, Copy);
+            return probe.Proven(hwnd, at, out why);
+        }
+
+        // One copy of a patch of the screen, through the very call the program reads chat with.
+        private static byte[] Copy(Rectangle at)
+        {
+            int gotW, gotH;
+            string error;
+            return ScreenGrab.GreyStrip(at.X, at.Y, at.Width, at.Height, out gotW, out gotH, out error);
         }
 
         private void Say(string text)

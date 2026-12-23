@@ -17,6 +17,13 @@ namespace PoeChatMacro
     // flushes the compositor once so the copy does not catch the last frame.
     // No lock is held while waiting, so the UI thread's own grabs get through.
     //
+    // A window whose absence from the program's own copies has been MEASURED
+    // (CaptureProbe, recorded by OutOfShot) is left alone by grabs: the owner
+    // saw the overlay blink away every couple of seconds and vanish for the
+    // whole of a send, because the party strip is grabbed every ~2 s and the
+    // waits inside a send re-grab every 60 ms. Clicks hide it regardless - the
+    // exclusion is about the picture and says nothing about the mouse.
+    //
     // The windows come back only after a quiet spell with nobody inside:
     // a series of grabs would otherwise flicker, and a click has to be taken
     // by the game before the window is back under that point. Two threads
@@ -43,6 +50,7 @@ namespace PoeChatMacro
         internal const uint HideFlags = SWP_HIDEWINDOW | Quietly;
         internal const uint ShowFlags = SWP_SHOWWINDOW | Quietly;
         private const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
+        private const uint WDA_NONE = 0x0;
 
         // The window operations, injected so the tests run on fakes.
         internal sealed class Ops
@@ -67,12 +75,22 @@ namespace PoeChatMacro
                 Schedule = schedule;
             }
 
-            public static Ops Real()
+            public static Ops Real() { return Make(true); }
+
+            /// <summary>The same operations for a caller running ON the window's own thread, as
+            /// the capture probe does. SWP_ASYNCWINDOWPOS posts the hide to that thread, so a
+            /// waiter sleeping on it would wait for a message only it could pump: synchronous
+            /// here, and the hide has happened by the time the call returns.</summary>
+            public static Ops Here() { return Make(false); }
+
+            private static Ops Make(bool async)
             {
+                uint hide = async ? HideFlags : HideFlags & ~SWP_ASYNCWINDOWPOS;
+                uint show = async ? ShowFlags : ShowFlags & ~SWP_ASYNCWINDOWPOS;
                 Later later = new Later();
                 return new Ops(
-                    delegate(IntPtr h) { Place(h, HideFlags); },
-                    delegate(IntPtr h) { Place(h, ShowFlags); },
+                    delegate(IntPtr h) { Place(h, hide); },
+                    delegate(IntPtr h) { Place(h, show); },
                     delegate(IntPtr h) { return IsWindowVisible(h); },
                     delegate { DwmFlush(); },       // fails only with composition off: nothing to wait for
                     delegate { return Environment.TickCount; },
@@ -116,11 +134,15 @@ namespace PoeChatMacro
         {
             public readonly IntPtr Handle;
             public readonly Rectangle Bounds;
+            // Proved by CaptureProbe to be absent from a CopyFromScreen of its
+            // own place on the screen. Grabs then leave it alone; clicks never do.
+            public readonly bool OutOfShot;
 
-            public Entry(IntPtr handle, Rectangle bounds)
+            public Entry(IntPtr handle, Rectangle bounds, bool outOfShot)
             {
                 Handle = handle;
                 Bounds = bounds;
+                OutOfShot = outOfShot;
             }
         }
 
@@ -156,8 +178,9 @@ namespace PoeChatMacro
             checkQuiet = CheckQuiet;
         }
 
-        // False once a live check proves capture exclusion keeps the window
-        // out of CopyFromScreen; then grabs leave it be. Clicks always hide.
+        // The switch over all windows at once: false and no grab hides anything.
+        // The per-window verdict is OutOfShot, which is the one the measurement
+        // writes. Clicks always hide, whichever of the two says what.
         public bool GrabsNeedHiding
         {
             get { return grabsNeedHiding; }
@@ -177,7 +200,8 @@ namespace PoeChatMacro
                 int at = IndexOf(now, hwnd);
                 Entry[] next = new Entry[at < 0 ? now.Length + 1 : now.Length];
                 Array.Copy(now, next, now.Length);
-                next[at < 0 ? now.Length : at] = new Entry(hwnd, bounds);
+                next[at < 0 ? now.Length : at] =
+                    new Entry(hwnd, bounds, at >= 0 && now[at].OutOfShot);
                 windows = next;
             }
         }
@@ -190,9 +214,35 @@ namespace PoeChatMacro
                 int at = IndexOf(now, hwnd);
                 if (at < 0) return;
                 Entry[] next = (Entry[])now.Clone();
-                next[at] = new Entry(hwnd, bounds);
+                // The verdict survives a move: Update runs twice a second off
+                // Refresh, and a verdict reset there would never be taken again.
+                next[at] = new Entry(hwnd, bounds, now[at].OutOfShot);
                 windows = next;
             }
+        }
+
+        /// <summary>Records that a live measurement proved this window absent from the program's
+        /// own screen copies (CaptureProbe). From then on a grab that hits it leaves it alone -
+        /// which is the whole of the blinking the owner sees. A click still hides it: the exclusion
+        /// is about the picture, and says nothing about which window takes the mouse.</summary>
+        public void OutOfShot(IntPtr hwnd)
+        {
+            lock (registryGate)
+            {
+                Entry[] now = windows;
+                int at = IndexOf(now, hwnd);
+                if (at < 0 || now[at].OutOfShot) return;
+                Entry[] next = (Entry[])now.Clone();
+                next[at] = new Entry(hwnd, now[at].Bounds, true);
+                windows = next;
+            }
+        }
+
+        public bool IsOutOfShot(IntPtr hwnd)
+        {
+            Entry[] now = windows;
+            int at = IndexOf(now, hwnd);
+            return at >= 0 && now[at].OutOfShot;
         }
 
         // A window hidden here and unregistered meanwhile is not shown back.
@@ -236,8 +286,8 @@ namespace PoeChatMacro
         internal void OnGrab(Rectangle r, bool done)
         {
             if (done) { Release(); return; }
-            if (!grabsNeedHiding || !Hits(windows, r)) return;
-            Hold(r, "спрятал для снимка " + r.X + "," + r.Y + "," + r.Width + "," + r.Height);
+            if (!grabsNeedHiding || !Hits(windows, r, false)) return;
+            Hold(r, false, "спрятал для снимка " + r.X + "," + r.Y + "," + r.Width + "," + r.Height);
         }
 
         // A bare move (the cursor going back) leaves the window alone.
@@ -246,31 +296,39 @@ namespace PoeChatMacro
             if (done) { Release(); return; }
             if (!click) return;
             Rectangle point = new Rectangle(x, y, 1, 1);
-            if (!Hits(windows, point)) return;
-            Hold(point, "спрятал для клика " + x + "," + y);
+            if (!Hits(windows, point, true)) return;
+            Hold(point, true, "спрятал для клика " + x + "," + y);
         }
 
-        private static bool Hits(Entry[] list, Rectangle r)
+        // A window proved out of the picture is still under the mouse, so a
+        // click counts it as a hit and a grab does not.
+        private static bool Hits(Entry[] list, Rectangle r, bool click)
         {
-            for (int i = 0; i < list.Length; i++) if (list[i].Bounds.IntersectsWith(r)) return true;
+            for (int i = 0; i < list.Length; i++) if (Concerned(list[i], r, click)) return true;
             return false;
+        }
+
+        private static bool Concerned(Entry e, Rectangle r, bool click)
+        {
+            if (!click && e.OutOfShot) return false;
+            return e.Bounds.IntersectsWith(r);
         }
 
         // ---- hiding and showing ---------------------------------------------------
 
         // The gate is never held while waiting: the window's own thread grabs
         // too (calibration), and locked out it could not take the hide we wait for.
-        private void Hold(Rectangle r, string what)
+        private void Hold(Rectangle r, bool click, string what)
         {
             heldHere.Value++;
             Interlocked.Increment(ref depth);
             int start = SafeNow();
             Interlocked.Exchange(ref lastEvent, start);
             List<IntPtr> landing;
-            lock (gate) landing = Landing(r, start);
+            lock (gate) landing = Landing(r, start, click);
             if (landing.Count > 0) WaitFor(landing, true, start);
             List<IntPtr> up;
-            lock (gate) up = HideHit(r, landing);
+            lock (gate) up = HideHit(r, landing, click);
             if (up.Count == 0) return;
             WaitFor(up, false, start);
             Try(ops.Flush, "flush");
@@ -279,7 +337,7 @@ namespace PoeChatMacro
 
         // Hit windows with a show of ours still in flight: until the window's
         // thread takes it they read as hidden, yet are about to come back.
-        private List<IntPtr> Landing(Rectangle r, int now)
+        private List<IntPtr> Landing(Rectangle r, int now, bool click)
         {
             List<IntPtr> found = new List<IntPtr>();
             if (showing.Count == 0) return found;
@@ -288,7 +346,7 @@ namespace PoeChatMacro
             {
                 IntPtr h = list[i].Handle;
                 int posted;
-                if (!list[i].Bounds.IntersectsWith(r) || !showing.TryGetValue(h, out posted)) continue;
+                if (!Concerned(list[i], r, click) || !showing.TryGetValue(h, out posted)) continue;
                 if (now - posted < LandMs) found.Add(h);
                 else showing.Remove(h);
             }
@@ -299,14 +357,14 @@ namespace PoeChatMacro
         // already is hidden again if still up: harmless off its thread, and on
         // its own thread the hide lands at once. A landing one is ours even if
         // its show never landed: the hide queues behind it.
-        private List<IntPtr> HideHit(Rectangle r, List<IntPtr> landing)
+        private List<IntPtr> HideHit(Rectangle r, List<IntPtr> landing, bool click)
         {
             List<IntPtr> up = new List<IntPtr>();
             Entry[] list = windows;
             for (int i = 0; i < list.Length; i++)
             {
                 IntPtr h = list[i].Handle;
-                if (!list[i].Bounds.IntersectsWith(r)) continue;
+                if (!Concerned(list[i], r, click)) continue;
                 bool claimed = landing.Contains(h);
                 if (claimed) showing.Remove(h);
                 if (!Visible(h, false) && !claimed) continue;   // gone, or hidden by its owner: not ours
@@ -468,13 +526,23 @@ namespace PoeChatMacro
 
         // ---- native ------------------------------------------------------------
 
-        // An experiment for later: Windows 10 2004 and newer can keep a window
-        // out of screen captures. Whether that covers CopyFromScreen has to be
-        // proved live before GrabsNeedHiding may be turned off.
+        // Windows 10 2004 and newer can keep a window out of screen captures.
+        // The call saying true proves nothing about THIS program's grab, which
+        // is a BitBlt of the screen DC through Graphics.CopyFromScreen - so the
+        // answer is never believed on its own: CaptureProbe measures it, and
+        // only OutOfShot lets a grab leave the window alone.
         public static bool TryExcludeFromCapture(IntPtr hwnd)
         {
             try { return SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE); }
             catch (Exception) { return false; }    // no such entry point: an old Windows
+        }
+
+        // Back to an ordinary window, which is what the probe's positive
+        // control needs: a capture that DOES contain the window.
+        public static bool TryPlainCapture(IntPtr hwnd)
+        {
+            try { return SetWindowDisplayAffinity(hwnd, WDA_NONE); }
+            catch (Exception) { return false; }
         }
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -488,5 +556,148 @@ namespace PoeChatMacro
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmFlush();
+    }
+
+    /// <summary>Does the program's own kind of screen copy actually leave an excluded window out?
+    ///
+    /// SetWindowDisplayAffinity returning true says the flag was accepted, not that THIS program's
+    /// grab - a BitBlt of the screen DC through Graphics.CopyFromScreen - stops seeing the window.
+    /// Believing the flag and then not hiding would put the overlay's own text inside the strip the
+    /// program reads chat from, and the program would act on words it wrote itself. So the flag is
+    /// measured instead, with its own positive control, and the verdict is what the shield stores.
+    ///
+    /// Three copies of the window's own place on the screen, in order:
+    ///   A  - the window up and NOT excluded: the capture must contain it;
+    ///   B1 - the window hidden: the background alone, taken twice (B2) to measure how much the
+    ///        screen changes on its own, because behind the overlay sits a game that animates;
+    ///   C  - the window up and excluded.
+    /// control = how far A is from B1: how much the window changes a capture when nothing hides it.
+    /// noise   = how far B1 is from B2: the screen's own churn between two copies.
+    /// test    = how far C is from B1: how much the window changes a capture while excluded.
+    ///
+    /// Proven only when the control is worth something (the window really does show up), the noise
+    /// is small against it (what the control measured was the window and not the game moving), and
+    /// the test is a quarter of the control or less (excluded, the window is all but gone). Every
+    /// other outcome - including every exception - is "not proven", and not proven means the shield
+    /// goes on hiding exactly as before. The dangerous verdict is the one that needs all three.
+    ///
+    /// Runs once, on the UI thread, BEFORE the window is registered with the shield, so no grab of
+    /// another thread can be hiding the same window while it measures.</summary>
+    internal sealed class CaptureProbe
+    {
+        private readonly OverlayShield.Ops ops;
+        private readonly Func<IntPtr, bool> plain;
+        private readonly Func<IntPtr, bool> exclude;
+        private readonly Func<Rectangle, byte[]> sample;    // the program's own grab, grey, or null
+
+        public const int Step = 8;          // a pixel further than this from its pair has changed
+
+        public CaptureProbe(OverlayShield.Ops ops, Func<IntPtr, bool> plain, Func<IntPtr, bool> exclude,
+                            Func<Rectangle, byte[]> sample)
+        {
+            this.ops = ops;
+            this.plain = plain;
+            this.exclude = exclude;
+            this.sample = sample;
+        }
+
+        public bool Proven(IntPtr hwnd, Rectangle at, out string why)
+        {
+            bool hid = false;
+            why = "";
+            try
+            {
+                if (at.Width <= 0 || at.Height <= 0) { why = "окну негде быть на экране"; return false; }
+                if (!plain(hwnd)) { why = "исключение не снялось - нечем мерить"; return false; }
+                ops.Flush();
+                byte[] a = sample(at);
+
+                ops.Hide(hwnd);
+                hid = true;
+                if (!Settled(hwnd, false)) { why = "окно не спряталось"; return false; }
+                ops.Flush();
+                byte[] b1 = sample(at);
+                ops.Flush();
+                byte[] b2 = sample(at);
+                if (!Comparable(a, b1) || !Comparable(b1, b2)) { why = "снимки не сравнить"; return false; }
+
+                int cells = a.Length;
+                int control = Apart(a, b1), noise = Apart(b1, b2);
+                if (control * 8 < cells)
+                {
+                    why = "окна не видно и в обычном снимке: " + control + " из " + cells;
+                    return false;
+                }
+                if (noise * 4 > control)
+                {
+                    why = "экран сам меняется: шум " + noise + " против " + control;
+                    return false;
+                }
+
+                if (!exclude(hwnd)) { why = "исключение не включилось"; return false; }
+                ops.Show(hwnd);
+                hid = false;
+                if (!Settled(hwnd, true)) { why = "окно не вернулось"; return false; }
+                ops.Flush();
+                byte[] c = sample(at);
+                if (!Comparable(c, b1)) { why = "снимки не сравнить"; return false; }
+                int test = Apart(c, b1);
+                if (test * 4 > control)
+                {
+                    why = "окно всё ещё в снимке: " + test + " против " + control;
+                    return false;
+                }
+                why = "в снимке " + test + " против " + control + " (шум " + noise + ", всего " + cells + ")";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                why = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+            finally
+            {
+                // However it ended, the window is excluded again (harmless even
+                // when it changes nothing) and back up: a probe must not be the
+                // reason the owner's overlay stayed hidden.
+                try { exclude(hwnd); }
+                catch (Exception) { }
+                if (hid)
+                {
+                    try { ops.Show(hwnd); }
+                    catch (Exception) { }
+                }
+            }
+        }
+
+        // Pixels that moved by more than Step between the two copies.
+        public static int Apart(byte[] x, byte[] y)
+        {
+            int n = 0;
+            for (int i = 0; i < x.Length; i++)
+            {
+                int d = x[i] - y[i];
+                if (d < 0) d = -d;
+                if (d > Step) n++;
+            }
+            return n;
+        }
+
+        private static bool Comparable(byte[] x, byte[] y)
+        {
+            return x != null && y != null && x.Length == y.Length && x.Length > 0;
+        }
+
+        // Waits on the window itself, not on a guessed sleep, and gives up on
+        // the same budget a grab's own wait uses.
+        private bool Settled(IntPtr hwnd, bool want)
+        {
+            for (int i = 0; i * OverlayShield.StepMs < OverlayShield.HideWaitMs; i++)
+            {
+                if (ops.IsVisible(hwnd) == want) return true;
+                ops.Pause(OverlayShield.StepMs);
+            }
+            return ops.IsVisible(hwnd) == want;
+        }
     }
 }
