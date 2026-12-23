@@ -533,10 +533,13 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform
   src\OverlayHost.cs src\MainForm.Handover.cs src\MainForm.LogEngine.cs src\MainForm.ScreenParty.cs src\MainForm.Sender.cs src\MainForm.Settings.cs src\MainForm.Telegram.cs src\MainForm.Typing.cs ^
   src\Journal.cs src\Questions.cs src\Stencil.cs src\InviteBack.cs src\GameText.cs src\GameEyes.cs src\Promote.cs src\InviteNotice.cs src\PartyRows.cs ^
   src\Kit.cs src\Bands.cs src\FeedList.cs src\Shell.cs src\Page.Session.cs src\Page.Messages.cs src\Page.Settings.cs src\Page.SettingsMore.cs ^
-  src\Haggle.cs src\PartyNotices.cs
-  src\Haggle.cs src\ChatSender.cs
-  src\Haggle.cs src\HandoverRun.cs
+  src\Haggle.cs src\PartyNotices.cs src\ChatSender.cs src\HandoverRun.cs src\PayPanelModel.cs src\PayPanel.cs
 ```
+
+Every `src\*.cs` belongs to that ONE continued command: append a new source to the
+LAST line, never on a line of its own. A line without a trailing `^` ends the command,
+cmd takes the rest for commands of its own - and says nothing at all when the file it is
+handed exists, so the recipe exits 0, writes no exe, and only csc's `CS0246` says why.
 
 ```
 tests\run-tests.cmd
