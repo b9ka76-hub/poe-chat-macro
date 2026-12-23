@@ -28,6 +28,7 @@ namespace PoeChatMacro
             Drift();
             LiveThresholds();
             SmallPartyBeatsADecoy();
+            CalibrationStopsWhereTheCounterStops();
             DescribesWhatItSaw();
             NoPartyIsRefused();
             FourManBothZones();
@@ -663,6 +664,122 @@ namespace PoeChatMacro
             coarse.Pitch = 68;
             TestKit.Ok(PartyPanel.Count(full, FrameW, FrameH, coarse, 5, out readable) < 5,
                 "and the unrefined pitch of 68 would not have - which is why it is refined");
+        }
+
+        // The two frames the owner's own captures turned into numbers, and the
+        // reason a calibration has to ask the counter before it saves anything.
+        // A calibration exists to hand the counter a geometry to count the
+        // round by, so a geometry the counter cannot use is worse than a
+        // refusal: the window says "откалибровано, 2 в пати" and every
+        // two-second poll from then on counts people by a grid that is not the
+        // panel.
+        //
+        // Both fixtures are built with rows of EQUAL ink, so every contrast
+        // gate in Calibrate sails through them (Describe reads sp100) and the
+        // only thing left to refuse them is the question this test is about.
+        private const int LowTop = 399;         // where the social panel's own boxes locked
+        private const int LowPitch = 120;       // and how far apart they sit
+
+        // party-member-context-menu-social-1920x1080, as measured: with the
+        // social panel open over the portrait band, the search locks onto that
+        // panel's own boxes - row 399, 120 apart, ink 5927 and 6917, the two
+        // loudest lines on the strip - and Calibrate answered "row=399
+        // pitch=120" and "2 in the party" on pixels whose party panel is not
+        // visible at all.
+        private static byte[] OffStripFrame()
+        {
+            byte[] g = ExactFrame(FrameW, FrameH, FrameBg);
+            for (int i = 0; i < 2; i++)
+            {
+                int top = LowTop + LowPitch * i;
+                ExactLine(g, FrameW, FrameH, top, MeasuredX0, MeasuredX1, FrameBg, 6900);
+                ExactLine(g, FrameW, FrameH, top + LowPitch - 5, MeasuredX0, MeasuredX1,
+                          FrameBg, 3500);
+            }
+            return g;
+        }
+
+        // The same defect from the other side, at the panel's own geometry: the
+        // owner's two-man panel with the THIRD slot covered by something. The
+        // stack fills top-down, so an occupied row after a gap is a window
+        // lying over the panel - which is what Count answers readable=false to,
+        // and what a calibration was happy to measure through.
+        private static byte[] CoveredSlotFrame(bool covered)
+        {
+            byte[] g = ExactFrame(FrameW, FrameH, FrameBg);
+            int[] at = { TwoManTop, TwoManTop + TwoManPitch, TwoManTop + TwoManPitch * 3 };
+            int rows = covered ? 3 : 2;
+            for (int i = 0; i < rows; i++)
+            {
+                ExactLine(g, FrameW, FrameH, at[i], MeasuredX0, MeasuredX1, FrameBg, 6700);
+                ExactLine(g, FrameW, FrameH, at[i] + 60, MeasuredX0, MeasuredX1, FrameBg, 2400);
+            }
+            return g;
+        }
+
+        private static void CalibrationStopsWhereTheCounterStops()
+        {
+            TestKit.Suite("Party: a calibration stops where the counter stops");
+
+            // ---- it does not fit the strip the counter reads
+            string error;
+            byte[] low = OffStripFrame();
+            PanelShape bad = PartyPanel.Calibrate(low, FrameW, FrameH, out error);
+            TestKit.Ok(error != null, "a stack too low and too far apart is refused   ["
+                + PartyPanel.Describe(low, FrameW, FrameH) + "]");
+            TestKit.Eq(bad.Pitch, 0, "and comes back zeroed, so no press can save it");
+            TestKit.Eq(bad.Edge, 0, "threshold and all");
+            TestKit.Ok(error != null && error.IndexOf("панел") >= 0,
+                "and tells him it is not the panel, got '" + error + "'");
+            TestKit.Ok(PartyPanel.Describe(low, FrameW, FrameH).IndexOf("why=offstrip") >= 0,
+                "with the reading under it saying which of the two refusals it was");
+
+            // Why, in the counter's own arithmetic: at that pitch the fifth row
+            // of a full party - the panel holds PartyPanel.Slots - has its
+            // bottom line past the end of the strip the grab hands back, so it
+            // could never be read, and a full party would read as four.
+            TestKit.Ok(LowTop + LowPitch * (PartyPanel.Slots - 1) + LowPitch
+                    - PartyPanel.BottomFront >= FrameH,
+                "because a full party at row 399, pitch 120 runs off a 900-row strip");
+            TestKit.Ok(TwoManTop + TwoManPitch * (PartyPanel.Slots - 1) + TwoManPitch
+                    - PartyPanel.BottomFront < FrameH,
+                "while the real panel on that very screen - row 200, pitch 71 - fits with room to spare");
+
+            // ---- the counter refuses the frame outright
+            byte[] covered = CoveredSlotFrame(true);
+            PanelShape hole = PartyPanel.Calibrate(covered, FrameW, FrameH, out error);
+            TestKit.Ok(error != null, "a panel with a hole in the stack is refused too   ["
+                + PartyPanel.Describe(covered, FrameW, FrameH) + "]");
+            TestKit.Eq(hole.Pitch, 0, "and comes back zeroed as well");
+            TestKit.Ok(PartyPanel.Describe(covered, FrameW, FrameH).IndexOf("why=covered") >= 0,
+                "naming the hole rather than the pitch");
+
+            // The counter's verdict on the very shape the calibration would
+            // have handed it. This is the disagreement the fix is about: the
+            // two now say the same thing about one frame.
+            PanelShape would = new PanelShape();
+            would.Y0 = TwoManTop;
+            would.Pitch = TwoManPitch;
+            would.X0 = 0;
+            would.X1 = PartyPanel.BandWidth;
+            would.Edge = 6700 * PartyPanel.EdgePercent / 100;
+            bool readable;
+            PartyPanel.Count(covered, FrameW, FrameH, would, PartyPanel.Slots, out readable);
+            TestKit.Ok(!readable, "which is what the counter already said about that frame");
+
+            // ---- the control: the refusal is about the geometry, not about a
+            // small party. The same two rows with nothing over them calibrate.
+            byte[] clean = CoveredSlotFrame(false);
+            PanelShape ok = PartyPanel.Calibrate(clean, FrameW, FrameH, out error);
+            TestKit.Ok(error == null, "the same two rows with no hole still calibrate   ["
+                + PartyPanel.Describe(clean, FrameW, FrameH) + "]");
+            TestKit.Eq(ok.Pitch, TwoManPitch, "at the pitch they really sit apart");
+            TestKit.Eq(PartyPanel.Count(clean, FrameW, FrameH, ok, PartyPanel.Slots, out readable), 2,
+                "and the counter reads two people by it");
+            TestKit.Ok(readable, "cleanly");
+
+            // And the number the two of them share is one number.
+            TestKit.Eq(PartyPanel.Slots, 5, "the panel holds five: a six-man party minus the owner");
         }
 
         private static void DescribesWhatItSaw()

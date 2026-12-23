@@ -73,6 +73,11 @@ namespace PoeChatMacro
         public const int BlankMean = 2;        // below this the capture came back black
         public const int SampleStep = 7;       // every 7th pixel is enough to tell
         public const int MaxTaps = 8;          // rows a calibration pass looks at
+        // How many portraits the panel can hold: a six-man party minus the
+        // owner, who is not in it. It is the cap the counter is called with
+        // (MainForm.PanelRows), and a calibration has to produce a geometry
+        // that can carry all of them - see Unusable.
+        public const int Slots = 5;
 
         // Sum of the brightness step between row y and row y+1 across the band.
         // A stone frame line is a sharp horizontal step, so this is large on a
@@ -422,7 +427,46 @@ namespace PoeChatMacro
             shape.X1 = x1;
             shape.Edge = Median(tops, rows) * EdgePercent / 100;
             if (shape.Edge <= 0) { error = NotEnoughRows(); return zero; }
+
+            // A calibration exists to hand the COUNTER a geometry, so it stops
+            // where the counter stops: a shape the counter cannot use on the
+            // very pixels it was measured on is not saved.
+            if (Unusable(gray, w, h, shape).Length > 0) { error = NotThePanel(); return zero; }
             return shape;
+        }
+
+        // "" when the counter can use this shape on these very pixels, else the
+        // short word that says why not. Two ways it cannot, both measured on
+        // the owner's own 1920x1080 frames:
+        //
+        //   offstrip  a full panel at this pitch runs off the bottom of the
+        //             strip the grab hands back, so the counter could never
+        //             read a whole party by it. party-member-context-menu-
+        //             social: with the social panel open over the portrait
+        //             band, the search locks onto the panel's OWN boxes - row
+        //             399, pitch 120 - and the fifth row's bottom line would
+        //             sit at y 995 of a 900-row strip. The real panel on the
+        //             same screen is row 200, pitch 71: its fifth row ends at
+        //             551, with 349 rows to spare.
+        //   covered   the counter, given this shape and this frame, refuses
+        //             them outright: a hole inside the run means a window is
+        //             lying over the panel, which is the one frame a
+        //             calibration must not be taken on - it would save a
+        //             geometry measured through the gaps of another window.
+        private static string Unusable(byte[] gray, int w, int h, PanelShape shape)
+        {
+            if (shape.Pitch <= 0) return "nopitch";
+
+            // The last row the counter would read, bottom line included: the
+            // same arithmetic Occupied uses, so the two cannot drift apart.
+            int lastTop = shape.Y0 + shape.Pitch * (Slots - 1);
+            if (lastTop + shape.Pitch - BottomFront + 1 >= h) return "offstrip";
+
+            bool readable;
+            int count = Count(gray, w, h, shape, Slots, out readable);
+            if (!readable) return "covered";
+            if (count < 2) return "thin";
+            return "";
         }
 
         // The rest of the program talks to the owner in Russian; the code does not.
@@ -436,6 +480,15 @@ namespace PoeChatMacro
         private static string NoPanel()
         {
             return "Не вижу панели пати - собери хотя бы двух человек и откалибруй заново.";
+        }
+
+        // A stack of rows was found and measured, and the counter cannot read
+        // the party by it: whatever it is, it is not the panel. The owner sees
+        // this sentence with Describe's own numbers after it, so "why=offstrip"
+        // or "why=covered" says which of the two it was.
+        private static string NotThePanel()
+        {
+            return "Нашёл строки, но это не панель пати - закрой окна и меню поверх неё и откалибруй заново.";
         }
 
         // The loudest line anywhere between a run's first row and its last, the
@@ -700,7 +753,21 @@ namespace PoeChatMacro
                 else
                 {
                     int edge = EdgeFrom(gray, w, h, bestTop, bestPitch, x1, rows);
-                    line += " edge" + edge + (edge <= 0 ? " why=edge0" : " ok");
+                    line += " edge" + edge;
+                    if (edge <= 0) line += " why=edge0";
+                    else
+                    {
+                        // The same last question Calibrate asks, so "ok" keeps
+                        // meaning "it would have calibrated".
+                        PanelShape would = new PanelShape();
+                        would.Y0 = bestTop;
+                        would.Pitch = bestPitch;
+                        would.X0 = 0;
+                        would.X1 = x1;
+                        would.Edge = edge;
+                        string cannot = Unusable(gray, w, h, would);
+                        line += cannot.Length > 0 ? " why=" + cannot : " ok";
+                    }
                 }
             }
 

@@ -673,7 +673,10 @@ namespace PoeChatMacro
         // default place has to stay clear of, and its test says so by name.
         internal const int ScreenBandW = 160;
         internal const int ScreenBandH = 900;
-        private const int PanelRows = 5;      // the owner is not in the panel
+        // The owner is not in the panel. One number, kept where the reader
+        // lives, so a calibration and a count can never disagree about how
+        // many rows a full party is.
+        private const int PanelRows = PartyPanel.Slots;
         private int tgStatusId;
         private int tgFullId;
         // Which round the program is in. A push that only lands after the
