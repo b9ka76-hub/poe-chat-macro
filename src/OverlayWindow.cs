@@ -209,8 +209,77 @@ namespace PoeChatMacro
 
     // The places an overlay window may not be put: what the program itself
     // reads off the screen and cannot read through a window.
+    //
+    // The four band shapes under PartyRows/NoticeStack came from src\PayPanel.cs, which was the
+    // payment panel's own window until the owner asked for ONE overlay; the window is gone and the
+    // geometry it knew lives here, with the rest of the bands, so there is one list and not two.
     internal static class Placement
     {
+        // The chat box, measured off the owner's frames at Chat Box Height minimum and Font Small:
+        // x 0..701, y 560..829. The overlay's FEED deliberately sits over it - he reads the feed
+        // instead of the box - but the anchored player list must stay clear, or it would cover the
+        // one place a line he has to read himself can appear.
+        public const int ChatX1 = 702, ChatY0 = 560, ChatY1 = 830;
+
+        public static Rectangle ChatBox(int screenW, int screenH)
+        {
+            if (screenW <= 0 || screenH <= 0) return Rectangle.Empty;
+            return Rectangle.FromLTRB(0,
+                Promote.Scale(ChatY0, Promote.RefH, screenH),
+                Promote.Scale(ChatX1, Promote.RefW, screenW),
+                Promote.Scale(ChatY1, Promote.RefH, screenH));
+        }
+
+        // The band the party COUNT is grabbed from, every two seconds while a round is live
+        // (MainForm.PollPanel). A window in it would be hidden by the shield twice a second, which
+        // reads as a window that blinks.
+        public static Rectangle CountBand()
+        {
+            return new Rectangle(0, 0, MainForm.ScreenBandW, MainForm.ScreenBandH);
+        }
+
+        // The band PartyRows grabs to read the panel's rows and names. Only at a handover, not on the
+        // two-second clock - so a list anchored beside the portraits lives inside it and is hidden by
+        // the shield for the length of that one reading.
+        public static Rectangle PartyGrab()
+        {
+            // Spelled out: inside this class PartyRows is the method above, not the reader.
+            return new Rectangle(global::PoeChatMacro.PartyRows.GrabX0,
+                                 global::PoeChatMacro.PartyRows.GrabY0,
+                                 global::PoeChatMacro.PartyRows.GrabW,
+                                 global::PoeChatMacro.PartyRows.GrabH);
+        }
+
+        // The right-hand band the party-invite plate is hunted in (InviteNotice).
+        public static Rectangle PlateBand(int screenW, int screenH)
+        {
+            if (screenW <= 0 || screenH <= 0) return Rectangle.Empty;
+            return Rectangle.FromLTRB(
+                Promote.Scale(InviteNotice.BandX0, Promote.RefW, screenW),
+                Promote.Scale(InviteNotice.ScanY0, Promote.RefH, screenH),
+                Promote.Scale(InviteNotice.BandX1 + 1, Promote.RefW, screenW),
+                Promote.Scale(InviteNotice.ScanY1, Promote.RefH, screenH));
+        }
+
+        // Everything the program reads off the screen on its OWN clock, in one list: the party count
+        // band, the leader-notice stack, the invite plate and the game's chat box.
+        //
+        // Two bands are deliberately NOT here, because both are read only when the owner asks for
+        // something - a handover or a promote - and neither can be avoided by a list that is beside
+        // the portraits: PartyGrab above (the names are read from the very column the list sits
+        // beside) and the member menu, which opens at the cursor and is hunted around it
+        // (Promote.BandLeft..BandRight). The shield is what keeps those two readings clean: it hides
+        // the overlay for the length of the grab, at the cost of one blink nobody is looking at.
+        public static List<Rectangle> ReadBands(int screenW, int screenH)
+        {
+            List<Rectangle> bands = new List<Rectangle>();
+            bands.Add(CountBand());
+            bands.Add(NoticeStack(screenW, screenH));
+            bands.Add(PlateBand(screenW, screenH));
+            bands.Add(ChatBox(screenW, screenH));
+            return bands;
+        }
+
         // The rows that hold party members, with half a row spare below: the
         // panel drifts down about half a row in the trial, and Count looks for
         // the grid around Y0. X1 is exclusive. Empty when not calibrated.

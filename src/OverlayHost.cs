@@ -1,6 +1,14 @@
-﻿// The overlay the owner actually sees: one window over the game's chat box, the chat feed scrolling
-// in it, and the party strip pinned above the feed. Contract: handoff/OVERLAY-BRIEF.md,
-// docs/REDESIGN.md sections 4 and 8, docs/redesign/KIT.md section 6 (the drawing primitives).
+﻿// The overlay the owner actually sees: ONE window over the game, with three parts in it - the player
+// list anchored beside the game's own party panel, the party strip, and the chat feed over the game's
+// chat box. Contract: handoff/OVERLAY-BRIEF.md, scratchpad ONE-OVERLAY.md («нужно как то
+// комбинировать оверлей из оплаты с верхнем оверлеем»), docs/REDESIGN.md sections 4 and 8,
+// docs/redesign/KIT.md section 6 (the drawing primitives).
+//
+// One window, not two: two would be two places to put, two things to keep out of the program's own
+// grabs, two that could take the focus, and two places to look during a sale. The list and the feed
+// are far apart on the screen, so the window is the union of the two and its REGION is the two parts
+// themselves - the gap between them is not part of the window, the game shows through it, and a click
+// there reaches the game. The list's lines come from src\PayList.cs; this file only paints them.
 //
 // Three things live here, in one file because they are one feature:
 //   OverlayChatWindow  the painted window (an OverlayForm: never takes the game's focus),
@@ -32,6 +40,7 @@ namespace PoeChatMacro
         public StripChecks Checks;
         public FeedFilter Filter;
         public string MyName;
+        public PayView Pay;        // the player list beside the party panel; null = no list
     }
 
     // One painted line of the window.
@@ -70,6 +79,7 @@ namespace PoeChatMacro
         private readonly List<RowView> rows = new List<RowView>();
         private readonly List<OverlayLine> lines = new List<OverlayLine>();        // the feed: scrolls
         private readonly List<OverlayLine> stripLines = new List<OverlayLine>();   // the strip: pinned
+        private readonly List<PayBlockLine> noteLines = new List<PayBlockLine>();  // the list's notice
         private List<StripItem> strip = new List<StripItem>();
 
         private int scroll;                  // pixels hidden above the first line
@@ -78,13 +88,37 @@ namespace PoeChatMacro
         private bool dragging;
         private int dragFrom, dragScroll;
 
+        // ---- the one window, two parts -------------------------------------------------------
+        //
+        // The player list is anchored BESIDE the game's party panel (y 204..554 on his screen) and
+        // the feed sits over the game's chat box (y 560..830). One rectangle cannot be both without
+        // covering 350 px of the game between them, so the window is the UNION of the two parts and
+        // its REGION is the two parts themselves: the gap is not part of the window at all, the game
+        // shows through it, and a click there reaches the game. With no list the region is dropped
+        // and the window is exactly the rectangle it always was.
+        private Rectangle feedScreen = Default();   // the feed's own rectangle, screen pixels
+        private Rectangle blockScreen;              // the list's, screen pixels; Empty = no list
+        private Rectangle feedBox;                  // the same two in client pixels, which is what
+        private Rectangle blockBox;                 // every paint and hit test below works in
+        private PayBlock pay = PayBlock.Nothing;
+
+        private bool blockDrag;
+        private Point blockFrom;
+        private Rectangle gestureFrom, gestureFeed; // where a move or a resize started
+
+        // The list was dragged, or let go. The host keeps the offset and saves it: the block is
+        // anchored to the game's panel, so a drag moves the OFFSET and never the spacing.
+        public Action<int, int> BlockDragged;
+        public Action BlockDropped;
+
         public OverlayChatWindow()
         {
             DoubleBuffered = true;
             BackColor = Theme.P.Ground;
             MinimumSize = new Size(320, 120);
             Bounds = Default();
-            Interactive = HitsBar;
+            Interactive = HitsControl;
+            Boxes();
         }
 
         public static Rectangle Default()
@@ -116,12 +150,88 @@ namespace PoeChatMacro
 
         public OverlayLine StripLineAt(int i) { return stripLines[i]; }
 
-        public int StripHeight { get { return stripLines.Count * Kit.LineH; } }
+        public int StripHeight { get { return (noteLines.Count + stripLines.Count) * Kit.LineH; } }
 
-        // The feed's own window: what is left of the client under the pinned strip.
-        public int ViewTop { get { return StripHeight; } }
+        // The feed's own window: what is left of the feed's part of the client under the pinned
+        // strip. With no player list the feed IS the whole client, which is what it always was.
+        public int ViewTop { get { return feedBox.Top + StripHeight; } }
 
-        public int ViewHeight { get { return Math.Max(0, ClientSize.Height - StripHeight); } }
+        public int ViewHeight { get { return Math.Max(0, feedBox.Height - StripHeight); } }
+
+        // ---- the two parts ---------------------------------------------------------------------
+
+        /// <summary>The feed's rectangle in screen pixels - what the owner drags, resizes and saves.
+        /// With no list it is the window; with one it is the window's lower part.</summary>
+        public Rectangle FeedScreen { get { return feedScreen; } }
+
+        /// <summary>The player list's rectangle in screen pixels; Empty when there is none.</summary>
+        public Rectangle BlockScreen { get { return blockScreen; } }
+
+        /// <summary>The feed's rectangle in client pixels.</summary>
+        public Rectangle FeedBox { get { return feedBox; } }
+
+        /// <summary>The list's rectangle in client pixels; Empty when there is none.</summary>
+        public Rectangle BlockBox { get { return blockBox; } }
+
+        /// <summary>What the list is saying right now.</summary>
+        public PayBlock Pay { get { return pay; } }
+
+        /// <summary>The list, built by the host. Anchored lines put the window beside the party
+        /// panel; the not-calibrated notice does not - it is drawn in the window the feed already
+        /// has, because nothing can be lined up and rows in the wrong places are worse than none.
+        /// </summary>
+        public void SetPay(PayBlock block)
+        {
+            pay = block ?? PayBlock.Nothing;
+            Rectangle want = pay.Anchored ? pay.Rect : Rectangle.Empty;
+            if (want != blockScreen)
+            {
+                blockScreen = want;
+                Place();
+            }
+            Relayout();
+        }
+
+        /// <summary>Where the feed goes. Repaired like any saved rectangle, then the window is put
+        /// back over the union of the two parts.</summary>
+        public void SetFeed(Rectangle at)
+        {
+            feedScreen = Repair(at);
+            Place();
+        }
+
+        // The window is the union; the two parts keep their own places inside it. Boxes() runs
+        // whatever Bounds did: a change of LOCATION alone raises OnMove and not OnResize, so relying
+        // on the resize would leave the two parts measured against the window's old corner.
+        private void Place()
+        {
+            Rectangle want = blockScreen.IsEmpty ? feedScreen : Rectangle.Union(feedScreen, blockScreen);
+            if (Bounds != want) Bounds = want;
+            Boxes();
+        }
+
+        // Where each part is in client pixels, and the region that makes the gap between them not
+        // part of the window. With no list: no region at all, and the feed is the whole client.
+        private void Boxes()
+        {
+            Rectangle b = Bounds;
+            if (blockScreen.IsEmpty)
+            {
+                feedScreen = b;
+                feedBox = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+                blockBox = Rectangle.Empty;
+                // Control.Region disposes whatever it held, so the old shape is not leaked.
+                if (Region != null) Region = null;
+                return;
+            }
+            feedBox = new Rectangle(feedScreen.X - b.X, feedScreen.Y - b.Y,
+                                    feedScreen.Width, feedScreen.Height);
+            blockBox = new Rectangle(blockScreen.X - b.X, blockScreen.Y - b.Y,
+                                     blockScreen.Width, blockScreen.Height);
+            Region made = new Region(feedBox);
+            made.Union(blockBox);
+            Region = made;
+        }
 
         // Oldest first, as the feed hands them over.
         public void SetRows(IList<RowView> next)
@@ -166,7 +276,13 @@ namespace PoeChatMacro
         {
             lines.Clear();
             stripLines.Clear();
+            noteLines.Clear();
             int w = TextWidth();
+
+            // A list that cannot be anchored says so HERE, over the feed, pinned above the strip:
+            // there is nowhere else it could be, because without the calibration there is no anchor.
+            if (pay.Shown && !pay.Anchored)
+                for (int i = 0; i < pay.Lines.Count; i++) noteLines.Add(pay.Lines[i]);
 
             foreach (List<StripItem> one in OverlayModel.Wrap(strip, Measure, w, Kit.Gap12))
                 stripLines.Add(new OverlayLine { Kind = OverlayLineKind.Strip, Items = one });
@@ -236,7 +352,7 @@ namespace PoeChatMacro
 
         private int TextWidth()
         {
-            return Math.Max(40, ClientSize.Width - 2 * Pad - BarW);
+            return Math.Max(40, feedBox.Width - 2 * Pad - BarW);
         }
 
         private static int Measure(string s)
@@ -270,7 +386,7 @@ namespace PoeChatMacro
         // The bar belongs to the feed, so it starts under the pinned strip.
         public Rectangle BarRect()
         {
-            return new Rectangle(ClientSize.Width - BarW, ViewTop, BarW, ViewHeight);
+            return new Rectangle(feedBox.Right - BarW, ViewTop, BarW, ViewHeight);
         }
 
         public Rectangle ThumbRect()
@@ -282,7 +398,7 @@ namespace PoeChatMacro
             int span = h - thumb;
             int max = MaxScroll;
             int top = max <= 0 ? 0 : (int)((long)span * scroll / max);
-            return new Rectangle(ClientSize.Width - BarW + BarInset, ViewTop + top,
+            return new Rectangle(feedBox.Right - BarW + BarInset, ViewTop + top,
                                  BarW - 2 * BarInset, thumb);
         }
 
@@ -291,9 +407,28 @@ namespace PoeChatMacro
             return BarRect().Contains(p);
         }
 
+        // What the window handles itself rather than letting the window manager drag or resize:
+        // the scrollbar, and the player list - which is dragged by its own offset, not by moving
+        // the whole window, because it is anchored to the game's party panel.
+        private bool HitsControl(Point p)
+        {
+            return HitsBar(p) || (!blockBox.IsEmpty && blockBox.Contains(p));
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (blockDrag)
+            {
+                // In SCREEN pixels: the window itself moves under the drag (the block's anchor does
+                // not), so a client delta would feed its own movement back in.
+                Point now = PointToScreen(e.Location);
+                int dx = now.X - blockFrom.X, dy = now.Y - blockFrom.Y;
+                blockFrom = now;
+                Action<int, int> moved = BlockDragged;
+                if (moved != null && (dx != 0 || dy != 0)) moved(dx, dy);
+                return;
+            }
             if (dragging)
             {
                 int span = Math.Max(1, ViewHeight - ThumbRect().Height);
@@ -306,7 +441,14 @@ namespace PoeChatMacro
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left || !HitsBar(e.Location)) return;
+            if (e.Button != MouseButtons.Left) return;
+            if (!blockBox.IsEmpty && blockBox.Contains(e.Location) && !HitsBar(e.Location))
+            {
+                blockDrag = true;
+                blockFrom = PointToScreen(e.Location);
+                return;
+            }
+            if (!HitsBar(e.Location)) return;
             if (ThumbRect().Contains(e.Location))
             {
                 dragging = true;
@@ -322,6 +464,10 @@ namespace PoeChatMacro
         {
             base.OnMouseUp(e);
             dragging = false;
+            if (!blockDrag) return;
+            blockDrag = false;
+            Action dropped = BlockDropped;
+            if (dropped != null) dropped();
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -339,7 +485,24 @@ namespace PoeChatMacro
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            // Mid-gesture the window is whatever the owner is dragging it to, and the feed has to
+            // follow it live: without this the feed's painted part would stay its old size until he
+            // let go, which looks like a window that resizes everything except what he is resizing.
+            if (!gestureFrom.IsEmpty && !blockScreen.IsEmpty) feedScreen = Dragged();
+            Boxes();
             Relayout();
+        }
+
+        // The feed, moved and resized by whatever the window has done at each of its four edges
+        // since the gesture started.
+        private Rectangle Dragged()
+        {
+            Rectangle now = Bounds;
+            return Rectangle.FromLTRB(
+                gestureFeed.Left + (now.Left - gestureFrom.Left),
+                gestureFeed.Top + (now.Top - gestureFrom.Top),
+                gestureFeed.Right + (now.Right - gestureFrom.Right),
+                gestureFeed.Bottom + (now.Bottom - gestureFrom.Bottom));
         }
 
         internal void SetBarHot(bool on)
@@ -355,24 +518,42 @@ namespace PoeChatMacro
             // comes: the bar would stay lit after the cursor walked off it.
             const int WM_NCMOUSEMOVE = 0xA0, WM_NCMOUSELEAVE = 0x2A2;
             if (m.Msg == WM_NCMOUSEMOVE || m.Msg == WM_NCMOUSELEAVE) SetBarHot(false);
+            // A window-manager move or resize is a move or resize of the FEED: the list is anchored
+            // to the game's party panel and goes back beside it when the gesture ends. Read before
+            // the base handles it, applied after, so the drag loop is never fought mid-gesture.
+            if (m.Msg == OverlayForm.WM_ENTERSIZEMOVE) { gestureFrom = Bounds; gestureFeed = feedScreen; }
             base.WndProc(ref m);
+            if (m.Msg == OverlayForm.WM_EXITSIZEMOVE) AfterGesture();
+        }
+
+        // The gesture is over: the feed keeps what the drag gave it, and the union is taken again so
+        // the list lands back on its anchor beside the party panel.
+        private void AfterGesture()
+        {
+            if (gestureFrom.IsEmpty) return;
+            Rectangle want = Dragged();
+            gestureFrom = Rectangle.Empty;
+            SetFeed(want);
         }
 
         // ------------------------------------------------------------------ paint
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            e.Graphics.Clear(Theme.P.Ground);
+            // Only the part the window really has. The gap between the two parts is not painted at
+            // all, so it is a hole even where the window region is not applied - a PrintWindow of
+            // this window, for one. With no list the feed IS the whole client, as it always was.
+            Kit.FillRect(e.Graphics, feedBox.X, feedBox.Y, feedBox.Width, feedBox.Height,
+                         Theme.P.Ground);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            int w = ClientSize.Width;
-            Kit.FillRect(g, 0, 0, w, ClientSize.Height, Theme.P.Ground);
+            Color edge = Banned ? Theme.P.Fault : Theme.P.Line;
+            Kit.FillRect(g, feedBox.X, feedBox.Y, feedBox.Width, feedBox.Height, Theme.P.Ground);
             // While a drag is over a banned place (the party rows, the notice stack) the frame says so.
-            Kit.StrokeRound(g, new Rectangle(0, 0, w, ClientSize.Height), 0,
-                            Banned ? Theme.P.Fault : Theme.P.Line);
+            Kit.StrokeRound(g, feedBox, 0, edge);
 
             // The feed first, the pinned header over it. The header's own fill is what hides the
             // line being scrolled under it - a clipping region would NOT: Kit.DrawAt puts its text
@@ -383,27 +564,55 @@ namespace PoeChatMacro
             for (int i = 0; i < lines.Count; i++, y += Kit.LineH)
             {
                 if (y + Kit.LineH < top) continue;
-                if (y > ClientSize.Height) break;
+                if (y > feedBox.Bottom) break;
                 PaintLine(g, lines[i], y);
             }
             PaintHeader(g);
             PaintBar(g);
+            PaintBlock(g, edge);
+        }
+
+        // The player list, beside the game's own party panel. Its own well and frame, so it reads as
+        // one block however far it sits from the feed, and one line per member at the GAME'S pitch.
+        private void PaintBlock(Graphics g, Color edge)
+        {
+            if (blockBox.IsEmpty || !pay.Anchored) return;
+            Kit.FillRect(g, blockBox.X, blockBox.Y, blockBox.Width, blockBox.Height, Theme.P.Well);
+            Kit.StrokeRound(g, blockBox, 0, edge);
+            Point at = Bounds.Location;
+            for (int i = 0; i < pay.Lines.Count; i++)
+            {
+                PayBlockLine l = pay.Lines[i];
+                int ly = l.Rect.Top - at.Y;
+                bool head = l.Slot < 0 && i == 0;
+                Font f = head ? Theme.FontBodyMedium : Theme.FontStripDigits;
+                Kit.DrawAt(g, l.Text, f, head ? Theme.P.Hi : ColourOf(l.Role),
+                           l.Rect.Left - at.X + PayList.Pad, Kit.Baseline(ly, PayList.RowH, f));
+            }
         }
 
         // The pinned strip: always at the top, however long the feed grows, with a hairline under it
-        // so the two parts read as two parts.
+        // so the two parts read as two parts. The player list's notice, when it cannot be anchored,
+        // is pinned above the strip - it is the one thing he must read before he trusts the rest.
         private void PaintHeader(Graphics g)
         {
-            if (stripLines.Count == 0) return;
-            int w = ClientSize.Width;
+            if (stripLines.Count == 0 && noteLines.Count == 0) return;
+            int x = feedBox.X, w = feedBox.Width;
             int h = StripHeight;
-            Kit.FillRect(g, 0, 0, w, h, Theme.P.Well);
-            for (int i = 0; i < stripLines.Count; i++)
+            Kit.FillRect(g, x, feedBox.Y, w, h, Theme.P.Well);
+            int row = 0;
+            for (int i = 0; i < noteLines.Count; i++, row++)
             {
-                int y = i * Kit.LineH;
+                int y = feedBox.Y + row * Kit.LineH;
+                Kit.DrawAt(g, noteLines[i].Text, Theme.FontBodyMedium, ColourOf(noteLines[i].Role),
+                           x + Pad, Kit.Baseline(y, Kit.LineH, Theme.FontBodyMedium));
+            }
+            for (int i = 0; i < stripLines.Count; i++, row++)
+            {
+                int y = feedBox.Y + row * Kit.LineH;
                 PaintStrip(g, stripLines[i], Kit.Baseline(y, Kit.LineH, Theme.FontBody));
             }
-            Kit.FillRect(g, 0, h - 1, w, 1, Theme.P.Line);
+            Kit.FillRect(g, x, feedBox.Y + h - 1, w, 1, Theme.P.Line);
         }
 
         private void PaintLine(Graphics g, OverlayLine line, int y)
@@ -411,15 +620,15 @@ namespace PoeChatMacro
             int baseline = Kit.Baseline(y, Kit.LineH, Theme.FontBody);
             if (line.Kind == OverlayLineKind.Message)
             {
-                Kit.DrawAt(g, line.Text, Theme.FontBody, Theme.P.Ink, Pad, baseline);
+                Kit.DrawAt(g, line.Text, Theme.FontBody, Theme.P.Ink, feedBox.X + Pad, baseline);
                 return;
             }
 
             // The verdict, and on a question line the buttons that are not wired yet.
-            Kit.DrawAt(g, line.Text, Theme.FontBodyMedium, Theme.P.Dim, Pad, baseline);
+            Kit.DrawAt(g, line.Text, Theme.FontBodyMedium, Theme.P.Dim, feedBox.X + Pad, baseline);
             if (line.Kind != OverlayLineKind.Question) return;
 
-            int x = ClientSize.Width - Pad - BarW - ButtonsW();
+            int x = feedBox.Right - Pad - BarW - ButtonsW();
             foreach (string caption in Buttons)
             {
                 int bw = Kit.TextW(caption, Theme.FontSmall) + 16;
@@ -433,7 +642,7 @@ namespace PoeChatMacro
         // One line of the header. The background is the header's, not this line's.
         private void PaintStrip(Graphics g, OverlayLine line, int baseline)
         {
-            int x = Pad;
+            int x = feedBox.X + Pad;
             foreach (StripItem item in line.Items)
             {
                 foreach (Run run in item.Runs)
@@ -537,21 +746,45 @@ namespace PoeChatMacro
 
         public OverlayChatWindow Window { get { return window; } }
 
-        // Where the window is, or was: a closed overlay still has a place to open at.
+        // Where the FEED is, or was: a closed overlay still has a place to open at. The window may be
+        // bigger than that - with a player list it is the union of the two parts - but what the owner
+        // placed, and what the profile keeps, is the feed.
         public Rectangle Bounds
         {
-            get { return window == null ? bounds : window.Bounds; }
+            get { return window == null ? bounds : window.FeedScreen; }
         }
+
+        // How far the owner has dragged the player list from its anchor beside the party panel, and
+        // who to tell when it moves so the profile keeps it.
+        public Point PayOffset;
+        public Action<Point> PayOffsetChanged;
+
+        // The screen the game is on. A seam, so the block's geometry can be driven at a known size
+        // from a suite instead of at whatever the machine running it happens to have.
+        internal static Func<Rectangle> ScreenNow =
+            delegate { return Screen.PrimaryScreen.Bounds; };
 
         public void Show(Rectangle at)
         {
             if (window != null) { Refresh(); return; }
             bounds = OverlayChatWindow.Repair(at);
             window = new OverlayChatWindow();
-            window.Bounds = bounds;
+            window.SetFeed(bounds);
             window.Allowed = Allowed;
             window.BannedChanged += delegate { if (window != null) window.Invalidate(); };
             window.FormClosed += delegate { Hide(); };
+            // A drag of the list moves its OFFSET from the anchor, never the window: the rows have
+            // to stay beside their members, which is the whole point of anchoring them.
+            window.BlockDragged = delegate(int dx, int dy)
+            {
+                PayOffset = new Point(PayOffset.X + dx, PayOffset.Y + dy);
+                Refresh();
+            };
+            window.BlockDropped = delegate
+            {
+                Action<Point> saved = PayOffsetChanged;
+                if (saved != null) saved(PayOffset);
+            };
             feed.Changed += onChanged;
             Reload();
             Refresh();
@@ -564,7 +797,7 @@ namespace PoeChatMacro
             if (window == null) return;
             OverlayChatWindow w = window;
             window = null;                      // before Close(): FormClosed comes back here
-            bounds = w.Bounds;
+            bounds = w.FeedScreen;
             feed.Changed -= onChanged;
             OverlayShield live = Shield;
             if (live != null && w.IsHandleCreated) live.Unregister(w.Handle);
@@ -572,14 +805,42 @@ namespace PoeChatMacro
             catch (Exception ex) { Say("overlay close: " + ex.GetType().Name + ": " + ex.Message); }
         }
 
-        // The strip, every half second, off the same clock as the rail.
+        // The strip and the player list, every half second, off the same clock as the rail. The
+        // list's clock needs nothing else: the seconds are counted from the step's own start time
+        // against this clock, so the number moves without the collector touching anything - and a
+        // number that has stopped moving is itself the sign that the collector is stuck.
         public void Refresh()
         {
             if (window == null) return;
             OverlayState s = read();
             window.SetStrip(OverlayModel.Items(s.Facts, s.Checks ?? StripChecks.Default));
+            window.SetPay(BuildPay(s.Pay, DateTime.UtcNow));
             OverlayShield live = Shield;
             if (live != null && window.IsHandleCreated) live.Update(window.Handle, window.Bounds);
+        }
+
+        // The list, measured with the font it is painted in and kept clear of the game's chat box.
+        internal PayBlock BuildPay(PayView view, DateTime now)
+        {
+            Rectangle screen = ScreenNow();
+            int floor = Placement.ChatBox(screen.Width, screen.Height).Top;
+            try
+            {
+                return PayList.Build(view, now, MeasurePay, PayOffset.X, PayOffset.Y,
+                                     screen.Width, screen.Height, floor);
+            }
+            catch (Exception ex)
+            {
+                // A list that throws must not take the feed down with it: the feed is what he reads
+                // while a sale is going on.
+                Say("overlay list: " + ex.GetType().Name + ": " + ex.Message);
+                return PayBlock.Nothing;
+            }
+        }
+
+        private static int MeasurePay(string s)
+        {
+            return Kit.TextW(s, Theme.FontStripDigits);
         }
 
         // Every line the filter shows, oldest first. The whole tail is rebuilt rather than appended
@@ -625,9 +886,16 @@ namespace PoeChatMacro
         private OverlayHost overlay;
         private OverlayShield overlayShield;
         private ShadCheck chkOverlay;
+        // How far he has dragged the player list from its anchor beside the game's party panel.
+        private Point payOffset;
 
         internal bool OverlayOn { get { return overlayOn; } }
         internal OverlayHost Overlay { get { return overlay; } }
+
+        internal Point PayOffset
+        {
+            get { return overlay != null && overlay.Open ? overlay.PayOffset : payOffset; }
+        }
 
         // Where the overlay is right now, for CaptureSettings: an open window has moved, a closed
         // one still remembers.
@@ -663,7 +931,9 @@ namespace PoeChatMacro
                 overlay = new OverlayHost(feed, delegate() { return overlayShield; }, ReadOverlay,
                                           delegate(string s) { J(Journal.Error, s); });
                 overlay.Allowed = OverlayPlaceAllowed;
+                overlay.PayOffsetChanged = delegate(Point at) { payOffset = at; SaveQuietly(); };
             }
+            overlay.PayOffset = payOffset;
             SetFeedWanted(true);
             overlay.Show(overlayBounds);
         }
@@ -672,6 +942,7 @@ namespace PoeChatMacro
         {
             if (overlay == null) return;
             overlayBounds = overlay.Bounds;
+            payOffset = overlay.PayOffset;
             overlay.Hide();
             if (overlayShield != null) { overlayShield.Stop(); overlayShield = null; }
             SetFeedWanted(false);
@@ -688,6 +959,116 @@ namespace PoeChatMacro
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             banned.Add(Placement.NoticeStack(screen.Width, screen.Height));
             return Placement.Allowed(r, banned);
+        }
+
+        // ---- the ledger the player list shows ---------------------------------------------------
+        //
+        // Until the collecting loop exists (it needs the trade window read, which waits for a live
+        // run) the ledger is fed by the engine's own round: who was invited, who walked in, who left.
+        // The price is therefore the ASKING price for everybody - a price a buyer haggled down is the
+        // collector's business and is not known here. The round's own numbers are real today; what
+        // has been PAID is not, and nothing pretends otherwise: every row sits at 0 paid until the
+        // collection is built.
+        public const int PayRounds = 3;            // "круг 1 из 3", the design's own round cap
+
+        private readonly object payLock = new object();
+        private Ledger payLedger;
+        private RowsReading payOrder;              // the panel's own order, as last read
+
+        internal Ledger PayLedgerNow() { lock (payLock) { return payLedger; } }
+
+        // A round of his own gets a ledger of its own: last round's debts never ride along.
+        private void PayNewRound(DateTime at)
+        {
+            lock (payLock) { payLedger = Ledger.Begin(null, at); payOrder = null; }
+        }
+
+        // The asking price as a whole number of divines, which is the only thing a row takes.
+        internal int PayPrice()
+        {
+            double ask = askPriceDiv > 0 ? askPriceDiv : Classifier.OwnerPriceDiv;
+            int whole = (int)Math.Ceiling(ask - 0.0001);
+            return whole < 1 ? 1 : whole;
+        }
+
+        private void PayInvited(string name, DateTime at)
+        {
+            lock (payLock)
+            {
+                // An invite before a Start (the plate flow, or his own) still belongs somewhere.
+                if (payLedger == null) payLedger = Ledger.Begin(null, at);
+                payLedger = payLedger.WithInvite(name, PayPrice(), JoinWay.Engine, at);
+            }
+        }
+
+        private void PaySeen(string name, bool joined, DateTime at)
+        {
+            lock (payLock)
+            {
+                if (payLedger == null) return;
+                payLedger = joined ? payLedger.WithJoined(name, at) : payLedger.WithLeft(name, at);
+            }
+        }
+
+        // The order the rows are anchored in is the GAME'S, not the order they were invited in: a
+        // leave and a re-join shuffle the panel and not the log. Read off the panel, and only when
+        // the party count has changed - that grab covers the name boxes the list sits beside, so the
+        // shield hides the window for its length. Once per join or leave is a blink he will not see;
+        // every two seconds would be a window that flickers.
+        private void PayReadOrder(DateTime now)
+        {
+            ScreenEyes live = screenEyes;
+            if (live == null || live.Blind.Length > 0) return;
+            // Nobody has been invited yet, so there is no list to put in order and no reason to make
+            // the overlay blink for a reading nothing would use.
+            Ledger led = PayLedgerNow();
+            if (led == null || led.Count == 0) return;
+            RowsReading got = PartyRows.Read(live, ScreenGrab.ScreenWidth, ScreenGrab.ScreenHeight,
+                                             true, now);
+            lock (payLock) { payOrder = got; }
+        }
+
+        // What the list says, built under the same locks every other reader of this state uses.
+        private PayView ReadPay(StripFacts f)
+        {
+            Ledger led;
+            RowsReading order;
+            lock (payLock) { led = payLedger; order = payOrder; }
+
+            PayView v = new PayView();
+            v.On = true;
+            // The collecting loop is not built, so the phase is always the one that IS: recruiting.
+            v.Phase = PayPhase.Recruiting;
+            v.Slots = inviteSlots > 0 ? inviteSlots : Settings.DefaultSlots;
+            v.Target = v.Slots;
+            v.InParty = f.OnScreen > 0 ? f.OnScreen : 0;
+            v.Round = led == null ? 1 : led.Round;
+            v.Rounds = PayRounds;
+            v.Panel = PanelNow();
+            v.Rows = PayRowViews(led);
+            if (order != null && (order.Seen == RowsSeen.Rows || order.Seen == RowsSeen.None))
+            {
+                string[] names = new string[order.Rows.Length];
+                for (int i = 0; i < names.Length; i++) names[i] = order.Rows[i].Name;
+                v.Order = names;
+                v.OrderWhy = "";
+            }
+            else
+            {
+                v.Order = null;
+                v.OrderWhy = order == null ? "панель ещё не читалась" : order.Why;
+            }
+            return v;
+        }
+
+        private static PayRowView[] PayRowViews(Ledger led)
+        {
+            if (led == null) return new PayRowView[0];
+            LedgerRow[] rows = led.Rows();
+            PayRowView[] views = new PayRowView[rows.Length];
+            for (int i = 0; i < rows.Length; i++)
+                views[i] = new PayRowView(rows[i].Name, rows[i].Price, rows[i].Paid, rows[i].State);
+            return views;
         }
 
         // What the strip reports, read exactly as the rail reads it (Shell.cs ReadRail): the engine
@@ -731,6 +1112,7 @@ namespace PoeChatMacro
             f.Gateway = !apiOn ? GatewayState.Off
                       : (gatewayGate.Open ? GatewayState.Down : GatewayState.Answering);
             s.Facts = f;
+            s.Pay = ReadPay(f);
             return s;
         }
     }

@@ -60,6 +60,10 @@ namespace PcmOverlayShot
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern bool GetUserObjectInformationW(IntPtr h, int index, byte[] info, int length, out int needed);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool PrintWindow(IntPtr w, IntPtr hdc, uint flags);
+        // COMPLEXREGION 3 / SIMPLEREGION 2 / NULLREGION 1 / ERROR 0: the window really is clipped.
+        [DllImport("user32.dll", SetLastError = true)] public static extern int GetWindowRgn(IntPtr w, IntPtr rgn);
+        [DllImport("gdi32.dll", SetLastError = true)] public static extern IntPtr CreateRectRgn(int x1, int y1, int x2, int y2);
+        [DllImport("gdi32.dll", SetLastError = true)] public static extern bool DeleteObject(IntPtr o);
     }
 
     internal static class Shot
@@ -186,7 +190,62 @@ namespace PcmOverlayShot
             Console.WriteLine("short window     : feed " + w.ContentHeight + " px in a " + w.ViewHeight
                               + " px view, scroll " + overflow + ", bar hot " + w.BarHot);
 
+            // ---- the ONE window with the player list in it ----------------------------------
+            //
+            // The list is anchored beside the game's own party panel (his measured Y0 204, pitch 70)
+            // and the feed stays over the chat box, so the window becomes the union of the two and
+            // its region cuts the gap between them out.
+            //
+            // What proves the gap is GetWindowRgn on the live HWND, not the picture: PrintWindow
+            // renders the window's whole rectangle and ignores the region, so the shot would show
+            // the gap filled whatever the compositor really does with it. The shot is therefore
+            // taken over a known colour AND the two parts are the only thing kept of it - which is
+            // what the region makes the screen show, verified a line below.
+            w.Bounds = new Rectangle(OverlayChatWindow.DefaultX, OverlayChatWindow.DefaultY,
+                                     OverlayChatWindow.DefaultW, OverlayChatWindow.DefaultH);
+            state.Pay = DemoList();
+            host.Refresh();
+            Settle();
+            Rectangle block = w.BlockScreen;
+            Console.WriteLine("one window       : feed " + w.FeedScreen + ", list " + block
+                              + ", window " + w.Bounds);
+            Color under = Color.FromArgb(255, 255, 0, 255);
+            string shot = SaveOver(w, "overlay-with-the-party-list.png", under,
+                                   new Rectangle[] { w.FeedBox, w.BlockBox });
+            bool holed = false, inked = false;
+            if (!block.IsEmpty)
+            {
+                using (Bitmap got = new Bitmap(shot))
+                {
+                    Point gap = new Point(block.Right - w.Bounds.X + 40, block.Top - w.Bounds.Y + 8);
+                    Point on = new Point(block.Left - w.Bounds.X + 4, block.Top - w.Bounds.Y + 24);
+                    if (gap.X < got.Width && gap.Y < got.Height)
+                        holed = got.GetPixel(gap.X, gap.Y).ToArgb() == under.ToArgb();
+                    if (on.X < got.Width && on.Y < got.Height)
+                        inked = got.GetPixel(on.X, on.Y).ToArgb() != under.ToArgb();
+                }
+            }
+            // And the window itself is clipped to its two parts, which no picture can show: the
+            // region is asked of the HWND. COMPLEXREGION (3) is two rectangles with a gap.
+            IntPtr probe = W.CreateRectRgn(0, 0, 1, 1);
+            int kind = W.GetWindowRgn(w.Handle, probe);
+            W.DeleteObject(probe);
+            Console.WriteLine("control          : the gap is a hole " + holed
+                              + ", the list is painted " + inked
+                              + ", the window region is kind " + kind + " (3 = two parts with a gap)");
+
             host.Dispose();
+
+            if (kind != 3)
+            {
+                Console.WriteLine("REFUSED: the window is not clipped to its two parts - region kind " + kind);
+                return 6;
+            }
+            if (!holed || !inked)
+            {
+                Console.WriteLine("REFUSED: the window did not come back as two parts with a hole between them");
+                return 6;
+            }
 
             // The control. A name is not evidence: if the two shots of the same window are the same
             // bytes, there is no bar in the lit one and the render has failed.
@@ -252,9 +311,65 @@ namespace PcmOverlayShot
             feed.Decide(full, ChatLabel.Buy, "", true, false, "queued", 0);
         }
 
+        // His measured panel, and a party part way through a round. Every name is invented.
+        private static PayView DemoList()
+        {
+            PanelShape his = new PanelShape();
+            his.Y0 = 204; his.Pitch = 70; his.X0 = 0; his.X1 = 120; his.Edge = 2300;
+
+            PayView v = new PayView();
+            v.On = true;
+            v.Phase = PayPhase.Collecting;
+            v.Panel = his;
+            v.Slots = 5;
+            v.Target = 5;
+            v.InParty = 4;
+            v.Round = 1;
+            v.Rounds = 3;
+            v.Order = new string[] { "Demo_Buyer_One", "Demo_Buyer_Two", "Demo_Buyer_Three", "Demo_Buyer_Four" };
+            v.Rows = new PayRowView[]
+            {
+                new PayRowView("Demo_Buyer_One", 4, 4, PayState.Paid),
+                new PayRowView("Demo_Buyer_Two", 3, 0, PayState.TradeOpen),
+                new PayRowView("Demo_Buyer_Three", 4, 2, PayState.Underpaid),
+                new PayRowView("Demo_Buyer_Four", 4, 0, PayState.Queued),
+                new PayRowView("Demo_Buyer_Five", 4, 0, PayState.Invited),
+            };
+            v.Clock = PayClock.On("Demo_Buyer_Two", PayStep.TradeOpen,
+                                  DateTime.UtcNow.AddSeconds(-7));
+            return v;
+        }
+
         private static void Settle()
         {
             for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(25); }
+        }
+
+        // The same render, with only the parts the window's region really keeps: PrintWindow ignores
+        // the region, so everything outside `keep` goes back to `under` afterwards. The region is
+        // checked against the live HWND by the caller - this only draws what that check found.
+        private static string SaveOver(Form f, string name, Color under, Rectangle[] keep)
+        {
+            string path = Path.Combine(outDir, name);
+            using (Bitmap bmp = new Bitmap(f.Width, f.Height))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    using (SolidBrush b = new SolidBrush(under)) g.FillRectangle(b, 0, 0, f.Width, f.Height);
+                    IntPtr hdc = g.GetHdc();
+                    try { W.PrintWindow(f.Handle, hdc, 2); }   // PW_RENDERFULLCONTENT
+                    finally { g.ReleaseHdc(hdc); }
+
+                    using (Region outside = new Region(new Rectangle(0, 0, f.Width, f.Height)))
+                    {
+                        foreach (Rectangle r in keep) if (!r.IsEmpty) outside.Exclude(r);
+                        using (SolidBrush b = new SolidBrush(under)) g.FillRegion(b, outside);
+                    }
+                }
+                bmp.Save(path, ImageFormat.Png);
+                Console.WriteLine("wrote            : " + path + "   " + f.Width + "x" + f.Height);
+            }
+            return path;
         }
 
         private static string Save(Form f, string name)

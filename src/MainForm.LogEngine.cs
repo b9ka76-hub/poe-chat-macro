@@ -817,9 +817,12 @@ namespace PoeChatMacro
             // Both counts side by side, so a later disagreement can be traced
             // to the arrival that preceded it.
             if (parsed.Kind == ChatKind.Joined || parsed.Kind == ChatKind.Left)
+            {
                 J(Journal.Party, (parsed.Kind == ChatKind.Joined ? "arrived " : "left ")
                     + parsed.Name + " arrived=" + arrivedNow + " screen="
                     + (onScreen >= 0 ? onScreen.ToString(CultureInfo.InvariantCulture) : "none"));
+                PaySeen(parsed.Name, parsed.Kind == ChatKind.Joined, now);
+            }
 
             // Composing and storing the line is a string build, a list append
             // and one short file append - no UI, no lock the UI thread holds,
@@ -983,6 +986,9 @@ namespace PoeChatMacro
             {
                 case ActionKind.Invite:
                     J(Journal.Invite, InviteDetail(true, a.Name));
+                    // The overlay's player list is fed from the round itself: a row per invite, at
+                    // the price being asked, before anything is typed.
+                    PayInvited(a.Name, DateTime.UtcNow);
                     PostChatLine(a.Text);
                     break;
                 case ActionKind.Say:
@@ -1070,6 +1076,9 @@ namespace PoeChatMacro
             // a CHANGED count - a line every two seconds would bury the rest.
             bool same = count == screenSeen;
             screenSeen = count;
+            // The player list anchors its rows in the GAME'S party order, so the panel's own names
+            // are read when - and only when - the count has changed.
+            if (!same && overlayOn) PayReadOrder(now);
             // K#9: a handover he cancelled may only arm again after a fill this program WATCHED. This is the
             // reading that says the party is short again - without it a Start over a party that is still
             // full would re-arm and hand over at once, which is not what cancelling meant.

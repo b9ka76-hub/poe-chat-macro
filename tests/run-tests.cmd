@@ -37,8 +37,8 @@ rem payment collection (docs\superpowers\specs\2026-12-23-payment-collection-des
 set NEW=%NEW% "src\Ledger.cs"
 rem the overlay over the game chat (docs\overlay\HANDOFF.md)
 set NEW=%NEW% "src\OverlayHost.cs"
-rem the payment panel (docs\superpowers\specs\2026-12-23-payment-collection-design.md, 9)
-set NEW=%NEW% "src\PayPanelModel.cs" "src\PayPanel.cs"
+rem the overlay's player list, beside the party (ONE-OVERLAY.md; payment design 9)
+set NEW=%NEW% "src\PayPanelModel.cs" "src\PayList.cs"
 rem the automatic party handover: the one sender (handover design v5, 10.1)
 set NEW=%NEW% "src\ChatSender.cs"
 

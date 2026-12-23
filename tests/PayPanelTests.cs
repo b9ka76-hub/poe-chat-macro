@@ -5,17 +5,23 @@ using System.IO;
 
 namespace PoeChatMacro
 {
-    // The payment panel: the lines it shows, and the window that shows them.
+    // The overlay's PLAYER LIST: the lines it shows, and where each one sits.
     //
-    // The model is pure text, so every state is checked without a screen. The
-    // window is only ever constructed - never shown, never given a handle, and
-    // never put on a real desktop; its shield registration is driven through
-    // the seam that OnHandleCreated uses, with fake handles.
+    // The model is pure text, so every state is checked without a screen. The geometry is pure too
+    // - PayList.Build takes the calibration and a text measurer and hands back rectangles - so the
+    // anchoring is checked against the owner's OWN measured panel and not against whatever screen
+    // the suite happens to run on. No window is made anywhere in this file.
     //
-    // Design: docs\superpowers\specs\2026-12-23-payment-collection-design.md,
-    // sections 9 and 14 (stage 1, task 6).
+    // Design: docs\superpowers\specs\2026-12-23-payment-collection-design.md section 9, and the
+    // owner's own shape in the scratchpad's ONE-OVERLAY.md.
     internal static class PayPanelTests
     {
+        // The owner's own screen, measured (tests\PartyPanelTests.cs: MeasuredY0 / MeasuredPitch,
+        // and OverlayHostTests' "his measured panel"): 1920x1080, first row 204, pitch 70, the
+        // portraits in x 0..120.
+        private const int HisY0 = 204, HisPitch = 70, HisX0 = 0, HisX1 = 120;
+        private const int ScreenW = 1920, ScreenH = 1080;
+
         public static void RunAll()
         {
             TestKit.Suite("Pay panel: the head line");
@@ -31,16 +37,22 @@ namespace PoeChatMacro
             RowRefusesNonsense();
             PanelIsHeadThenRows();
 
-            TestKit.Suite("Pay panel: the window");
-            TheWindowIsDisplayOnly();
-            TheWindowNeverTakesTheGame();
-            ItRegistersWithTheShield();
-            ItFollowsItsOwnBoundsAndLeavesOnClose();
-            TheHandleSeamIsTheOneTheFormUses();
+            TestKit.Suite("Pay list: the line beside a member");
+            AnchoredRowsCarryNoName();
+            TheClockCountsUp();
+            TheLinesUnderTheBlock();
 
-            TestKit.Suite("Pay panel: where it sits");
-            TheDefaultClearsEveryBand();
-            BandsAreTheOnesTheProgramReads();
+            TestKit.Suite("Pay list: anchored to his measured panel");
+            RowsSitBesideTheirMembers();
+            TheBlockClearsEveryBandTheProgramReads();
+            DraggingMovesTheBlockAndNotTheSpacing();
+
+            TestKit.Suite("Pay list: what it refuses to guess");
+            NoCalibrationNoRows();
+            TheGamesOrderDecides();
+            AnUnreadOrderSaysSo();
+            OnlyOneRowCarriesAClock();
+            NothingAtAllWhenItIsOff();
         }
 
         // ---- the model -----------------------------------------------------
@@ -163,7 +175,7 @@ namespace PoeChatMacro
             TestKit.Eq(lines[2], " Name2    3 div   … трейд открыт", "the second row");
         }
 
-        // ---- the window ----------------------------------------------------
+        // ---- the line beside a member ---------------------------------------
 
         private static string Thrown(Action act)
         {
@@ -171,169 +183,326 @@ namespace PoeChatMacro
             catch (Exception ex) { return ex.GetType().Name + ": " + ex.Message; }
         }
 
-        private sealed class FakeShield
-        {
-            public readonly List<string> Calls = new List<string>();
-
-            public PayPanel.Shielding Ops()
-            {
-                return new PayPanel.Shielding(
-                    delegate(IntPtr h, Rectangle b) { Calls.Add("register " + h.ToInt64() + " " + R(b)); },
-                    delegate(IntPtr h, Rectangle b) { Calls.Add("update " + h.ToInt64() + " " + R(b)); },
-                    delegate(IntPtr h) { Calls.Add("unregister " + h.ToInt64()); });
-            }
-        }
-
         private static string R(Rectangle r)
         {
             return r.X + "," + r.Y + "," + r.Width + "," + r.Height;
         }
 
-        private static void TheWindowIsDisplayOnly()
+        // Exactly the five lines the owner approved («да все так», 2026-12-23). The name is NOT in
+        // them: the game's own panel already shows it, and a row that repeated it would be the one
+        // thing the overlay does not need to say.
+        private static void AnchoredRowsCarryNoName()
         {
-            PayPanel p = new PayPanel();
-            try
+            object[][] table = new object[][]
             {
-                TestKit.Eq(p.Controls.Count, 0, "no controls: nothing to click");
-                TestKit.Ok(p.Interactive == null, "no client points are interactive");
-                TestKit.Eq(p.Lines.Count, 0, "it starts with nothing to say");
-                p.Say(PayPanelModel.Panel(PayPhase.Recruiting, 1, 5, 0, 0, 0, false,
-                    new List<PayRowView> { Row("Name1", 4, 0, PayState.Invited) }));
-                TestKit.Eq(p.Lines.Count, 2, "the lines it was handed are the lines it holds");
-                TestKit.Eq(p.Lines[0], "Набор · 1 из 5", "the head line");
-                TestKit.Ok(Thrown(delegate { p.Say(null); }).Contains("ArgumentNullException"),
-                    "no lines at all is refused");
-                TestKit.Ok(!p.IsHandleCreated, "and none of this made a window");
-            }
-            finally { p.Dispose(); }
-        }
-
-        private static void TheWindowNeverTakesTheGame()
-        {
-            PayPanel p = new PayPanel();
-            try
+                new object[] { Row("Buyer1", 4, 4, PayState.Paid),      "4 div  ✓ 4/4" },
+                new object[] { Row("Buyer2", 3, 0, PayState.TradeOpen), "3 div  … трейд открыт" },
+                new object[] { Row("Buyer3", 4, 2, PayState.Underpaid), "4 div  2/4 недоплатил" },
+                new object[] { Row("Buyer4", 4, 0, PayState.Queued),    "4 div  ☐ в очереди" },
+                new object[] { Row("Buyer5", 4, 0, PayState.LeftArea),  "4 div  ✗ ушёл из зоны" },
+            };
+            foreach (object[] r in table)
             {
-                TestKit.Ok(!ScreenGrab.LooksLike(p.Text, "Path of Exile"),
-                    "the title is not mistaken for the game");
-                TestKit.Ok(p.Text.Length > 0, "but there is a title, for the journal");
-                TestKit.Ok(p is OverlayForm, "it is an overlay window: no focus, no border, no taskbar");
-                TestKit.Ok(p.Owner == null, "nobody owns it");
-                TestKit.Ok(!p.TopMost, "the TopMost property is NOT set: that is what steals the focus on Show");
-                TestKit.Ok(!p.IsHandleCreated, "no handle");
+                PayRowView row = (PayRowView)r[0];
+                string want = (string)r[1];
+                TestKit.Eq(PayPanelModel.AnchoredRow(row), want, "beside the member: " + want);
+                TestKit.Ok(PayPanelModel.AnchoredRow(row).IndexOf(row.Name, StringComparison.Ordinal) < 0,
+                    "and his name is not in it");
             }
-            finally { p.Dispose(); }
+            // Overpayment is shown as given, never clamped: he has to see it to give the rest back.
+            TestKit.Eq(PayPanelModel.AnchoredRow(Row("Buyer6", 4, 5, PayState.Paid)), "4 div  ✓ 5/4",
+                "5 div on a 4 div price reads 5/4");
         }
 
-        private static void ItRegistersWithTheShield()
+        private static void TheClockCountsUp()
         {
-            FakeShield fake = new FakeShield();
-            PayPanel p = new PayPanel();
-            try
-            {
-                Rectangle b = new Rectangle(1392, 40, 500, 300);
-                p.Bounds = b;
-                p.Attach(fake.Ops());
-                TestKit.Eq(TestKit.Join(fake.Calls), "", "attaching alone registers nothing: there is no window yet");
-                p.Shield(new IntPtr(7));
-                TestKit.Eq(TestKit.Join(fake.Calls), "register 7 " + R(b),
-                    "once there is a handle it is registered with its bounds");
-                TestKit.Ok(!p.IsHandleCreated, "driven through the seam: still no real window");
-            }
-            finally { p.Dispose(); }
+            TestKit.Eq(PayPanelModel.ClockText(PayStep.WaitingWindow, TimeSpan.FromSeconds(4)),
+                "… жду окно 0:04", "/tradewith typed, the window has not opened yet");
+            TestKit.Eq(PayPanelModel.ClockText(PayStep.TradeOpen, TimeSpan.FromSeconds(7)),
+                "… трейд 0:07", "the window is open with him");
+            TestKit.Eq(PayPanelModel.ClockText(PayStep.TradeOpen, TimeSpan.FromSeconds(75)),
+                "… трейд 1:15", "and it keeps counting past a minute");
+            TestKit.Eq(PayPanelModel.Mmss(TimeSpan.FromSeconds(-3)), "0:00",
+                "a clock the owner cannot believe is worse than none: never negative");
+            TestKit.Eq(PayPanelModel.ClockRow(Row("Buyer2", 3, 0, PayState.TradeOpen),
+                PayStep.TradeOpen, TimeSpan.FromSeconds(7)), "3 div  … трейд 0:07",
+                "the clock replaces the state, and the price stays");
         }
 
-        private static void ItFollowsItsOwnBoundsAndLeavesOnClose()
+        private static void TheLinesUnderTheBlock()
         {
-            FakeShield fake = new FakeShield();
-            PayPanel p = new PayPanel();
-            try
-            {
-                p.Attach(fake.Ops());
-                p.Shield(new IntPtr(7));
-                fake.Calls.Clear();
-
-                Rectangle moved = new Rectangle(1300, 20, 400, 200);
-                p.Bounds = moved;
-                TestKit.Eq(TestKit.Join(fake.Calls), "update 7 " + R(moved),
-                    "a move tells the shield where the window is now");
-
-                fake.Calls.Clear();
-                p.Unshield(new IntPtr(7));
-                TestKit.Eq(TestKit.Join(fake.Calls), "unregister 7", "and closing takes it off the register");
-
-                fake.Calls.Clear();
-                p.Bounds = new Rectangle(0, 0, 300, 120);
-                TestKit.Eq(TestKit.Join(fake.Calls), "", "a move after that says nothing");
-            }
-            finally { p.Dispose(); }
-        }
-
-        // The seam above is only worth anything if the form itself goes through
-        // it; that cannot be shown without a real window, so it is pinned in the
-        // source, the way the wiring suite pins the form's own wiring.
-        private static void TheHandleSeamIsTheOneTheFormUses()
-        {
-            string src = Source("PayPanel.cs");
-            if (src == null) { TestKit.Skip("the form uses the seam", "src\\PayPanel.cs not found"); return; }
-            TestKit.Ok(src.Contains("OnHandleCreated") && src.Contains("Shield(Handle)"),
-                "OnHandleCreated calls Shield(Handle)");
-            TestKit.Ok(src.Contains("OnHandleDestroyed") && src.Contains("Unshield(Handle)"),
-                "OnHandleDestroyed calls Unshield(Handle)");
-            TestKit.Ok(!src.Contains("TopMost = true"), "and it never sets the TopMost property");
-        }
-
-        private static string Source(string name,
-            [System.Runtime.CompilerServices.CallerFilePath] string here = "")
-        {
-            string path = Path.Combine(Path.Combine(Path.GetDirectoryName(here), ".." + Path.DirectorySeparatorChar + "src"), name);
-            return File.Exists(path) ? File.ReadAllText(path) : null;
+            TestKit.Eq(PayPanelModel.InvitedLine(Row("Buyer5", 4, 0, PayState.Invited)),
+                "позван Buyer5 · 4 div",
+                "invited and not arrived: no member to sit beside, so the name IS needed");
+            TestKit.Eq(PayPanelModel.AwayLine(Row("Buyer5", 4, 0, PayState.LeftArea)),
+                "Buyer5 · 4 div · ✗ ушёл из зоны",
+                "in the ledger, in the party, and not on the panel the program just read");
         }
 
         // ---- where it sits ---------------------------------------------------
 
-        // The bands of section 9, on the owner's screen, written out: the party
-        // count band, the member menu right of it, the notice stack and the chat
-        // box. The panel's default must touch none of them.
-        private static List<Rectangle> DesignBands()
+        private static PanelShape His()
         {
-            List<Rectangle> bands = new List<Rectangle>();
-            bands.Add(Rectangle.FromLTRB(0, 0, 160, 900));          // party count
-            bands.Add(Rectangle.FromLTRB(0, 0, 620, 900));          // member menu, worst-case cursor
-            bands.Add(Rectangle.FromLTRB(1330, 595, 1890, 809));    // notice stack
-            bands.Add(Rectangle.FromLTRB(0, 560, 702, 830));        // chat box
-            return bands;
+            PanelShape p = new PanelShape();
+            p.Y0 = HisY0; p.Pitch = HisPitch; p.X0 = HisX0; p.X1 = HisX1; p.Edge = 2300;
+            return p;
         }
 
-        private static void TheDefaultClearsEveryBand()
+        // A measurer with no font in it: 7 px a character is the mono face's own figure advance, so
+        // the widths here are the shape of the real ones without a Graphics anywhere.
+        private static int Measure(string s)
         {
-            Rectangle d = PayPanel.DefaultBounds(1920, 1080);
-            TestKit.Eq(R(d), "1392,40,500,300", "the default place on his screen");
-            foreach (Rectangle b in DesignBands())
-                TestKit.Check(!d.IntersectsWith(b), "clear of " + R(b),
-                    d.IntersectsWith(b) ? "overlaps" : "");
-            TestKit.Ok(d.Right <= 1920 && d.Bottom <= 1080 && d.X >= 0 && d.Y >= 0,
-                "and it is on the screen");
-            TestKit.Ok(Placement.Allowed(d, DesignBands()), "Placement agrees it is allowed");
+            return (s == null ? 0 : s.Length) * 7;
         }
 
-        // The same bands, computed the way the program computes them, so a band
-        // that moves moves here too.
-        private static void BandsAreTheOnesTheProgramReads()
+        private static PayView View(PanelShape panel, string[] order, params PayRowView[] rows)
         {
-            PanelShape shape = new PanelShape();
-            shape.Y0 = 0; shape.Pitch = 150; shape.X0 = 0; shape.X1 = 160; shape.Edge = 1;
-            IList<Rectangle> live = PayPanel.Bands(1920, 1080, shape, 5);
-            TestKit.Eq(live.Count, 4, "four bands: party rows, member menu, notice stack, chat box");
-            TestKit.Eq(R(live[0]), R(Placement.PartyRows(shape, 5)), "the party rows are Placement's");
-            TestKit.Eq(R(live[2]), R(Placement.NoticeStack(1920, 1080)), "the notice stack is Promote's");
-            TestKit.Ok(live[1].Left == 0 && live[1].Right >= 160,
-                "the member menu reaches right of the portraits");
-            Rectangle d = PayPanel.DefaultBounds(1920, 1080);
-            foreach (Rectangle b in live)
-                TestKit.Check(!d.IntersectsWith(b), "the default clears the live band " + R(b),
-                    d.IntersectsWith(b) ? "overlaps" : "");
-            TestKit.Eq(PayPanel.Bands(0, 0, shape, 5).Count, 4,
-                "an unknown screen still answers, with empty bands");
+            PayView v = new PayView();
+            v.On = true;
+            v.Phase = PayPhase.Recruiting;
+            v.Panel = panel;
+            v.Slots = 5;
+            v.Target = 5;
+            v.InParty = 0;
+            v.Round = 1;
+            v.Rounds = 3;
+            v.Order = order;
+            v.Rows = rows;
+            return v;
+        }
+
+        private static PayBlock Build(PayView v)
+        {
+            return PayList.Build(v, new DateTime(2026, 12, 23, 22, 0, 0), Measure, 0, 0,
+                                 ScreenW, ScreenH, Placement.ChatBox(ScreenW, ScreenH).Top);
+        }
+
+        private static PayBlockLine Slot(PayBlock block, int slot)
+        {
+            foreach (PayBlockLine l in block.Lines) if (l.Slot == slot) return l;
+            throw new Exception("no line for slot " + slot);
+        }
+
+        // THE rule: row 1 beside the first member, row 2 beside the second. The spacing is the
+        // game's - Y0 and Pitch of the calibration - so a row's centre is its member's centre and
+        // the two cannot drift apart at any UI scale.
+        private static void RowsSitBesideTheirMembers()
+        {
+            PayView v = View(His(), new string[] { "Buyer1", "Buyer2", "Buyer3" },
+                Row("Buyer1", 4, 4, PayState.Paid),
+                Row("Buyer2", 4, 0, PayState.InParty),
+                Row("Buyer3", 4, 0, PayState.Queued));
+            PayBlock b = Build(v);
+
+            TestKit.Ok(b.Shown && b.Anchored, "a calibrated panel anchors the rows");
+            for (int i = 0; i < 3; i++)
+            {
+                int member = HisY0 + HisPitch * i + HisPitch / 2;      // his portrait's own centre
+                Rectangle rect = Slot(b, i).Rect;
+                TestKit.Eq(rect.Top + rect.Height / 2, member,
+                    "row " + (i + 1) + " is centred on member " + (i + 1) + " (y " + member + ")");
+            }
+            TestKit.Eq(Slot(b, 1).Rect.Top - Slot(b, 0).Rect.Top, HisPitch,
+                "and the step between two rows is the GAME'S pitch, not the font's");
+            TestKit.Eq(Slot(b, 0).Text, "4 div  ✓ 4/4", "the first member's own line");
+            TestKit.Eq(Slot(b, 2).Text, "4 div  ☐ в очереди", "and the third's");
+            TestKit.Ok(b.Lines[0].Slot < 0 && b.Lines[0].Text == "Набор · 0 из 5",
+                "the head line comes first and changes with the phase");
+            TestKit.Ok(b.Lines[0].Rect.Bottom <= Slot(b, 0).Rect.Top,
+                "and it sits over the first row, never in it");
+        }
+
+        // The block's own rectangle, against every band the program reads off the screen on its own
+        // clock. This is the test that would catch a default that blinds the party count.
+        private static void TheBlockClearsEveryBandTheProgramReads()
+        {
+            // The worst case for the block's height: the party and the invites together can never be
+            // more than the slots, so every k of 0..5 members is tried with the rest invited.
+            for (int members = 0; members <= 5; members++)
+            {
+                List<PayRowView> rows = new List<PayRowView>();
+                List<string> order = new List<string>();
+                for (int i = 0; i < members; i++)
+                {
+                    rows.Add(Row("Buyer" + (i + 1), 4, 0, PayState.InParty));
+                    order.Add("Buyer" + (i + 1));
+                }
+                for (int i = members; i < 5; i++) rows.Add(Row("Buyer" + (i + 1), 4, 0, PayState.Invited));
+
+                PayBlock b = Build(View(His(), order.ToArray(), rows.ToArray()));
+                Rectangle block = b.Rect;
+                TestKit.Ok(block.Width > 0 && block.Height > 0,
+                    members + " in the party: the block is a real rectangle " + R(block));
+                foreach (Rectangle band in Placement.ReadBands(ScreenW, ScreenH))
+                    TestKit.Check(!block.IntersectsWith(band),
+                        members + " in the party: " + R(block) + " clears " + R(band),
+                        block.IntersectsWith(band) ? "OVERLAPS" : "");
+                TestKit.Ok(Placement.Allowed(block, Placement.ReadBands(ScreenW, ScreenH)),
+                    members + " in the party: Placement agrees");
+                TestKit.Ok(block.Right <= ScreenW && block.Top >= 0,
+                    members + " in the party: and it is on the screen");
+            }
+
+            // The one band it CANNOT clear, pinned here so nobody is surprised by it: the panel's
+            // names are read from the very column the list sits beside, so a list that is beside the
+            // portraits is inside that grab by construction. It is read only when the owner asks for
+            // a handover (and once per party change, for the order), and the shield hides the window
+            // for the length of the reading - which is what keeps the reading clean.
+            PayBlock three = Build(View(His(), new string[] { "Buyer1", "Buyer2", "Buyer3" },
+                Row("Buyer1", 4, 0, PayState.InParty),
+                Row("Buyer2", 4, 0, PayState.InParty),
+                Row("Buyer3", 4, 0, PayState.InParty)));
+            TestKit.Eq(three.Rect.IntersectsWith(Placement.PartyGrab()), true,
+                "the list is inside the band the panel's NAMES are read from, and must be: "
+                + R(three.Rect) + " in " + R(Placement.PartyGrab()));
+            TestKit.Eq(three.Rect.IntersectsWith(Placement.CountBand()), false,
+                "but not inside the band the party COUNT is read from every two seconds");
+
+            // The bands themselves, so a band that moves moves this test with it.
+            TestKit.Eq(R(Placement.CountBand()), "0,0,160,900",
+                "the band the party count is grabbed from, every two seconds");
+            TestKit.Eq(R(Placement.ChatBox(ScreenW, ScreenH)), "0,560,702,270", "the game's chat box");
+            TestKit.Ok(Placement.NoticeStack(ScreenW, ScreenH).Height > 0,
+                "the leader-notice stack is a real band at 1080p");
+            TestKit.Ok(Placement.PlateBand(ScreenW, ScreenH).Width > 0,
+                "and so is the invite plate's");
+        }
+
+        // He drags the list; the OFFSET moves and the spacing never does, because the spacing is the
+        // game's.
+        private static void DraggingMovesTheBlockAndNotTheSpacing()
+        {
+            PayView v = View(His(), new string[] { "Buyer1", "Buyer2" },
+                Row("Buyer1", 4, 0, PayState.InParty),
+                Row("Buyer2", 4, 0, PayState.InParty));
+            PayBlock home = Build(v);
+            PayBlock moved = PayList.Build(v, new DateTime(2026, 12, 23, 22, 0, 0), Measure, 60, -24,
+                                           ScreenW, ScreenH, 0);
+
+            TestKit.Eq(Slot(moved, 0).Rect.Left - Slot(home, 0).Rect.Left, 60, "dragged 60 px right");
+            TestKit.Eq(Slot(moved, 0).Rect.Top - Slot(home, 0).Rect.Top, -24, "and 24 px up");
+            TestKit.Eq(Slot(moved, 1).Rect.Top - Slot(moved, 0).Rect.Top, HisPitch,
+                "the rows are still a pitch apart: a drag never changes the spacing");
+            TestKit.Eq(PayList.AnchorX(ScreenW), 168,
+                "the anchor is 8 px right of the 160 px band the party count is read from");
+        }
+
+        // ---- what it refuses to guess ----------------------------------------
+
+        private static void NoCalibrationNoRows()
+        {
+            PanelShape blank = new PanelShape();            // Pitch 0: never calibrated
+            PayBlock b = Build(View(blank, null, Row("Buyer1", 4, 0, PayState.InParty)));
+
+            TestKit.Ok(b.Shown, "it still says something");
+            TestKit.Eq(b.Anchored, false, "but nothing is anchored: nothing could line up");
+            TestKit.Eq(R(b.Rect), R(Rectangle.Empty), "so it claims no place on the screen");
+            foreach (PayBlockLine l in b.Lines)
+                TestKit.Eq(l.Slot, -1, "and no line claims a member: \"" + l.Text + "\"");
+            string all = "";
+            foreach (PayBlockLine l in b.Lines) all += l.Text + "|";
+            TestKit.Ok(all.Contains(PayList.NotCalibrated), "it says the panel is not calibrated");
+            TestKit.Ok(all.Contains("Calibrate"), "and offers Calibrate   [" + all + "]");
+        }
+
+        // The order is the GAME'S, which is a different thing from the order they were invited in:
+        // a leave and a re-join shuffle the panel but not the log.
+        private static void TheGamesOrderDecides()
+        {
+            PayView v = View(His(), new string[] { "Buyer3", "Buyer1" },
+                Row("Buyer1", 4, 4, PayState.Paid),
+                Row("Buyer3", 7, 0, PayState.Queued));
+            PayBlock b = Build(v);
+            TestKit.Eq(Slot(b, 0).Text, "7 div  ☐ в очереди",
+                "the panel's first row is the ledger's second, and the panel wins");
+            TestKit.Eq(Slot(b, 1).Text, "4 div  ✓ 4/4", "and its second row is the ledger's first");
+
+            // A member the ledger has never heard of (he invited somebody by hand) still gets a row,
+            // so no row below him slips by one - and no debt is invented for him.
+            PayView hand = View(His(), new string[] { "Buyer1", "Stranger", "Buyer3" },
+                Row("Buyer1", 4, 0, PayState.InParty),
+                Row("Buyer3", 4, 0, PayState.InParty));
+            PayBlock h = Build(hand);
+            TestKit.Eq(Slot(h, 1).Text, PayList.OutsideList, "the stranger gets a row of his own");
+            TestKit.Ok(Slot(h, 1).Text.IndexOf("div", StringComparison.Ordinal) < 0,
+                "with no price in it: nothing invents a debt");
+            TestKit.Eq(Slot(h, 2).Rect.Top, HisY0 + HisPitch * 2 + HisPitch / 2 - PayList.RowH / 2,
+                "and the member under him is still beside HIS portrait");
+
+            // Invited and not arrived has no member to sit beside: a line of its own, under the block.
+            PayView waiting = View(His(), new string[] { "Buyer1" },
+                Row("Buyer1", 4, 0, PayState.InParty),
+                Row("Buyer5", 4, 0, PayState.Invited));
+            PayBlock w = Build(waiting);
+            PayBlockLine last = w.Lines[w.Lines.Count - 1];
+            TestKit.Eq(last.Slot, -1, "the invited line claims no member");
+            TestKit.Eq(last.Text, "позван Buyer5 · 4 div", "and says who it is waiting for");
+            TestKit.Ok(last.Rect.Top >= Slot(w, 0).Rect.Bottom, "it is UNDER the anchored block");
+        }
+
+        private static void AnUnreadOrderSaysSo()
+        {
+            PayView v = View(His(), null,
+                Row("Buyer1", 4, 0, PayState.InParty),
+                Row("Buyer2", 4, 0, PayState.InParty));
+            v.OrderWhy = "кадр чёрный";
+            PayBlock b = Build(v);
+            string all = "";
+            foreach (PayBlockLine l in b.Lines) all += l.Text + "|";
+            TestKit.Ok(all.Contains(PayList.OrderUnread),
+                "with no reading of the panel the list SAYS the order is not the game's");
+            TestKit.Ok(all.Contains("кадр чёрный"), "and why   [" + all + "]");
+            TestKit.Eq(Slot(b, 0).Text, "4 div  в пати",
+                "the rows are still drawn, in the order they were invited in");
+        }
+
+        // The program trades with one player at a time, so a second clock would mean a second trade.
+        private static void OnlyOneRowCarriesAClock()
+        {
+            PayView v = View(His(), new string[] { "Buyer1", "Buyer2", "Buyer3" },
+                Row("Buyer1", 4, 0, PayState.TradeOpen),
+                Row("Buyer2", 4, 0, PayState.TradeOpen),
+                Row("Buyer3", 4, 0, PayState.Queued));
+            DateTime now = new DateTime(2026, 12, 23, 22, 0, 0);
+            v.Clock = PayClock.On("Buyer2", PayStep.TradeOpen, now.AddSeconds(-7));
+            PayBlock b = PayList.Build(v, now, Measure, 0, 0, ScreenW, ScreenH, 0);
+
+            TestKit.Eq(b.Clocks, 1, "exactly one line is ticking");
+            TestKit.Eq(Slot(b, 1).Text, "4 div  … трейд 0:07", "and it is the one being traded with");
+            TestKit.Eq(Slot(b, 1).Ticking, true, "marked as the ticking line");
+            TestKit.Eq(Slot(b, 0).Text, "4 div  … трейд открыт",
+                "the other row keeps its ordinary state, with no clock of its own");
+
+            // The overlay draws it, so the number moves with nothing else happening at all.
+            PayBlock later = PayList.Build(v, now.AddSeconds(5), Measure, 0, 0, ScreenW, ScreenH, 0);
+            TestKit.Eq(Slot(later, 1).Text, "4 div  … трейд 0:12",
+                "a second later the same model reads a second later: the overlay counts, not the collector");
+
+            // A clock for somebody who is not on the panel attaches to nothing.
+            v.Clock = PayClock.On("Nobody_Here", PayStep.TradeOpen, now.AddSeconds(-7));
+            TestKit.Eq(PayList.Build(v, now, Measure, 0, 0, ScreenW, ScreenH, 0).Clocks, 0,
+                "a clock on a player with no row of his own ticks nowhere");
+        }
+
+        private static void NothingAtAllWhenItIsOff()
+        {
+            PayView off = View(His(), new string[] { "Buyer1" }, Row("Buyer1", 4, 0, PayState.InParty));
+            off.On = false;
+            PayBlock b = Build(off);
+            TestKit.Eq(b.Shown, false, "the list switched off says nothing");
+            TestKit.Eq(b.Lines.Count, 0, "and builds no lines");
+            TestKit.Eq(R(b.Rect), R(Rectangle.Empty), "and claims no place");
+            TestKit.Eq(Build(null).Shown, false, "no view at all is the same answer");
+            // And it appears with the FIRST INVITE, not before: a head line alone over his party
+            // panel would be the program taking screen for nothing.
+            TestKit.Eq(Build(View(His(), new string[0])).Shown, false,
+                "an empty ledger draws nothing at all, calibrated or not");
+            TestKit.Eq(Build(View(new PanelShape(), null)).Shown, false,
+                "and an empty ledger does not nag about the calibration either");
+            TestKit.Ok(Thrown(delegate
+                {
+                    PayList.Build(View(His(), null), DateTime.UtcNow, null, 0, 0, ScreenW, ScreenH, 0);
+                }).Contains("ArgumentNullException"), "and it refuses to guess its own widths");
         }
     }
 }

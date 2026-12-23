@@ -311,6 +311,12 @@ namespace PoeChatMacro
         [DataMember] public int OverlayW;
         [DataMember] public int OverlayH;
 
+        // How far he has dragged the overlay's player list from its anchor beside the game's party
+        // panel. Zero is the anchor itself, which is also what an old profile deserialises to - and
+        // the anchor is the right place to start, so nothing has to repair it.
+        [DataMember] public int PayDx;
+        [DataMember] public int PayDy;
+
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
 

@@ -424,7 +424,10 @@ namespace PoeChatMacro
             // Tied to the handle, so a form the test suites build and never show runs no timer at all.
             railTimer = new System.Windows.Forms.Timer();
             railTimer.Interval = RailTickMs;
-            railTimer.Tick += delegate { RailChanged(); };
+            // The overlay's strip AND the player list's clock ride this one: clockTimer only runs
+            // during a Start cycle, and a trade clock has to count while the round is stopped - the
+            // collection happens after the carry, not during the recruiting.
+            railTimer.Tick += delegate { RailChanged(); if (overlay != null) overlay.Refresh(); };
             HandleCreated += delegate { railTimer.Start(); };
             HandleDestroyed += delegate { railTimer.Stop(); };
             Disposed += delegate { railTimer.Dispose(); };

@@ -79,7 +79,171 @@ namespace PoeChatMacro
             Run("Overlay: the default place is outside what the program reads",
                 TheDefaultPlaceIsOutsideTheReadBands);
             Run("Overlay: the window's styles and place", TheWindowStylesAndPlace);
+            Run("Overlay: the player list is in the ONE window", TheListIsInTheOneWindow);
+            Run("Overlay: an uncalibrated list stays in the feed's window", TheNoticeStaysInTheFeed);
+            Run("Overlay: the list's offset round-trips", TheListOffsetRoundTrips);
             return TestKit.Fails;
+        }
+
+        // ------------------------------------------------------------------ the player list
+        //
+        // The owner asked for ONE overlay. The list is anchored beside the game's party panel and the
+        // feed sits over the game's chat box - 350 px apart - so the one window is the union of the
+        // two and its REGION is the two parts themselves. These prove there is still exactly one
+        // window, that the gap between the parts is not part of it, and that what the profile keeps
+        // is the FEED's rectangle and not the union.
+
+        private sealed class StateBox { public OverlayState S; }
+
+        private static OverlayState Blank()
+        {
+            OverlayState s = new OverlayState();
+            s.Checks = StripChecks.Default;
+            s.Filter = FeedFilter.AllOn();
+            s.MyName = Seller;
+            return s;
+        }
+
+        // His measured panel, and three people in the party.
+        private static PayView HisList(int pitch)
+        {
+            PanelShape his = new PanelShape();
+            his.Y0 = 204; his.Pitch = pitch; his.X0 = 0; his.X1 = 120; his.Edge = 2300;
+            PayView v = new PayView();
+            v.On = true;
+            v.Phase = PayPhase.Recruiting;
+            v.Panel = his;
+            v.Slots = 5;
+            v.Target = 5;
+            v.InParty = 3;
+            v.Round = 1;
+            v.Rounds = MainForm.PayRounds;
+            v.Order = new string[] { "Testy_One", "Testy_Two", "Testy_Three" };
+            v.Rows = new PayRowView[]
+            {
+                new PayRowView("Testy_One", 4, 4, PayState.Paid),
+                new PayRowView("Testy_Two", 4, 0, PayState.InParty),
+                new PayRowView("Testy_Three", 4, 0, PayState.Queued),
+            };
+            return v;
+        }
+
+        private static OverlayHost PayHost(ChatFeed feed, StateBox box)
+        {
+            return new OverlayHost(feed, null, delegate() { return box.S; }, null);
+        }
+
+        private static void TheListIsInTheOneWindow()
+        {
+            Func<Rectangle> was = OverlayHost.ScreenNow;
+            OverlayHost.ScreenNow = delegate { return new Rectangle(0, 0, 1920, 1080); };
+            ChatFeed feed = new ChatFeed(10, null);
+            StateBox box = new StateBox();
+            box.S = Blank();
+            box.S.Pay = HisList(70);
+            OverlayHost host = PayHost(feed, box);
+            try
+            {
+                Rectangle feedAt = OverlayChatWindow.Default();
+                host.Show(feedAt);
+                OverlayChatWindow w = host.Window;
+
+                TestKit.Ok(w.Pay.Anchored, "the list is anchored beside the party panel");
+                TestKit.Eq(w.Pay.Lines.Count, 4, "a head line and one line per member");
+                TestKit.Eq(w.FeedScreen, feedAt, "the feed is exactly where he put it");
+                TestKit.Eq(w.Bounds, Rectangle.Union(feedAt, w.BlockScreen),
+                    "and the ONE window is the union of the two parts   [" + w.Bounds + "]");
+                TestKit.Eq(host.Bounds, feedAt,
+                    "what the profile keeps is the FEED's rectangle, never the union");
+                TestKit.Ok(w.Region != null,
+                    "the gap between the parts is cut out of the window: the game shows through it");
+
+                // The feed's own insides are measured against the feed's part of the client, not the
+                // whole of it - otherwise the strip, the scrollbar and the wrap would all be 350 px out.
+                TestKit.Eq(w.FeedBox, new Rectangle(feedAt.X - w.Bounds.X, feedAt.Y - w.Bounds.Y,
+                    feedAt.Width, feedAt.Height), "the feed's box inside the window");
+                TestKit.Eq(w.ViewTop, w.FeedBox.Top + w.StripHeight, "the feed starts under its strip");
+                TestKit.Eq(w.ViewHeight, w.FeedBox.Height - w.StripHeight, "and is as tall as what is left");
+                TestKit.Eq(w.BarRect().Right, w.FeedBox.Right, "the scrollbar keeps the feed's own column");
+
+                // Row 1 beside member 1, at the GAME'S pitch.
+                TestKit.Eq(w.Pay.Lines[1].Rect.Top + PayList.RowH / 2, 204 + 35,
+                    "row 1 is centred on the first member");
+                TestKit.Eq(w.Pay.Lines[2].Rect.Top - w.Pay.Lines[1].Rect.Top, 70,
+                    "and the rows step by the panel's pitch");
+                TestKit.Eq(w.BlockScreen, w.Pay.Rect, "the window took the block's own rectangle");
+
+                // Dragging the list moves its offset, never the feed and never the spacing.
+                host.PayOffset = new Point(40, 0);
+                host.Refresh();
+                TestKit.Eq(w.FeedScreen, feedAt, "a dragged list leaves the feed where it was");
+                TestKit.Eq(w.BlockScreen.Left, w.Pay.Rect.Left, "and the window follows the block");
+                TestKit.Eq(w.Pay.Lines[2].Rect.Top - w.Pay.Lines[1].Rect.Top, 70,
+                    "the spacing is still the game's");
+
+                // And with the list gone the window is the plain rectangle it always was.
+                box.S.Pay = null;
+                host.Refresh();
+                TestKit.Eq(w.Bounds, feedAt, "no list, no union: the window is the feed again");
+                TestKit.Eq(w.Region, null, "and no region at all");
+                TestKit.Eq(w.FeedBox, new Rectangle(0, 0, feedAt.Width, feedAt.Height),
+                    "the feed is the whole client again");
+            }
+            finally { host.Dispose(); OverlayHost.ScreenNow = was; }
+        }
+
+        // Without the calibration nothing can line up, so no row is drawn anywhere: the list says so
+        // in the window the feed already has, and offers Calibrate.
+        private static void TheNoticeStaysInTheFeed()
+        {
+            Func<Rectangle> was = OverlayHost.ScreenNow;
+            OverlayHost.ScreenNow = delegate { return new Rectangle(0, 0, 1920, 1080); };
+            ChatFeed feed = new ChatFeed(10, null);
+            StateBox box = new StateBox();
+            box.S = Blank();
+            box.S.Pay = HisList(0);                 // pitch 0: never calibrated
+            OverlayHost host = PayHost(feed, box);
+            try
+            {
+                Rectangle feedAt = OverlayChatWindow.Default();
+                host.Show(feedAt);
+                OverlayChatWindow w = host.Window;
+
+                TestKit.Eq(w.Pay.Shown, true, "it still says something");
+                TestKit.Eq(w.Pay.Anchored, false, "but nothing is anchored");
+                TestKit.Eq(w.BlockScreen, Rectangle.Empty, "so the window claims no second place");
+                TestKit.Eq(w.Bounds, feedAt, "and is the feed's rectangle alone");
+                TestKit.Eq(w.Region, null, "with no region");
+                TestKit.Eq(w.StripHeight, (1 + w.Pay.Lines.Count) * Kit.LineH,
+                    "the notice is pinned over the strip, where he cannot miss it");
+            }
+            finally { host.Dispose(); OverlayHost.ScreenNow = was; }
+        }
+
+        private static void TheListOffsetRoundTrips()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                TestKit.Eq(f.PayOffset, Point.Empty,
+                    "a fresh form has the list at its anchor, which is where it belongs");
+                SetF(f, "payOffset", new Point(40, -24));
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.PayDx, 40, "CaptureSettings keeps where he dragged the list (x)");
+                TestKit.Eq(snap.PayDy, -24, "CaptureSettings keeps where he dragged the list (y)");
+
+                SetF(f, "payOffset", Point.Empty);
+                Call(f, "BuildUi", snap);
+                TestKit.Eq(F(f, "payOffset"), new Point(40, -24), "BuildUi puts it back");
+                TestKit.Eq(F(f, "overlay"), null, "and a profile load conjures no window");
+
+                // An old profile deserialises to zero, and zero is the anchor - nothing to repair.
+                Settings old = new Settings();
+                old.NormaliseInvite();
+                TestKit.Eq(new Point(old.PayDx, old.PayDy), Point.Empty,
+                    "an old profile has the list at the anchor");
+            }
+            finally { f.Dispose(); }
         }
 
         // ------------------------------------------------------------------ the switch
@@ -95,6 +259,10 @@ namespace PoeChatMacro
                 TestKit.Eq(f.FeedWanted, false, "and nobody wants the log read");
                 TestKit.Eq(f.OverlayBounds, OverlayChatWindow.Default(),
                     "it would open over the game's chat box");
+                // The player list is part of that one window, so with the switch off it is not built
+                // either: no window of its own, no second place on his screen, nothing drawn.
+                TestKit.Eq(f.PayOffset, Point.Empty, "the list is at its anchor and nowhere yet");
+                TestKit.Eq(f.PayLedgerNow(), null, "and no ledger exists until a round opens");
             }
             finally { f.Dispose(); }
         }

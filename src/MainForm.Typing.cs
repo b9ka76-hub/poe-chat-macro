@@ -639,6 +639,9 @@ namespace PoeChatMacro
             stopPending = false;
             stopReason = "";
             lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
+            // A ledger of its own for this round, so the overlay's player list never shows last
+            // round's party beside this one's members.
+            PayNewRound(DateTime.UtcNow);
             J(Journal.Cycle, "start");
             // The counter and the invited list have just been cleared, so
             // anything the last round left in the send queue goes with them.

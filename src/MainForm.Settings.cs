@@ -128,6 +128,7 @@ namespace PoeChatMacro
             overlayOn = cfg.OverlayOn;
             overlayBounds = OverlayChatWindow.Repair(
                 new Rectangle(cfg.OverlayX, cfg.OverlayY, cfg.OverlayW, cfg.OverlayH));
+            payOffset = new Point(cfg.PayDx, cfg.PayDy);
             screenOn = cfg.ScreenOn;
             resumeOnLeave = cfg.ResumeOnLeave;
             typeWhenStopped = cfg.TypeWhenStopped;
@@ -224,6 +225,8 @@ namespace PoeChatMacro
                 OverlayY = OverlayBounds.Y,
                 OverlayW = OverlayBounds.Width,
                 OverlayH = OverlayBounds.Height,
+                PayDx = PayOffset.X,
+                PayDy = PayOffset.Y,
                 ScreenOn = screenOn,
                 ResumeOnLeave = resumeOnLeave,
                 TypeWhenStopped = typeWhenStopped,

@@ -116,6 +116,56 @@ namespace PoeChatMacro
             return N(row.Price) + " div";
         }
 
+        // ---- the line that sits BESIDE a party member -------------------------
+        //
+        // No name: the game's own panel already shows it, and the owner approved exactly this
+        // («да все так», 2026-12-23). What is left is what the game does not say - what he owes and
+        // whether he has paid: "4 div  ✓ 4/4", "3 div  … трейд открыт", "4 div  2/4 недоплатил".
+        public const string ColumnGap = "  ";
+        public const string WaitWindowWord = "… жду окно";
+        public const string TradeWord = "… трейд";
+
+        public static string AnchoredRow(PayRowView row)
+        {
+            return PriceText(row) + ColumnGap + StateText(row);
+        }
+
+        // The same line while a trade step is running with THAT player: the clock replaces the state,
+        // because what he is doing with him now matters more than where the row stood a minute ago.
+        // One row at a time, ever - the program trades with one player at a time.
+        public static string ClockRow(PayRowView row, PayStep step, TimeSpan since)
+        {
+            return PriceText(row) + ColumnGap + ClockText(step, since);
+        }
+
+        // "… жду окно 0:04", "… трейд 0:07". A clock that has not started yet reads 0:00 rather than
+        // a negative number: a clock the owner cannot believe is worse than none.
+        public static string ClockText(PayStep step, TimeSpan since)
+        {
+            string word = step == PayStep.TradeOpen ? TradeWord : WaitWindowWord;
+            return word + " " + Mmss(since);
+        }
+
+        // Invited and not in the party yet: there is no member to sit beside, so he gets a line of
+        // his own under the block - and there the name IS needed, because nothing else shows it.
+        public static string InvitedLine(PayRowView row)
+        {
+            return PayList.CalledWord + " " + row.Name + Dot + PriceText(row);
+        }
+
+        // In the ledger, in the party, and not on the panel the program just read.
+        public static string AwayLine(PayRowView row)
+        {
+            return row.Name + Dot + PriceText(row) + Dot + StateText(row);
+        }
+
+        // m:ss, never the machine's locale and never negative.
+        public static string Mmss(TimeSpan span)
+        {
+            int total = span.Ticks <= 0 ? 0 : (int)span.TotalSeconds;
+            return N(total / 60) + ":" + (total % 60).ToString("00", CultureInfo.InvariantCulture);
+        }
+
         // One line: a leading space, then the three columns, padded to the
         // widths the caller measured over the whole panel.
         public static string Row(PayRowView row, int nameWidth, int priceWidth)
