@@ -2210,6 +2210,19 @@ namespace PoeChatMacro
             catch (InvalidOperationException) { }
         }
 
+        // A message the owner may read, but NOT one that may displace a stop reason: it is shown while
+        // nothing is pinned and silently dropped while something is. For a notice that repeats on its
+        // own (every refused pass of the sender's gate) this is the only safe door - through Post it
+        // would wipe the reason the round stopped, once per pass, until he gave up looking for it.
+        private void PostKeeping(string text)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (statusPinned) return;
+            try { BeginInvoke(new Action<string>(EchoStatus), text); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
         // The status as a LINE ECHO - what the sender just typed - as against Post, which carries a
         // message the owner is meant to read. An echo must never displace a stop reason: nothing
         // writes the status again after a stop, so the owner would be left reading an advert and

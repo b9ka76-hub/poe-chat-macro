@@ -112,7 +112,13 @@ namespace PoeChatMacro
             RunCfg c = senderCfg;
             if (c == null) return false;
             bool ok = strict ? StrictlyTheGame(c) : GameFocused(c);
-            if (!ok) Post("Waiting for '" + c.WindowTitle + "'");
+            // PostKeeping, not Post: "I am waiting for your game window" is news the owner already
+            // has - he is the one who alt-tabbed - while WHY his round stopped is said once and never
+            // again. This runs on every refused pass, so with "keep inviting while the spam is
+            // stopped" ticked it fires repeatedly, and through the unpinning Post it wiped the stop
+            // reason every time. Measured, not reasoned: the probe caught this exact write landing
+            // with the pin already up.
+            if (!ok) PostKeeping("Waiting for '" + c.WindowTitle + "'");
             return ok;
         }
 
