@@ -414,6 +414,9 @@ namespace PoeChatMacro
     //                                  another file (the log-tail area; E2ELogScenarios.cs)
     //   bot <what> ... within <ms>     what reached the Telegram stand-in (E2ETelegramScenarios2 lists the sub-words)
     //   refuse <mode> <method>         how that stand-in refuses from now on (same file)
+    //   gateway <what>                 the paid gateway, answered on 127.0.0.1: its own forms and its own
+    //                                  reasons are documented in tests\E2EGatewayScenarios.cs, which no
+    //                                  other area needs
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -448,6 +451,7 @@ namespace PoeChatMacro
                                                      "logsplit", "replace" };
                                                    "bot" };
                                                      "refuse" };
+                                                     "gateway" };
 
         public bool Expects
         {
@@ -773,6 +777,10 @@ namespace PoeChatMacro
                 case "bot":
                 case "refuse":
                     return E2ETelegramScenarios2.Step(h, st, out detail);
+                // Its own area's step, kept in its own file: the gateway is the
+                // one seam a scenario has to BUILD rather than only watch.
+                case "gateway":
+                    return E2EGatewayScenarios.GatewayStep(h, st.Arg, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
