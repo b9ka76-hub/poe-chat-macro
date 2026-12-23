@@ -89,7 +89,225 @@ namespace PoeChatMacro
                 ADraggedListStopsAtTheBannedBands);
             Run("Overlay: a drag moves and repaints, and reads nothing", ADragReadsNothing);
             Run("Overlay: the tick draws a tick", TheTickDrawsATick);
+            Run("Overlay: the filters are chips in the overlay itself", TheFiltersAreInTheOverlay);
+            Run("Overlay: the gear folds out the eleven strip ticks", TheGearFoldsOutTheTicks);
+            Run("Overlay: a chip reaches the one place a value changes", AChipReachesTheOwner);
+            Run("Overlay: the open field holds the writer", TheFieldHoldsTheWriter);
+            Run("Overlay: позвано/зашло come off the round's ledger", TheLedgerFeedsTheStrip);
+            Run("Overlay: сегодня and последнее событие are counted", TheTallyCountsTheDay);
             return TestKit.Fails;
+        }
+
+        // ------------------------------------------------------------------ the chips (O6, §8)
+        //
+        // To turn the global off he had to leave the game for the Widgets page, and nine of the
+        // eleven strip items could not be switched on ANYWHERE. These prove the chips exist in the
+        // overlay, that a tap reaches the one place a value changes, and that the strip's ticks are
+        // all reachable from the window itself.
+
+        private static Point Middle(OverlayChip chip)
+        {
+            return new Point(chip.Box.Left + chip.Box.Width / 2, chip.Box.Top + chip.Box.Height / 2);
+        }
+
+        private static OverlayChatWindow Chipped(FeedFilter filter, StripChecks checks)
+        {
+            OverlayChatWindow w = new OverlayChatWindow();
+            w.ClientSize = new Size(OverlayChatWindow.DefaultW, OverlayChatWindow.DefaultH);
+            w.SetChips(filter, checks);
+            return w;
+        }
+
+        private static void TheFiltersAreInTheOverlay()
+        {
+            OverlayChatWindow w = Chipped(FeedFilter.AllOn(), StripChecks.Default);
+            try
+            {
+                string[] want = { OverlayChip.Mine, OverlayChip.Out, OverlayChip.In,
+                                  OverlayChip.Others, OverlayChip.AllOn, OverlayChip.AllOff,
+                                  OverlayChip.Gear };
+                foreach (string key in want)
+                    TestKit.Ok(w.ChipOf(key).Key == key, "the overlay itself has a chip for " + key);
+                TestKit.Ok(w.ChipOf(OverlayChip.Mine).On, "everything on: the chip is lit");
+                TestKit.Eq(w.ChipOf(OverlayChip.Others).Text, "трейд",
+                    "and the chip for everybody else says which channel they are from");
+
+                // Off, and with the global picked: the same chip says so.
+                w.SetChips(FeedFilter.AllOff(FeedChannel.Global), StripChecks.Default);
+                TestKit.Ok(!w.ChipOf(OverlayChip.Mine).On, "everything off: the chip is not lit");
+                TestKit.Eq(w.ChipOf(OverlayChip.Others).Text, "глобал", "and it now says глобал");
+
+                // A tap on the chip, at the pixel it is painted at, is what the host hears about.
+                string got = null;
+                w.ChipClicked = delegate(string key) { got = key; };
+                Point at = Middle(w.ChipOf(OverlayChip.AllOff));
+                string hit;
+                TestKit.Ok(w.HitsChip(at, out hit), "the chip's own pixels are a click zone");
+                TestKit.Eq(hit, OverlayChip.AllOff, "and the zone is that chip's");
+                TestKit.Ok(w.Interactive(at), "the window handles the click itself, it is not a drag");
+                Call(w, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, at.X, at.Y, 0));
+                TestKit.Eq(got, OverlayChip.AllOff, "and the tap reaches the host");
+            }
+            finally { w.Dispose(); }
+        }
+
+        private static void TheGearFoldsOutTheTicks()
+        {
+            OverlayChatWindow w = Chipped(FeedFilter.AllOn(), StripChecks.Default);
+            try
+            {
+                TestKit.Ok(!w.ChecksOpen, "the ticks start folded away");
+                TestKit.Ok(w.ChipOf(OverlayChip.StripKey(OverlayModel.KeyQueue)).Key == null,
+                    "so there is no tick chip yet");
+
+                w.ToggleChecks();
+                TestKit.Ok(w.ChecksOpen, "the gear unfolds them");
+                for (int i = 0; i < OverlayModel.StripOrder.Count; i++)
+                {
+                    string key = OverlayModel.StripOrder[i];
+                    OverlayChip chip = w.ChipOf(OverlayChip.StripKey(key));
+                    TestKit.Ok(chip.Key != null, "every strip item has a tick of its own: " + key);
+                    TestKit.Eq(chip.On, StripChecks.Default.Has(key),
+                        "and it is lit exactly when that item is on: " + key);
+                }
+                TestKit.Eq(OverlayModel.StripOrder.Count, 11, "all eleven of them");
+
+                string got = null;
+                w.ChipClicked = delegate(string key) { got = key; };
+                Point at = Middle(w.ChipOf(OverlayChip.StripKey(OverlayModel.KeyQueue)));
+                Call(w, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, at.X, at.Y, 0));
+                TestKit.Eq(got, OverlayChip.StripKey(OverlayModel.KeyQueue),
+                    "and a tap on очередь names that item");
+                TestKit.Eq(OverlayChip.StripOf(got), OverlayModel.KeyQueue,
+                    "which the owner reads back as the strip's own key");
+            }
+            finally { w.Dispose(); }
+        }
+
+        private static void AChipReachesTheOwner()
+        {
+            ChatFeed feed = new ChatFeed(10, null);
+            OverlayState state;
+            OverlayHost host = Host(feed, null, out state);
+            try
+            {
+                var told = new List<string>();
+                host.Chip = delegate(string key) { told.Add(key); };
+                host.Show(OverlayChatWindow.Default());
+
+                host.ChipAction(OverlayChip.Mine);
+                TestKit.Eq(told.Count, 1, "a filter chip goes out to the one place a filter changes");
+                TestKit.Eq(told[0], OverlayChip.Mine, "and it is the chip he tapped");
+
+                // The gear is the window's own business: nothing is saved, nothing changes value.
+                TestKit.Ok(!host.Window.ChecksOpen, "the ticks are folded to start with");
+                host.ChipAction(OverlayChip.Gear);
+                TestKit.Ok(host.Window.ChecksOpen, "the gear unfolds them");
+                TestKit.Eq(told.Count, 1, "and asks nobody to change a value");
+            }
+            finally { host.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ the writer's hold (G4)
+
+        private static void TheFieldHoldsTheWriter()
+        {
+            ChatFeed feed = new ChatFeed(10, null);
+            FeedLine line = feed.Add(DateTime.Now, FeedChannel.WhisperIn, Buyer, "", "wtb carry", false);
+            OverlayState state;
+            OverlayHost host = Host(feed, null, out state);
+            Action<Form> was = OverlayReplyBox.Shower;
+            OverlayReplyBox.Shower = HandleOnly;
+            try
+            {
+                var holds = new List<string>();
+                int released = 0;
+                host.HoldTyping = delegate(string why) { holds.Add(why); };
+                host.ReleaseTyping = delegate { released++; };
+                host.Did = delegate(string who, string what, string text) { return "ответ отправлен"; };
+                host.Show(OverlayChatWindow.Default());
+                host.Reload();
+
+                host.RowAction(line.Id, "reply");
+                TestKit.Eq(holds.Count, 1, "the field opening holds the writer");
+                TestKit.Ok(host.TypingHeld, "and the hold is outstanding while it is open");
+                TestKit.Eq(released, 0, "nothing is given back while he is still typing");
+
+                // Escape, a click back into the game, Enter - all one path: the field is gone.
+                object box = F(host, "reply");
+                TestKit.Ok(box != null, "the field is the one thing that holds it");
+                Call(box, "Finish", false);
+                TestKit.Eq(released, 1, "the field closing gives the writer back");
+                TestKit.Ok(!host.TypingHeld, "exactly once, and nothing is left held");
+
+                // A second close must not release a hold nobody is holding.
+                Call(box, "Finish", false);
+                TestKit.Eq(released, 1, "a second close releases nothing");
+            }
+            finally { OverlayReplyBox.Shower = was; host.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ the strip's own data (§8)
+
+        private static void TheLedgerFeedsTheStrip()
+        {
+            DateTime at = new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc);
+            Ledger led = Ledger.Begin(null, at);
+            led = led.WithInvite("Testy_One", 4, JoinWay.Engine, at);
+            led = led.WithInvite("Testy_Two", 4, JoinWay.Engine, at);
+            led = led.WithInvite("Testy_Three", 4, JoinWay.Engine, at);
+            led = led.WithJoined("Testy_One", at);
+            led = led.WithJoined("Testy_Two", at);
+            led = led.WithLeft("Testy_Two", at);
+
+            StripFacts f = MainForm.LedgerFacts(new StripFacts(), led);
+            TestKit.Eq(f.Invited, 3, "three were invited, so позвано is three");
+            TestKit.Eq(f.Arrived, 2, "two were seen, so зашло is two - a man who left still arrived");
+
+            StripFacts none = MainForm.LedgerFacts(new StripFacts(), null);
+            TestKit.Eq(none.Invited, 0, "no round, no numbers");
+
+            // And the item the owner actually reads is built from them.
+            StripChecks all = StripChecks.AllOff.WithInvited(true);
+            List<StripItem> items = OverlayModel.Items(f, all);
+            TestKit.Eq(items.Count, 1, "the tick draws exactly its own item");
+            TestKit.Eq(items[0].Text, "позвано 3 зашло 2", "and it says what the ledger counted");
+        }
+
+        private static void TheTallyCountsTheDay()
+        {
+            DateTime utc = new DateTime(2026, 12, 23, 18, 0, 0, DateTimeKind.Utc);
+            OverlayTally t = OverlayTally.Empty;
+            StripFacts blank = t.Into(new StripFacts(), utc);
+            TestKit.Eq(blank.TodayGroups, 0, "nothing has happened yet");
+            TestKit.Ok(!blank.HasLastEvent, "and there is no last event to show");
+
+            t = t.WithInvite(utc).WithInvite(utc).WithInvite(utc);
+            t = t.WithGroup(100.0, utc).WithGroup(200.0, utc);
+            t = t.WithEvent("Testy_One", true, utc.AddMinutes(-3));
+            StripFacts f = t.Into(new StripFacts(), utc);
+            TestKit.Eq(f.TodayInvites, 3, "three invites today");
+            TestKit.Eq(f.TodayGroups, 2, "two groups filled");
+            TestKit.Ok(f.HasTodayAvg, "and they were both timed");
+            TestKit.Eq((int)f.TodayAvg.TotalSeconds, 150, "so the average is their mean");
+            TestKit.Ok(f.HasLastEvent, "the last join is known");
+            TestKit.Eq(f.LastEventName, "Testy_One", "whose it was");
+            TestKit.Ok(f.LastEventJoined, "that he walked IN");
+            TestKit.Eq((int)f.LastEventAgo.TotalMinutes, 3, "and how long ago");
+
+            // Midnight: сегодня means today. The last event is not a count and stays.
+            StripFacts next = t.Into(new StripFacts(), utc.AddDays(1));
+            TestKit.Eq(next.TodayInvites, 0, "a new day starts the counts again");
+            TestKit.Eq(next.TodayGroups, 0, "both of them");
+            TestKit.Ok(next.HasLastEvent, "and still remembers who last walked in");
+
+            // What he reads on the strip.
+            List<StripItem> items = OverlayModel.Items(f, StripChecks.AllOff.WithToday(true)
+                                                            .WithLastEvent(true));
+            TestKit.Eq(items.Count, 2, "both ticks draw their own item");
+            TestKit.Eq(items[0].Text, "сегодня: групп собрано 2 ср. 150 с приглашений отправлено 3",
+                "the day's line reads as the daily summary does");
+            TestKit.Eq(items[1].Text, "зашёл Testy_One 3 мин назад", "and the last event names him");
         }
 
         // ------------------------------------------------------------------ the player list
@@ -221,7 +439,7 @@ namespace PoeChatMacro
                 TestKit.Eq(w.BlockScreen, Rectangle.Empty, "so the window claims no second place");
                 TestKit.Eq(w.Bounds, feedAt, "and is the feed's rectangle alone");
                 TestKit.Eq(w.Region, null, "with no region");
-                TestKit.Eq(w.StripHeight, (1 + w.Pay.Lines.Count) * Kit.LineH,
+                TestKit.Eq(w.StripHeight, (1 + w.Pay.Lines.Count + w.ChipRows) * Kit.LineH,
                     "the notice is pinned over the strip, where he cannot miss it");
             }
             finally { host.Dispose(); OverlayHost.ScreenNow = was; }
@@ -638,10 +856,13 @@ namespace PoeChatMacro
 
                 feed.Decide(dm.Id, ChatLabel.Buy, "", true, false, "invite 3/5", 0);
                 List<string> lines = TextLines(w);
-                TestKit.Ok(lines.Contains("Verdict: BUY gw приглашён 3/5"),
-                    "and the verdict follows it as a grey line of its own");
-                TestKit.Ok(!lines.Contains("Question: BUY gw приглашён 3/5"),
-                    "an answered dm gets no buttons");
+                // Since Ф3 the buttons belong on EVERY whisper to me, answered or not (§1 п.3: his
+                // own click must always be one click away), so the verdict of a dm to me is drawn
+                // as the line that CARRIES them - which is what OverlayChatWindow.Relayout does.
+                TestKit.Ok(lines.Contains("Question: BUY gw приглашён 3/5"),
+                    "and the verdict follows it on the line that carries the buttons");
+                TestKit.Ok(!lines.Contains("Verdict: BUY gw приглашён 3/5"),
+                    "a whisper to me is never left without them");
 
                 // The filter decides what is shown, and nothing else.
                 TestKit.Eq(OverlayModel.Shows(FeedFilter.AllOff(), dm, Seller), false,
@@ -752,7 +973,9 @@ namespace PoeChatMacro
                 w.ClientSize = new Size(OverlayChatWindow.DefaultW, OverlayChatWindow.DefaultH);
 
                 TestKit.Eq(w.StripLineCount, 1, "one pinned line to start with");
-                TestKit.Eq(w.StripHeight, Kit.LineH, "as tall as one line of a list");
+                TestKit.Ok(w.ChipRows >= 1, "and the filter chips are pinned with it");
+                TestKit.Eq(w.StripHeight, Kit.LineH * (1 + w.ChipRows),
+                    "as tall as the strip's line and the chips' own rows");
                 TestKit.Eq(w.ViewTop, w.StripHeight, "and the feed starts under it");
 
                 var many = new List<RowView>();
@@ -800,7 +1023,8 @@ namespace PoeChatMacro
                 finally { bottom.Dispose(); top.Dispose(); }
 
                 TestKit.Eq(w.StripLineCount, 1, "scrolling to the top does not double the strip");
-                TestKit.Eq(w.ViewTop, Kit.LineH, "the header keeps its line");
+                TestKit.Eq(w.ViewTop, Kit.LineH * (1 + w.ChipRows),
+                    "the header keeps its line, and the chips keep theirs");
             }
             finally { host.Dispose(); }
         }

@@ -60,6 +60,46 @@ namespace PoeChatMacro
         public string Who;              // Question: the nick the buttons act on
     }
 
+    /// <summary>One tappable chip in the overlay's own header: the four feed filters, the two bulk
+    /// buttons, the gear, and - unfolded - one per strip item. The key is the whole vocabulary the
+    /// host knows; the text and the lit state are what the window paints. Box is filled in by the
+    /// layout, in client pixels, and is what the hit test reads, so paint and click cannot
+    /// disagree.</summary>
+    internal struct OverlayChip
+    {
+        public string Key;
+        public string Text;
+        public bool On;
+        public Rectangle Box;
+
+        public OverlayChip(string key, string text, bool on)
+        {
+            Key = key;
+            Text = text ?? "";
+            On = on;
+            Box = Rectangle.Empty;
+        }
+
+        // The keys. "f." is a filter, "s." + a strip key is one of the eleven ticks.
+        public const string Mine = "f.mine";
+        public const string Out = "f.out";
+        public const string In = "f.in";
+        public const string Others = "f.others";
+        public const string AllOn = "f.allon";
+        public const string AllOff = "f.alloff";
+        public const string Gear = "gear";
+        public const string StripPrefix = "s.";
+
+        public static string StripKey(string key) { return StripPrefix + key; }
+
+        /// <summary>The strip item a key names, or null when the key is not a tick's.</summary>
+        public static string StripOf(string key)
+        {
+            if (key == null || !key.StartsWith(StripPrefix, StringComparison.Ordinal)) return null;
+            return key.Substring(StripPrefix.Length);
+        }
+    }
+
     /// <summary>What a painted row needs that RowView does not carry: which feed line it is, whose
     /// it is, and whether it is a whisper TO ME - the only kind of row that gets buttons (§1 п.3).
     /// </summary>
@@ -146,6 +186,56 @@ namespace PoeChatMacro
         /// host does the deed; the window only says which row and which glyph.</summary>
         public Action<long, string> Clicked;
 
+        // ---- the chips: the filters and the strip's own tick boxes, IN the overlay (O6, §8) ----
+        //
+        // The four filter boxes and the eleven strip items used to live only on the main window's
+        // Widgets page, so turning the global off meant leaving the game. They are chips in the
+        // pinned header now: one tap each, no window to find. The window owns no state of its own -
+        // it paints what SetChips was handed and reports the key that was tapped; MainForm is still
+        // the one place a filter or a tick changes, and the one place that saves.
+        private readonly List<OverlayChip> chips = new List<OverlayChip>();
+        private int chipRows;                 // how many painted rows the chips took
+        private FeedFilter chipFilter = FeedFilter.AllOn();
+        private StripChecks chipChecks = StripChecks.Default;
+        private bool checksOpen;              // the gear: the eleven strip ticks are shown
+
+        /// <summary>A chip was tapped: its key, one of OverlayChip.Keys. The host turns it into a
+        /// filter, a tick or the gear; the window decides nothing.</summary>
+        public Action<string> ChipClicked;
+
+        /// <summary>Are the eleven strip ticks unfolded under the filter chips?</summary>
+        public bool ChecksOpen { get { return checksOpen; } }
+
+        public void ToggleChecks()
+        {
+            checksOpen = !checksOpen;
+            Relayout();
+        }
+
+        /// <summary>What the chips SHOW: the filter the feed is drawn with and the ticks the strip is
+        /// built from. Called every refresh, so a change made anywhere (the Widgets page, a profile
+        /// load) is on the chips at once.</summary>
+        public void SetChips(FeedFilter filter, StripChecks checks)
+        {
+            chipFilter = filter ?? FeedFilter.AllOn();
+            chipChecks = checks ?? StripChecks.Default;
+            Relayout();
+        }
+
+        public int ChipCount { get { return chips.Count; } }
+
+        /// <summary>How many painted rows the chips took in the pinned header.</summary>
+        public int ChipRows { get { return chipRows; } }
+
+        public OverlayChip ChipAt(int i) { return chips[i]; }
+
+        /// <summary>The chip with that key, or a chip with a null key when there is none.</summary>
+        public OverlayChip ChipOf(string key)
+        {
+            for (int i = 0; i < chips.Count; i++) if (chips[i].Key == key) return chips[i];
+            return new OverlayChip(null, "", false);
+        }
+
         public OverlayChatWindow()
         {
             DoubleBuffered = true;
@@ -187,7 +277,10 @@ namespace PoeChatMacro
 
         protected override void OnScaleChanged() { Relayout(); }
 
-        public int StripHeight { get { return (noteLines.Count + stripLines.Count) * Kit.LineH; } }
+        public int StripHeight
+        {
+            get { return (noteLines.Count + stripLines.Count + chipRows) * Kit.LineH; }
+        }
 
         // The feed's own window: what is left of the feed's part of the client under the pinned
         // strip. With no player list the feed IS the whole client, which is what it always was.
@@ -350,6 +443,8 @@ namespace PoeChatMacro
             foreach (List<StripItem> one in OverlayModel.Wrap(strip, Measure, w, Kit.Gap12))
                 stripLines.Add(new OverlayLine { Kind = OverlayLineKind.Strip, Items = one });
 
+            LayoutChips();
+
             for (int r = 0; r < rows.Count; r++)
             {
                 RowView row = rows[r];
@@ -405,6 +500,109 @@ namespace PoeChatMacro
             if (follow) scroll = MaxScroll;
             else if (scroll > MaxScroll) scroll = MaxScroll;
             Invalidate();
+        }
+
+        // ---- the chips' own layout ---------------------------------------------------------
+        //
+        // One row of filter chips, always; under it, when the gear is open, the eleven strip ticks.
+        // They are laid out as painted rows of the pinned header, so they never scroll away and the
+        // feed's own window starts under them (ViewTop reads StripHeight, which counts chipRows).
+
+        /// <summary>The strip items in the strip's own order, in his words. The chip for an item the
+        /// strip cannot draw yet (Handover: its wording is not agreed) is still shown, because its
+        /// tick is his to set - the strip simply draws nothing for it.</summary>
+        internal static string StripChipText(string key)
+        {
+            switch (key)
+            {
+                case OverlayModel.KeyParty: return "пати";
+                case OverlayModel.KeyRound: return "время";
+                case OverlayModel.KeyInvited: return "позвано";
+                case OverlayModel.KeyQueue: return "очередь";
+                case OverlayModel.KeyToAnswer: return "вопросы";
+                case OverlayModel.KeySpam: return "спам";
+                case OverlayModel.KeyWhispers: return "dm";
+                case OverlayModel.KeyGateway: return "шлюз";
+                case OverlayModel.KeyToday: return "сегодня";
+                case OverlayModel.KeyLastEvent: return "событие";
+                case OverlayModel.KeyHandover: return "передача";
+                default: return key ?? "";
+            }
+        }
+
+        internal static int ChipW(string text)
+        {
+            return Kit.TextW(text ?? "", Theme.FontSmall) + 14;
+        }
+
+        private void LayoutChips()
+        {
+            chips.Clear();
+            chipRows = 0;
+
+            var want = new List<OverlayChip>();
+            want.Add(new OverlayChip(OverlayChip.Mine, "мои", chipFilter.Mine));
+            want.Add(new OverlayChip(OverlayChip.Out, "@исх", chipFilter.WhispersOut));
+            want.Add(new OverlayChip(OverlayChip.In, "@вх", chipFilter.WhispersIn));
+            want.Add(new OverlayChip(OverlayChip.Others,
+                chipFilter.OthersChannel == FeedChannel.Global ? "глобал" : "трейд",
+                chipFilter.Others));
+            want.Add(new OverlayChip(OverlayChip.AllOn, "всё вкл", false));
+            want.Add(new OverlayChip(OverlayChip.AllOff, "всё выкл", false));
+            want.Add(new OverlayChip(OverlayChip.Gear, checksOpen ? "строка ▴" : "строка ▾", checksOpen));
+            if (checksOpen)
+                for (int i = 0; i < OverlayModel.StripOrder.Count; i++)
+                {
+                    string key = OverlayModel.StripOrder[i];
+                    want.Add(new OverlayChip(OverlayChip.StripKey(key), StripChipText(key),
+                                             chipChecks.Has(key)));
+                }
+
+            int rowTop = (noteLines.Count + stripLines.Count) * Kit.LineH;
+            int right = Math.Max(feedBox.X + Pad + 40, feedBox.Right - Pad - BarW);
+            int x = feedBox.X + Pad;
+            int row = 0;
+            for (int i = 0; i < want.Count; i++)
+            {
+                OverlayChip chip = want[i];
+                int w = ChipW(chip.Text);
+                if (x > feedBox.X + Pad && x + w > right) { row++; x = feedBox.X + Pad; }
+                int y = feedBox.Y + rowTop + row * Kit.LineH;
+                chip.Box = new Rectangle(x, y + 1, w, Kit.LineH - 2);
+                chips.Add(chip);
+                x += w + Kit.Gap4;
+            }
+            chipRows = chips.Count == 0 ? 0 : row + 1;
+        }
+
+        /// <summary>The chip under the cursor, if any. The click zone is ClickH tall, like every
+        /// other button in this window (FRONTEND rule 11).</summary>
+        internal bool HitsChip(Point p, out string key)
+        {
+            key = null;
+            for (int i = 0; i < chips.Count; i++)
+            {
+                Rectangle box = chips[i].Box;
+                int top = box.Top + (box.Height - ClickH) / 2;
+                Rectangle zone = Rectangle.FromLTRB(box.Left, Math.Min(top, box.Top),
+                                                    box.Right, Math.Max(top + ClickH, box.Bottom));
+                if (!zone.Contains(p)) continue;
+                key = chips[i].Key;
+                return true;
+            }
+            return false;
+        }
+
+        private void PaintChips(Graphics g)
+        {
+            for (int i = 0; i < chips.Count; i++)
+            {
+                OverlayChip chip = chips[i];
+                if (chip.On) Kit.FillRound(g, chip.Box, Kit.Radius, Theme.P.LineHi);
+                else Kit.StrokeRound(g, chip.Box, Kit.Radius, Theme.P.Line);
+                Kit.DrawAt(g, chip.Text, Theme.FontSmall, chip.On ? Theme.P.Ink : Theme.P.Dim,
+                           chip.Box.Left + 7, Kit.Baseline(chip.Box.Top, chip.Box.Height, Theme.FontSmall));
+            }
         }
 
         public static string Head(RowView row)
@@ -561,7 +759,8 @@ namespace PoeChatMacro
         {
             long id;
             string action;
-            return HitsBar(p) || HitsButton(p, out id, out action)
+            string chip;
+            return HitsBar(p) || HitsButton(p, out id, out action) || HitsChip(p, out chip)
                 || (!blockBox.IsEmpty && blockBox.Contains(p));
         }
 
@@ -592,6 +791,15 @@ namespace PoeChatMacro
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            // The chips sit in the pinned header, above every row: they are tested first because the
+            // header is painted over the feed, so a click there must never reach a row under it.
+            string chipKey;
+            if (HitsChip(e.Location, out chipKey))
+            {
+                Action<string> tapped = ChipClicked;
+                if (tapped != null) tapped(chipKey);
+                return;
+            }
             // A glyph first: it sits inside the list's own box on a narrow window, and a button that
             // dragged the list instead of inviting would be the worst of both.
             long hitId;
@@ -756,7 +964,7 @@ namespace PoeChatMacro
         // is pinned above the strip - it is the one thing he must read before he trusts the rest.
         private void PaintHeader(Graphics g)
         {
-            if (stripLines.Count == 0 && noteLines.Count == 0) return;
+            if (stripLines.Count == 0 && noteLines.Count == 0 && chips.Count == 0) return;
             int x = feedBox.X, w = feedBox.Width;
             int h = StripHeight;
             Kit.FillRect(g, x, feedBox.Y, w, h, Theme.P.Well);
@@ -772,6 +980,7 @@ namespace PoeChatMacro
                 int y = feedBox.Y + row * Kit.LineH;
                 PaintStrip(g, stripLines[i], Kit.Baseline(y, Kit.LineH, Theme.FontBody));
             }
+            PaintChips(g);
             Kit.FillRect(g, x, feedBox.Y + h - 1, w, 1, Theme.P.Line);
         }
 
@@ -875,9 +1084,15 @@ namespace PoeChatMacro
         private readonly Action<string> send;
         private bool done;
 
-        private OverlayReplyBox(Point at, string nick, string prefill, Action<string> send)
+        // The field is gone: by Enter, by Escape, or because he clicked back into the game. Always
+        // exactly once, and that is what releases the sender's hold - a hold nothing released would
+        // be a bot that never spams again (G4).
+        private readonly Action gone;
+
+        private OverlayReplyBox(Point at, string nick, string prefill, Action<string> send, Action gone)
         {
             this.send = send;
+            this.gone = gone;
             giveBackTo = GetForegroundWindow();
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -901,7 +1116,14 @@ namespace PoeChatMacro
         /// <summary>Opens the field at a point on the screen. Null reply = he closed it.</summary>
         public static OverlayReplyBox Open(Point at, string nick, string prefill, Action<string> send)
         {
-            OverlayReplyBox box = new OverlayReplyBox(at, nick, prefill, send);
+            return Open(at, nick, prefill, send, null);
+        }
+
+        /// <summary>The same, and who to tell when the field is gone whatever closed it.</summary>
+        public static OverlayReplyBox Open(Point at, string nick, string prefill, Action<string> send,
+                                           Action gone)
+        {
+            OverlayReplyBox box = new OverlayReplyBox(at, nick, prefill, send, gone);
             Shower(box);
             box.Focus();
             box.input.Focus();
@@ -934,7 +1156,11 @@ namespace PoeChatMacro
             // "is the game in front" gate is already true by the time it looks.
             if (giveBackTo != IntPtr.Zero) SetForegroundWindow(giveBackTo);
             if (ok && tell != null && text.Length > 0) tell(text);
+            // The hold is released LAST: the line he just confirmed is in the inbox by now, so the
+            // sender wakes to a queue that already has his answer in front of the next advert.
+            Action after = gone;
             try { Close(); } catch (ObjectDisposedException) { }
+            if (after != null) after();
         }
     }
 
@@ -1025,6 +1251,7 @@ namespace PoeChatMacro
             // to stay beside their members, which is the whole point of anchoring them.
             window.BlockDragged = delegate(int dx, int dy) { DragBlock(dx, dy); };
             window.Clicked = delegate(long id, string what) { RowAction(id, what); };
+            window.ChipClicked = delegate(string key) { ChipAction(key); };
             window.BlockDropped = delegate
             {
                 Action<Point> saved = PayOffsetChanged;
@@ -1047,6 +1274,8 @@ namespace PoeChatMacro
                 try { reply.Close(); } catch (ObjectDisposedException) { }
                 reply = null;
             }
+            // The overlay going away is the last moment anybody could give the writer back.
+            ReleaseTheWriter();
             bounds = w.FeedScreen;
             feed.Changed -= onChanged;
             OverlayShield live = Shield;
@@ -1065,6 +1294,9 @@ namespace PoeChatMacro
             OverlayState s = read();
             lastPay = s.Pay;
             window.SetStrip(OverlayModel.Items(s.Facts, s.Checks ?? StripChecks.Default));
+            // The chips are a VIEW of the same two values the strip and the feed are built from, so
+            // a tick changed anywhere - here, the Widgets page, a profile load - shows on them.
+            window.SetChips(s.Filter, s.Checks);
             window.SetPay(BuildPay(s.Pay, DateTime.UtcNow));
             OverlayShield live = Shield;
             if (live != null && window.IsHandleCreated) live.Update(window.Handle, window.Bounds);
@@ -1175,6 +1407,64 @@ namespace PoeChatMacro
 
         private OverlayReplyBox reply;
 
+        /// <summary>While his field is open the writer must not type over him (G4, §3 priority 1):
+        /// the host holds the ONE sender's gate for exactly as long as the field is on the screen.
+        /// Two seams, because the sender itself belongs to MainForm.</summary>
+        public Action<string> HoldTyping;
+        public Action ReleaseTyping;
+
+        private bool typingHeld;
+
+        private void HoldTheWriter(string why)
+        {
+            if (typingHeld) return;
+            Action<string> ask = HoldTyping;
+            if (ask == null) return;
+            try { ask(why); typingHeld = true; }
+            catch (Exception ex) { Say("overlay hold: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+
+        private void ReleaseTheWriter()
+        {
+            if (!typingHeld) return;
+            typingHeld = false;                 // before the call: a throw must not leave it stuck
+            Action give = ReleaseTyping;
+            if (give == null) return;
+            try { give(); }
+            catch (Exception ex) { Say("overlay release: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+
+        /// <summary>Is the sender's gate held by the open reply field right now?</summary>
+        internal bool TypingHeld { get { return typingHeld; } }
+
+        // ---- the chips (O6, §8) ----------------------------------------------------------------
+        //
+        // The gear is the window's own business - it only folds the ticks out. Every other chip is a
+        // value MainForm owns and saves, so it goes straight out to it and comes back on the next
+        // refresh; the host keeps no copy that could disagree.
+
+        /// <summary>A chip was tapped: its key. MainForm sets this; null is a suite with no form.</summary>
+        public Action<string> Chip;
+
+        internal void ChipAction(string key)
+        {
+            if (window == null || string.IsNullOrEmpty(key)) return;
+            if (key == OverlayChip.Gear) { window.ToggleChecks(); return; }
+            Action<string> ask = Chip;
+            if (ask != null)
+            {
+                try { ask(key); }
+                catch (Exception ex)
+                {
+                    Say("overlay chip: " + ex.GetType().Name + ": " + ex.Message);
+                    return;
+                }
+            }
+            // The filter decides which lines are in the feed at all, so the rows are rebuilt too.
+            Reload();
+            Refresh();
+        }
+
         /// <summary>A click on one row's glyph. The contract the form routes through.</summary>
         public void RowAction(long lineId, string action)
         {
@@ -1192,8 +1482,21 @@ namespace PoeChatMacro
             string name = line.Name;
             string what = action;
             Point at = CursorNow();
-            reply = OverlayReplyBox.Open(new Point(at.X, at.Y + Kit.LineH), name, prefill,
-                delegate(string text) { Note(id, Tell(name, what, text)); });
+            // The hold goes BEFORE the field exists: between the two the sender could start a line,
+            // and the whole point is that his answer is not cut in half by an advert.
+            HoldTheWriter("overlay reply");
+            try
+            {
+                reply = OverlayReplyBox.Open(new Point(at.X, at.Y + Kit.LineH), name, prefill,
+                    delegate(string text) { Note(id, Tell(name, what, text)); },
+                    delegate { reply = null; ReleaseTheWriter(); });
+            }
+            catch (Exception ex)
+            {
+                // No field on the screen means nothing will ever close it: give the writer back.
+                ReleaseTheWriter();
+                Say("overlay reply: " + ex.GetType().Name + ": " + ex.Message);
+            }
         }
 
         private string Suggested(FeedLine line)
@@ -1254,6 +1557,93 @@ namespace PoeChatMacro
         }
     }
 
+    /// <summary>The two strip items nothing was counting: «сегодня» and «последнее событие» (§8 пп.
+    /// 9, 10). Both are a day's worth of small facts, so they live in one value and not in five
+    /// fields on the form: invites sent, groups filled and how fast, and the last join or leave the
+    /// program saw. Immutable, like the ledger - every change returns a new tally - and it rolls
+    /// over by itself at midnight, because «сегодня» means today and not since-the-program-started.
+    /// </summary>
+    internal sealed class OverlayTally
+    {
+        private readonly DateTime day;          // local date the counts belong to
+        private readonly int groups, invites;
+        private readonly double fillSum;        // seconds, summed over the groups counted
+        private readonly int fillCount;
+        private readonly string lastName;
+        private readonly bool lastJoined, hasLast;
+        private readonly DateTime lastAt;       // UTC
+
+        public static readonly OverlayTally Empty = new OverlayTally(DateTime.MinValue, 0, 0, 0.0, 0,
+                                                                     null, false, false, DateTime.MinValue);
+
+        private OverlayTally(DateTime day, int groups, int invites, double fillSum, int fillCount,
+                             string lastName, bool lastJoined, bool hasLast, DateTime lastAt)
+        {
+            this.day = day; this.groups = groups; this.invites = invites;
+            this.fillSum = fillSum; this.fillCount = fillCount;
+            this.lastName = lastName; this.lastJoined = lastJoined;
+            this.hasLast = hasLast; this.lastAt = lastAt;
+        }
+
+        public int Groups { get { return groups; } }
+        public int Invites { get { return invites; } }
+
+        // A new local day starts the counts again; the last event is kept, because "who walked in"
+        // does not stop being true at midnight.
+        private OverlayTally OnDay(DateTime now)
+        {
+            DateTime today = now.ToLocalTime().Date;
+            if (day == today) return this;
+            return new OverlayTally(today, 0, 0, 0.0, 0, lastName, lastJoined, hasLast, lastAt);
+        }
+
+        public OverlayTally WithInvite(DateTime now)
+        {
+            OverlayTally t = OnDay(now);
+            return new OverlayTally(t.day, t.groups, t.invites + 1, t.fillSum, t.fillCount,
+                                    t.lastName, t.lastJoined, t.hasLast, t.lastAt);
+        }
+
+        /// <summary>A party filled, in that many seconds. A negative time is a fill the engine could
+        /// not time: the group still counts, the average does not.</summary>
+        public OverlayTally WithGroup(double seconds, DateTime now)
+        {
+            OverlayTally t = OnDay(now);
+            bool timed = seconds >= 0.0;
+            return new OverlayTally(t.day, t.groups + 1, t.invites,
+                                    t.fillSum + (timed ? seconds : 0.0), t.fillCount + (timed ? 1 : 0),
+                                    t.lastName, t.lastJoined, t.hasLast, t.lastAt);
+        }
+
+        /// <summary>Somebody joined or left, at that UTC moment.</summary>
+        public OverlayTally WithEvent(string name, bool joined, DateTime utc)
+        {
+            OverlayTally t = OnDay(utc);
+            return new OverlayTally(t.day, t.groups, t.invites, t.fillSum, t.fillCount,
+                                    name ?? "", joined, true, utc);
+        }
+
+        /// <summary>The four strip fields these facts are for. The clock is passed in, so a suite
+        /// proves "3 минуты назад" without waiting three minutes.</summary>
+        public StripFacts Into(StripFacts f, DateTime utc)
+        {
+            OverlayTally t = OnDay(utc);
+            f.TodayGroups = t.groups;
+            f.TodayInvites = t.invites;
+            f.HasTodayAvg = t.fillCount > 0;
+            if (f.HasTodayAvg) f.TodayAvg = TimeSpan.FromSeconds(t.fillSum / t.fillCount);
+            f.HasLastEvent = t.hasLast;
+            if (t.hasLast)
+            {
+                f.LastEventName = t.lastName;
+                f.LastEventJoined = t.lastJoined;
+                TimeSpan ago = utc - t.lastAt;
+                f.LastEventAgo = ago < TimeSpan.Zero ? TimeSpan.Zero : ago;
+            }
+            return f;
+        }
+    }
+
     internal sealed partial class MainForm : Form
     {
         // The owner's switch, and where he last put the window. Off on an old profile: a window that
@@ -1265,6 +1655,85 @@ namespace PoeChatMacro
         private ShadCheck chkOverlay;
         // How far he has dragged the player list from its anchor beside the game's party panel.
         private Point payOffset;
+
+        // ---- the eleven strip ticks (§8, O19/O22: «ок давай все 10 галочками») ------------------
+        //
+        // Which of the strip's items he wants on it. This was StripChecks.Default, hard-coded in
+        // ReadOverlay, so nine of the eleven items existed in the model and could not be switched on
+        // anywhere in the program. The chips in the overlay's own header set it; the profile keeps
+        // it as a comma list of the keys that are ON (StripChecksCsv), which is a format an older
+        // profile cannot half-understand: no key, no tick.
+        private StripChecks stripChecks = StripChecks.Default;
+
+        internal StripChecks StripChecksNow { get { return stripChecks; } }
+
+        internal void SetStripChecks(StripChecks next)
+        {
+            stripChecks = next ?? StripChecks.Default;
+            RefreshOverlay();
+        }
+
+        /// <summary>The ticks as the profile keeps them: the keys that are ON, comma separated. An
+        /// empty or missing value is the old default (пати + время), never a blank strip - a profile
+        /// written before this existed must not come back with nothing on it.</summary>
+        internal string StripChecksCsv
+        {
+            get
+            {
+                var on = new List<string>();
+                for (int i = 0; i < OverlayModel.StripOrder.Count; i++)
+                {
+                    string key = OverlayModel.StripOrder[i];
+                    if (stripChecks.Has(key)) on.Add(key);
+                }
+                return string.Join(",", on.ToArray());
+            }
+            set
+            {
+                if (string.IsNullOrEmpty(value)) { stripChecks = StripChecks.Default; return; }
+                StripChecks next = StripChecks.AllOff;
+                foreach (string raw in value.Split(','))
+                {
+                    string key = raw.Trim();
+                    if (key.Length == 0) continue;
+                    if (OverlayModel.StripOrder.IndexOf(key) < 0) continue;   // an unknown key is ignored
+                    next = next.With(key, true);
+                }
+                stripChecks = next;
+                RefreshOverlay();
+            }
+        }
+
+        // ---- what a chip in the overlay's header does (O6, §8) ---------------------------------
+        //
+        // The ONE place a chip turns into a value. Each one sets exactly what the main window's own
+        // box sets - SetFilter / SetStripChecks - puts the page's controls back in step (ShowFilter,
+        // so the Widgets page never disagrees with the chips) and SAVES, because a tick he set over
+        // the game and lost on the next launch is the same bug as a tick he could not set at all.
+        private void OverlayChipTapped(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            FeedFilter f = FeedFilterNow ?? FeedFilter.AllOn();
+            string strip = OverlayChip.StripOf(key);
+            if (strip != null)
+            {
+                SetStripChecks(stripChecks.With(strip, !stripChecks.Has(strip)));
+                SaveQuietly();
+                return;
+            }
+            switch (key)
+            {
+                case OverlayChip.Mine: SetFilter(f.WithMine(!f.Mine)); break;
+                case OverlayChip.Out: SetFilter(f.WithWhispersOut(!f.WhispersOut)); break;
+                case OverlayChip.In: SetFilter(f.WithWhispersIn(!f.WhispersIn)); break;
+                case OverlayChip.Others: SetFilter(f.WithOthers(!f.Others)); break;
+                case OverlayChip.AllOn: SetFilter(FeedFilter.AllOn(f.OthersChannel)); break;
+                case OverlayChip.AllOff: SetFilter(FeedFilter.AllOff(f.OthersChannel)); break;
+                default: return;
+            }
+            ShowFilter();
+            SaveQuietly();
+        }
 
         internal bool OverlayOn { get { return overlayOn; } }
         internal OverlayHost Overlay { get { return overlay; } }
@@ -1311,6 +1780,23 @@ namespace PoeChatMacro
                 overlay.Did = OverlayDid;
                 overlay.Suggest = OverlaySuggest;
                 overlay.PayOffsetChanged = delegate(Point at) { payOffset = at; SaveQuietly(); };
+                overlay.Chip = OverlayChipTapped;
+                // While his reply field is open the ONE sender does not type: the hold is the
+                // sender's own, so it is taken and given back here and nowhere else (G4).
+                overlay.HoldTyping = delegate(string why)
+                {
+                    ChatSender s = Sender;
+                    if (s == null) return;
+                    bool quiet = s.HoldTyping(why);
+                    J(Journal.App, "оверлей держит писателя: " + why + (quiet ? "" : " (строка в полёте)"));
+                };
+                overlay.ReleaseTyping = delegate
+                {
+                    ChatSender s = Sender;
+                    if (s == null) return;
+                    s.ReleaseTyping();
+                    J(Journal.App, "оверлей отпустил писателя");
+                };
             }
             overlay.PayOffset = payOffset;
             SetFeedWanted(true);
@@ -1424,6 +1910,10 @@ namespace PoeChatMacro
         private readonly object payLock = new object();
         private Ledger payLedger;
         private RowsReading payOrder;              // the panel's own order, as last read
+        // The day's own counts and the last join or leave - the strip's «сегодня» and «последнее
+        // событие». Under payLock with the ledger, because the same two methods write both.
+        private OverlayTally payTally = OverlayTally.Empty;
+        private bool tallyFilled;                  // this round's fill has already been counted
 
         internal Ledger PayLedgerNow() { lock (payLock) { return payLedger; } }
 
@@ -1457,7 +1947,9 @@ namespace PoeChatMacro
             {
                 // An invite before a Start (the plate flow, or his own) still belongs somewhere.
                 if (payLedger == null) payLedger = Ledger.Begin(null, at);
+                // price, not PayPrice(): a haggler was promised less than the asking price.
                 payLedger = payLedger.WithInvite(name, price, JoinWay.Engine, at);
+                payTally = payTally.WithInvite(at);
             }
         }
 
@@ -1465,6 +1957,9 @@ namespace PoeChatMacro
         {
             lock (payLock)
             {
+                // The strip's «последнее событие» is counted even with no ledger open: a man walking
+                // in before the first invite of a round is still the last thing that happened.
+                payTally = payTally.WithEvent(name, joined, at);
                 if (payLedger == null) return;
                 payLedger = joined ? payLedger.WithJoined(name, at) : payLedger.WithLeft(name, at);
                 // The game has just said who came or went, so the last reading of the panel is out of
@@ -1585,6 +2080,23 @@ namespace PoeChatMacro
             return v;
         }
 
+        /// <summary>«позвано N зашло M» off the round's own ledger (§8 п.3). Invited is every row
+        /// there is - a row exists because an invite was made - and Arrived is every row the game
+        /// has since SEEN: anything past Invited. A man who walked in and left again still arrived,
+        /// which is why LeftArea counts too; the strip says what happened, not what is true now.
+        /// Static and ledger-only, so it is provable without a form.</summary>
+        internal static StripFacts LedgerFacts(StripFacts f, Ledger led)
+        {
+            if (led == null) return f;
+            LedgerRow[] rows = led.Rows();
+            int arrived = 0;
+            for (int i = 0; i < rows.Length; i++)
+                if (rows[i].State != PayState.Invited) arrived++;
+            f.Invited = rows.Length;
+            f.Arrived = arrived;
+            return f;
+        }
+
         private static PayRowView[] PayRowViews(Ledger led)
         {
             if (led == null) return new PayRowView[0];
@@ -1600,7 +2112,9 @@ namespace PoeChatMacro
         private OverlayState ReadOverlay()
         {
             OverlayState s = new OverlayState();
-            s.Checks = StripChecks.Default;
+            // His eleven ticks (the chips in the overlay's header, the profile's StripChecksCsv).
+            // This used to be StripChecks.Default, hard-coded: nine of the items could not be shown.
+            s.Checks = stripChecks ?? StripChecks.Default;
             // His four tick boxes (Page.Widgets.cs), not a fresh AllOn: this is the only place the
             // painter ever learns what he unticked. It used to be hardcoded here, so every box on the
             // Widgets page drew nothing at all. A copy, so the painter cannot write back onto his.
@@ -1609,19 +2123,39 @@ namespace PoeChatMacro
 
             StripFacts f = new StripFacts();
             double elapsed = -1.0;
+            double fill = -1.0;
+            DateTime utc = DateTime.UtcNow;
             lock (engineLock)
             {
                 if (engine != null)
                 {
-                    DateTime now = DateTime.UtcNow;
+                    DateTime now = utc;
                     elapsed = engine.Elapsed(now);
+                    fill = engine.FillSeconds;
                     f.Filled = engine.FillSeconds >= 0;
                     if (f.Filled) f.FilledIn = TimeSpan.FromSeconds(engine.FillSeconds);
                     f.RoundRunning = engine.ClockRunning;
                     f.Slots = engine.Config.Slots;
                     f.OnScreen = engine.ScreenFresh(now) ? engine.Seen : 0;
                     f.PartyFull = engine.PartyFull;
+                    // «очередь»: the engine's own waiting list, which nothing outside it ever read.
+                    f.Queue = engine.Queue.Count;
                 }
+            }
+            // A group is counted on the EDGE: the round's fill time appears once and stays until the
+            // next round, so counting it every half-second tick would make one party into hundreds.
+            if (f.Filled && !tallyFilled)
+            {
+                lock (payLock) { payTally = payTally.WithGroup(fill, utc); }
+                tallyFilled = true;
+            }
+            else if (!f.Filled) tallyFilled = false;
+
+            // «позвано / зашло» off the round's own ledger, and the day's counts.
+            lock (payLock)
+            {
+                f = LedgerFacts(f, payLedger);
+                f = payTally.Into(f, utc);
             }
             if (elapsed >= 0) f.RoundElapsed = TimeSpan.FromSeconds(elapsed);
             f.Questions = questions.Expired(DateTime.MaxValue).Length;
