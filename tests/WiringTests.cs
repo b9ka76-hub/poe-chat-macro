@@ -57,6 +57,7 @@ namespace PoeChatMacro
             InboxBetweenSteps();
             PendingStopWaitsForTheInbox();
             StaleLinesAgeOut();
+            ANewRoundDropsTheOldQueue();
             ClipboardSafety();
             StopKeepsTheWatcherSwitch();
             DecisionColumns();
@@ -1229,6 +1230,68 @@ namespace PoeChatMacro
                 Call(f, "DrainInbox", c);
                 TestKit.Eq(sent.Count, 1, "only the fresh line was typed");
                 TestKit.Eq(sent[0], "/invite Fresh", "and it is the fresh one");
+            }
+            finally
+            {
+                if (f != null) f.Dispose();
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // A round types only what that round decided. The watcher goes on
+        // reading while the cycle is stopped, so an /invite the engine decided
+        // after Stop waits in the queue - and ninety seconds is a long time to
+        // go and press Start. That next round used to type it ahead of its own
+        // first advert, at a buyer who asked a round ago, and uncounted:
+        // NewRound had just put InvitesSent back to 0 and cleared the invited
+        // list, so five more could still go out (a sixth man) and the same
+        // buyer's next '+' invited him twice. Start drops it instead.
+        // ---------------------------------------------------------------
+        private static void ANewRoundDropsTheOldQueue()
+        {
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = false;
+                ((ShadInput)F(f, "inpSteps")).Inner.Text = "/trade {t} ru|0";
+
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+                object c = Call(f, "Snapshot");
+
+                // What a stopped round leaves behind: an invite and an answer.
+                Call(f, "PostChatLine", "/invite Runner2");
+                Call(f, "PostChatLine", "@Runner2 да, с любого уровня");
+                TestKit.Eq(Call(f, "InboxCount"), 2, "the stopped round left two lines behind");
+
+                Call(f, "DropQueuedLines");
+                TestKit.Eq(Call(f, "InboxCount"), 0, "the new round starts with an empty queue");
+                Call(f, "DrainInbox", c);
+                TestKit.Eq(sent.Count, 0, "so there is nothing left to type at anybody");
+
+                // And the queue still works: it was emptied, not shut.
+                Call(f, "PostChatLine", "/invite Buyer_Now");
+                Call(f, "DrainInbox", c);
+                TestKit.Eq(sent.Count, 1, "a line the NEW round decides on is typed");
+                TestKit.Eq(sent[0], "/invite Buyer_Now", "and it is that line");
+
+                // Which round drops it: pressing Start, where the engine's own
+                // bookkeeping is cleared, and before the sender is launched.
+                string src = TestKit.FormSource();
+                if (src == null)
+                {
+                    TestKit.Skip("where StartMacro drops it", "no source tree beside the tests");
+                    return;
+                }
+                string start = CodeOnly(Body(src, "private void StartMacro(") ?? "");
+                int drop = start.IndexOf("DropQueuedLines()");
+                int round = start.IndexOf("NewRound(");
+                int launch = start.IndexOf("LaunchWorker(");
+                TestKit.Ok(drop >= 0, "StartMacro is what drops the old queue");
+                TestKit.Ok(round >= 0 && round < drop, "after the engine's own new round");
+                TestKit.Ok(launch > drop, "and before the sender that would have typed it");
             }
             finally
             {

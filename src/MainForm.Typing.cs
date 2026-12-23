@@ -504,6 +504,36 @@ namespace PoeChatMacro
             lock (inboxLock) { PruneInboxLocked(DateTime.UtcNow); return inbox.Count; }
         }
 
+        // A round types only what that round decided. Whatever the last one
+        // left in the queue goes when Start is pressed, however fresh it is.
+        //
+        // Why, in his own words: never a sixth man, a Stop means stop, never
+        // invite one buyer twice. The watcher keeps reading while the cycle is
+        // stopped (StopAll says why), so an /invite decided after Stop sits in
+        // this queue; nothing types it then, and nothing ages it before
+        // InboxMaxAgeMs. The next Start used to type it ahead of its own first
+        // advert, at a buyer who asked a round ago - and StartMacro's NewRound
+        // had already put InvitesSent back to 0 and cleared the invited list,
+        // so the round did not count that invite (five more could still go out)
+        // and the same buyer's next '+' invited him a second time.
+        //
+        // It is the rule the engine's waiting list already follows
+        // (InviteEngine.DrainInto, deliberately empty): a request from the last
+        // round is a record, not a plan. If he still wants in, he writes again
+        // and is invited like anybody - and the owner is told what was dropped.
+        private void DropQueuedLines()
+        {
+            int dropped;
+            lock (inboxLock)
+            {
+                dropped = inbox.Count;
+                inbox.Clear();
+            }
+            if (dropped <= 0) return;
+            J(Journal.Cycle, "dropped " + dropped + " queued line(s) from the last round");
+            Post(dropped + " queued line(s) from the last round were dropped.");
+        }
+
         // Caller holds inboxLock. Stale lines are dropped from the head; the
         // queue is in arrival order, so the first fresh entry ends the scan.
         private void PruneInboxLocked(DateTime now)
@@ -678,6 +708,9 @@ namespace PoeChatMacro
             stopReason = "";
             lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
             J(Journal.Cycle, "start");
+            // The counter and the invited list have just been cleared, so
+            // anything the last round left in the send queue goes with them.
+            DropQueuedLines();
             string priceSays = PriceWarning(CurrentMessage(), askPriceDiv);
             if (priceSays.Length > 0)
             {
@@ -720,7 +753,9 @@ namespace PoeChatMacro
         // through the send inbox, and the inbox is drained by the cycle worker.
         // With the cycle stopped nothing can be typed at all, so the watcher may
         // keep reading the log, and the switch keeps meaning what the owner set
-        // it to. Anything queued meanwhile ages out on its own.
+        // it to. Anything queued meanwhile ages out on its own - and whatever is
+        // still there when he presses Start goes then (DropQueuedLines): it used
+        // to be typed by the new round, which is the bug that note hid.
         private void StopAll()
         {
             // Only the button closes the round. StopMacro alone must not:

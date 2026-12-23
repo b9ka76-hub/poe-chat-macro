@@ -11,8 +11,11 @@ namespace PoeChatMacro
     //
     // The coverage critic put it first by what it costs the owner: he presses
     // Stop and goes to carry, a buyer writes "+", nothing is typed - and the
-    // next Start types that invite before its first advert, at a buyer who
-    // asked a minute ago, without counting it against the round's slots.
+    // next Start used to type that invite before its first advert, at a buyer
+    // who asked a minute ago, without counting it against the round's slots.
+    // A round now types only what that round decided: pressing Start drops
+    // whatever the last one left in the queue and says how much
+    // (MainForm.Typing.cs DropQueuedLines).
     //
     // Named Q1..Q3 (Q for the send queue), not 8..10: another file of this wave
     // numbers its own scenarios and two "8." in one run would read as one.
@@ -42,21 +45,22 @@ namespace PoeChatMacro
         {
             return new E2EScenario[]
             {
-                new E2EScenario("Q1. a '+' heard after Stop spends a slot, waits in the queue, and is typed by the "
-                    + "next round - which counts no invite for it and invites him again", null, false, HeardAfterStop),
-                new E2EScenario("Q2. what the next Start should do with the line the stopped round left behind",
+                new E2EScenario("Q1. a '+' heard after Stop spends a slot and waits in the queue; the next round "
+                    + "drops it, advertises first, and invites him only if he asks again", null, false, HeardAfterStop),
+                new E2EScenario("Q2. what the next Start does with the line the stopped round left behind",
                     null, false, WhatStartShouldDo),
-                new E2EScenario("Q3. past ninety seconds that line is dropped instead, and a fresh one beside it "
-                    + "is not", null, false, PastNinetySeconds)
+                new E2EScenario("Q3. past ninety seconds that line is dropped by the queue's own ageing, while a "
+                    + "fresh one beside it lives until Start", null, false, PastNinetySeconds)
             };
         }
 
-        // The program's bug these scenarios found. A "known" step names it; it
-        // is reported, never counted, and fails the day it passes.
+        // The program's bug these scenarios found. Its "known" step came off
+        // with the fix - a mark fails the day it passes - and the entry is kept
+        // for the record, with what the fix was and what it deliberately left.
         private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
         {
             {
-                "start-types-the-old-queue",
+                "start-types-the-old-queue",    // FIXED: MainForm.Typing.cs DropQueuedLines, called by StartMacro
                 "Stop leaves the send inbox as it is and the next Start types what is in it. StopAll says the "
                 + "watcher may keep reading because \"Anything queued meanwhile ages out on its own\" - but "
                 + "nothing clears the inbox and nothing ages before InboxMaxAgeMs (90 s), so an /invite the "
@@ -65,7 +69,11 @@ namespace PoeChatMacro
                 + "InvitesSent back to 0 by then, so the round that types that invite does not count it: with "
                 + "the cap at five it can still send five more, which is a sixth man invited into a party of "
                 + "five (MainForm.Typing.cs StopAll, StartMacro, DrainInbox, PruneInboxLocked; InviteEngine.cs "
-                + "NewRound). Nothing in src is touched for it: this wave only proves it."
+                + "NewRound). Fixed by dropping the queue where the round's own bookkeeping is cleared: "
+                + "StartMacro calls DropQueuedLines beside engine.NewRound, journals how many lines went and "
+                + "says so on the status line. The other half of \"a Stop means stop\" - DrainInbox typing what "
+                + "was queued BEFORE the press, because it never looks at workerRunning - is a bug of its own "
+                + "(\"stop-types-queued\", tests\\E2EScenarios.cs scenario 5b) and is untouched here."
             }
         };
 
@@ -75,6 +83,13 @@ namespace PoeChatMacro
         // its classifier labels it, its engine spends the slot, its sender types
         // what the queue holds. The scenario only writes log lines and presses
         // the two buttons the owner presses.
+        //
+        // What it costs him, step by step: the slot IS spent while he is stopped
+        // (the engine hears every whisper, which is what lets him read who asked),
+        // the line waits, nothing is typed - and the next Start drops it instead
+        // of typing it at a man the program has already heard leave the zone. He
+        // is invited then only by asking again, and that invite is counted: one
+        // "+", one /invite, one slot, never twice over.
 
         private static readonly string[] HeardAfterStop =
         {
@@ -98,16 +113,20 @@ namespace PoeChatMacro
             "// then he starts a new round, inside the ninety seconds a queued line lives",
             "mark",
             "press     btnStart",
-            "typed     /trade 1 en                      within 4000",
-            "// the line the stopped round left behind, typed now - before the advert,",
-            "// at a player the program was told had left",
-            "typed     /invite Buyer7                   within 4000",
-            "// and the round that just typed it counts no invite at all",
+            "// the line the stopped round left behind goes with that round. The status",
+            "// line says so too, and is not read here: the sender's first advert is",
+            "// about to overwrite it, and a reading that may be a millisecond late",
+            "// proves nothing. The journal keeps it.",
+            "journal   CYCLE dropped 1 queued line(s) from the last round   within 4000",
+            "// so the new round's first line is its own advert, not an invite",
+            "next      /trade 1 en                      within 4000",
             "field     engine.InvitesSent = 0",
-            "// so his next '+' spends a slot of its own and he is invited a second time",
+            "settle                                     within 4000",
+            "count     /invite Buyer7 = 0",
+            "// and the player the program was told had left is typed at only if he asks again",
             "log       @From Buyer7: +",
             "typed     /invite Buyer7                   within 4000",
-            "count     /invite Buyer7 = 2",
+            "count     /invite Buyer7 = 1",
             "field     engine.InvitesSent = 1",
             "press     btnStop",
             "stopped                                    within 4000"
@@ -116,7 +135,8 @@ namespace PoeChatMacro
         // ------------------------------------------------------------------ Q2
         //
         // The same run, said the other way round: this is what the owner is
-        // promised, and the program does not do it. One step, marked known.
+        // promised, in one step. It was the known failure of this file until
+        // StartMacro began dropping the queue; the mark came off with the fix.
 
         private static readonly string[] WhatStartShouldDo =
         {
@@ -134,9 +154,10 @@ namespace PoeChatMacro
             "press     btnStart",
             "typed     /trade 1 en                      within 4000",
             "settle                                     within 4000",
-            "// StopAll's own promise: \"Anything queued meanwhile ages out on its own\"",
-            "known start-types-the-old-queue: count /invite Runner2 = 0",
-            "// not run, and the window closes the round: see FormClosing -> StopMacro",
+            "// StopAll's own promise, kept: nothing the stopped round left behind",
+            "// is typed by this one - it went when Start was pressed",
+            "count     /invite Runner2 = 0",
+            "queued    0                                within 2000",
             "press     btnStop",
             "stopped                                    within 4000"
         };
@@ -144,10 +165,17 @@ namespace PoeChatMacro
         // ------------------------------------------------------------------ Q3
         //
         // The positive control for Q1 and Q2, end to end: the same line, two
-        // minutes old, IS dropped - so the queue is not simply never pruned -
-        // and the fresh invite queued behind it still goes out. Without this
-        // the two above would only say "the queue survives", with no reading
-        // that distinguishes a 90-second window from no ageing at all.
+        // minutes old, IS dropped by the queue's own ageing - so the queue is
+        // not simply never pruned - while the fresh invite beside it lives on
+        // until Start. Without this the two above would only say "the queue
+        // survives", with no reading that distinguishes a 90-second window from
+        // no ageing at all.
+        //
+        // Two numbers carry it. The inbox reads 1 after two lines were handed
+        // to it: 2 would mean nothing ages, 0 that everything goes. And the
+        // round's own drop says 1 as well - the aged one was already gone when
+        // Start was pressed, so the two mechanisms are told apart by count and
+        // not by the same reading twice.
 
         private static readonly string[] PastNinetySeconds =
         {
@@ -163,11 +191,13 @@ namespace PoeChatMacro
             "red:      queued 2                         within 1000",
             "queued    1                                within 2000",
             "status    queued line(s) went stale and were dropped.   within 4000",
-            "// the new round types the fresh one and nothing for the stale one",
+            "// the new round types neither: the fresh one goes with the round that",
+            "// decided it, and the count says the aged one had already gone",
             "press     btnStart",
-            "typed     /trade 1 en                      within 4000",
-            "typed     /invite Buyer8                   within 4000",
+            "journal   CYCLE dropped 1 queued line(s) from the last round   within 4000",
+            "next      /trade 1 en                      within 4000",
             "settle                                     within 4000",
+            "count     /invite Buyer8 = 0",
             "count     /invite Seller3 = 0",
             "press     btnStop",
             "stopped                                    within 4000"
