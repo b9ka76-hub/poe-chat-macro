@@ -535,6 +535,7 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /platform
   src\Kit.cs src\Bands.cs src\FeedList.cs src\Shell.cs src\Page.Session.cs src\Page.Messages.cs src\Page.Settings.cs src\Page.SettingsMore.cs ^
   src\Haggle.cs src\PartyNotices.cs
   src\Haggle.cs src\ChatSender.cs
+  src\Haggle.cs src\HandoverRun.cs
 ```
 
 ```
