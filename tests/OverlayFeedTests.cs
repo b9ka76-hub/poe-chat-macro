@@ -754,7 +754,10 @@ namespace PoeChatMacro
         private static void Untick(MainForm f)
         {
             ShadCheck box = (ShadCheck)F(f, "chkInvite");
-            box.Checked = true;
+            // Quietly: `Checked` raises CheckedChanged now, and letting it run here would turn the
+            // auto-invite ON over a real log-reading thread - the one thing this helper exists to avoid.
+            // The box only has to SHOW ticked so that the click below can turn it off.
+            box.SetCheckedQuietly(true);
             Click(box);
         }
 
