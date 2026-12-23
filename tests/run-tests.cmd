@@ -43,8 +43,18 @@ set OUT1=%TEMP%\PoEChatMacro-macro-tests-%RANDOM%.exe
 if errorlevel 1 exit /b 1
 
 set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
-"%CSC%" -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS% %SRC% %NEW% ^
-  "%~dp0TestKit.cs" "%~dp0TestMain.cs" "%~dp0ChatLogTests.cs" "%~dp0ClassifierTests.cs" ^
+rem Fully expanded, the references and the three file lists are PAST cmd's limit of
+rem 8191 characters for one line: in a worktree every "%~dp0" is some 37 characters
+rem longer than in the main working tree, and cmd then simply cuts the line in two -
+rem csc is handed a source file whose name is a bare caret, or a path cut in half,
+rem this suite never builds, and the macro suite above it still passes, so the run
+rem can look green. Measured 2026-12-23 in a worktree: 8793 characters against 8191.
+rem So the lists go to csc in a response file, a group per line, each far inside it.
+set RSP=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.rsp
+> "%RSP%" echo %REFS%
+>>"%RSP%" echo %SRC%
+>>"%RSP%" echo %NEW%
+>>"%RSP%" echo "%~dp0TestKit.cs" "%~dp0TestMain.cs" "%~dp0ChatLogTests.cs" "%~dp0ClassifierTests.cs" ^
   "%~dp0ModelClassifierTests.cs" "%~dp0EngineTests.cs" "%~dp0WiringTests.cs" ^
   "%~dp0SeamTests.cs" "%~dp0ChatFeedTests.cs" "%~dp0OverlayFeedTests.cs" "%~dp0TaughtTests.cs" "%~dp0OverlayModelTests.cs" "%~dp0OverlayWindowTests.cs" ^
   "%~dp0UpdaterTests.cs" "%~dp0VocabTests.cs" "%~dp0TelegramTests.cs" "%~dp0PartyPanelTests.cs" ^
@@ -53,7 +63,9 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0DebtorsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
   "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" "%~dp0LedgerTests.cs" ^
-  "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"
+  "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs" ^
+  "%~dp0E2EPartyScenarios.cs"
+"%CSC%" -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" @"%RSP%"
 if errorlevel 1 exit /b 1
 
 echo --- macro suite

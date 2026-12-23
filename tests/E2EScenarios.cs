@@ -324,6 +324,7 @@ namespace PoeChatMacro
     //   grabbed within <ms>            the window copied the screen (GrabHook heard it)
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
+    //   seen <n> [stale]               the party panel showed n people (E2EPartyScenarios.Seen)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -345,7 +346,8 @@ namespace PoeChatMacro
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
                                                    "queued", "journal", "status", "grabbed" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame" };
+                                                     "count", "last", "nojournal", "field", "check", "frame",
+                                                     "seen" };
 
         public bool Expects
         {
@@ -622,6 +624,11 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+                // The party area's own step; its reason for existing, and what it
+                // does not reproduce, are written above E2EPartyScenarios.Seen.
+                case "seen":
+                    detail = E2EPartyScenarios.Seen(h, st.Arg);
+                    return detail.Length == 0;
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
