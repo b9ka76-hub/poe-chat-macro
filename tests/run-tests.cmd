@@ -48,6 +48,9 @@ rem carried over by the merge
 set NEW=%NEW% "src\HandoverRun.cs"
 rem carried over by the merge
 set NEW=%NEW% "src\PartyRows.cs"
+rem taking the trades: the amount, read from the item's own text, not from pixels
+rem (docs\superpowers\specs\2026-12-23-payment-collection-design.md, 11)
+set NEW=%NEW% "src\TradeItem.cs"
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
 rem and in the order README's build line has them: csc runs a partial class's
 rem field initializers file by file, in the order the files are given.
@@ -79,6 +82,9 @@ set RSP2=%TEMP%\pcm-invite-%RANDOM%.rsp
 > "%RSP2%" echo -nologo -target:exe -platform:x64 -main:PoeChatMacro.TestMain -out:"%OUT2%" %REFS%
 >> "%RSP2%" echo %SRC% %NEW%
 >> "%RSP2%" echo "tests\TestKit.cs" "tests\TestMain.cs" "tests\ChatLogTests.cs" "tests\ClassifierTests.cs" "tests\ModelClassifierTests.cs" "tests\EngineTests.cs" "tests\WiringTests.cs" "tests\SeamTests.cs" "tests\ChatFeedTests.cs" "tests\OverlayFeedTests.cs" "tests\TaughtTests.cs" "tests\OverlayModelTests.cs" "tests\OverlayWindowTests.cs" "tests\OverlayHostTests.cs" "tests\UpdaterTests.cs" "tests\VocabTests.cs" "tests\TelegramTests.cs" "tests\PartyPanelTests.cs" "tests\PayPanelTests.cs" "tests\ThemeTests.cs" "tests\StencilTests.cs" "tests\InviteBackTests.cs" "tests\ControlsTests.cs" "tests\JournalTests.cs" "tests\QuestionsTests.cs" "tests\DebtorsTests.cs" "tests\GameEyesTests.cs" "tests\PromoteTests.cs" "tests\InviteNoticeTests.cs" "tests\FeedTests.cs" "tests\HaggleTests.cs" "tests\LedgerTests.cs" "tests\PartyNoticesTests.cs" "tests\E2EInviteScenarios.cs" "tests\E2EPartyScenarios.cs" "tests\E2ETelegramScenarios.cs" "tests\E2EScreenScenarios.cs" "tests\E2ESettingsScenarios.cs" "tests\E2EInviteScenarios2.cs" "tests\E2ELogScenarios.cs" "tests\E2ETelegramScenarios2.cs" "tests\E2EGatewayScenarios.cs" "tests\E2ESenderScenarios.cs" "tests\ChatSenderTests.cs" "tests\HandoverRunTests.cs" "tests\PartyRowsTests.cs" "tests\E2EHandoverScenarios.cs" "tests\E2EHarness.cs" "tests\E2EScenarios.cs"
+rem Each new suite goes on a LINE OF ITS OWN in the response file, not appended
+rem to the one above: three worktrees add suites to this script at the same time.
+>>"%RSP2%" echo "tests\TradeItemTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul
