@@ -23,6 +23,8 @@ namespace PoeChatMacro
         private readonly int bw, bh, ox, oy;
         private readonly List<int[]> sayAt = new List<int[]>();
         private readonly List<string> says = new List<string>();
+        private readonly List<int[]> refuseAt = new List<int[]>();
+        private readonly List<string> refuseNotes = new List<string>();
         private string blind = "";
         private bool refuse;
         private string refusal = "";
@@ -98,6 +100,16 @@ namespace PoeChatMacro
             says.Add(text);
         }
 
+        /// <summary>What ReadLine answers when the reader REFUSES this row:
+        /// null, plus its own note. GameEyes.ReadLine builds that note as the
+        /// reason AND the text it made of the rectangle - the row itself - so
+        /// this is the shape a real name travels in.</summary>
+        public void Refuses(int slotTop, string note)
+        {
+            refuseAt.Add(new int[] { slotTop + PartyRows.NameDy, slotTop + PartyRows.NameDy + PartyRows.NameH - 1 });
+            refuseNotes.Add(note);
+        }
+
         private void Set(int x, int y, byte v)
         {
             int bx = x - ox, by = y - oy;
@@ -136,6 +148,12 @@ namespace PoeChatMacro
 
         public string ReadLine(int x, int y, int w, int h, out string note)
         {
+            for (int i = 0; i < refuseAt.Count; i++)
+                if (refuseAt[i][0] >= y && refuseAt[i][1] <= y + h - 1)
+                {
+                    note = refuseNotes[i];
+                    return null;
+                }
             for (int i = 0; i < sayAt.Count; i++)
                 if (sayAt[i][0] >= y && sayAt[i][1] <= y + h - 1)
                 {
@@ -165,6 +183,7 @@ namespace PoeChatMacro
             TheSavedFramesReadAsTheirTruth();
             TheSavedImagesSplitPerfectly();
             TheOverlayStripIsNotAMember();
+            TheNoteNeverCarriesTheNameItRead();
         }
 
         // 1 -----------------------------------------------------------------
@@ -194,6 +213,45 @@ namespace PoeChatMacro
                 else TestKit.Check(false, others[i][0] + "x" + others[i][1] + " должен быть отказан с причиной", w2);
             }
             TestKit.Eq(refused, others.Length, "любой другой размер отказан и назвал причину");
+
+            // The band the grab takes has to HOLD those slots, both ends
+            // included: x 0..424 and y 198..550. One short on an axis is not
+            // cosmetic. PartyPanel.EdgeAt measures the step BETWEEN row y and
+            // row y+1 and answers 0 when y+1 is outside the band, so a
+            // 352-row band cannot measure the step at y 549 at all - and 549
+            // is the last row slot 4's bottom-line window looks at (482 + 65
+            // + 2). The truth table measures those same slots on the whole
+            // 1080-row frame, where that step reads; a band that cannot is a
+            // band that answers something else than the table it was set from.
+            TestKit.Eq(PartyRows.GrabX0 + PartyRows.GrabW - 1, 424, "полоса захвата доходит до x 424");
+            TestKit.Eq(PartyRows.GrabY0 + PartyRows.GrabH - 1, 550, "и до y 550");
+            TestKit.Eq(PartyRows.NameX + PartyRows.NameBandW - 1, 424, "окно имени кончается там же, на x 424");
+            TestKit.Eq(PartyRows.SlotTop(PartyRows.SlotCount - 1, 1080) + PartyRows.PortraitBottomDy
+                       + PartyRows.TopWindow, 549, "последняя строка нижнего слота - 549");
+
+            // The probe: one bright row at 549 with 550 dim under it. Its only
+            // step is 549 -> 550, which is what a band ending at 549 cannot
+            // see. On the frames this is the panel's own bottom border.
+            PanelEyes edge = PanelEyes.Panel();
+            edge.HLine(549, PartyRows.PortraitX0, PartyRows.PortraitX1 - 1, PanelEyes.Bright);
+            byte[] band = edge.Strip(PartyRows.GrabX0, PartyRows.GrabY0, PartyRows.GrabW, PartyRows.GrabH);
+            TestKit.Ok(PartyPanel.EdgeAt(band, PartyRows.GrabW, PartyRows.GrabH, 549 - PartyRows.GrabY0,
+                                         PartyRows.PortraitX0, PartyRows.PortraitX1) > 0,
+                       "и шаг на самой нижней строке, 549 -> 550, полоса измеряет");
+
+            // And the lowest slot, with its frame the 2 px low that the window
+            // allows, is read as the member it is.
+            PanelEyes low = PanelEyes.Panel();
+            int t4 = PartyRows.SlotTop(4, 1080);
+            low.Portrait(t4 + PartyRows.TopWindow, true, true, true);
+            RowsReading rl = PartyRows.Read(low, 1920, 1080, false, When);
+            TestKit.Eq(rl.Members, 1, "рамка нижнего слота на 2 px ниже - это участник");
+            if (rl.Members == 1)
+            {
+                TestKit.Eq(rl.Rows[0].Slot, 4, "и это он, пятый");
+                TestKit.Ok(rl.Rows[0].Bottom >= PartyRows.BottomMin,
+                           "с измеренной нижней линией (" + rl.Rows[0].Bottom + ")");
+            }
         }
 
         // 2 -----------------------------------------------------------------
@@ -266,6 +324,28 @@ namespace PoeChatMacro
             TestKit.Ok(top >= PartyRows.TopMin, "верхняя линия при этом видна (" + top + ")");
             TestKit.Ok(bottom < PartyRows.BottomMin, "нижней нет (" + bottom + ")");
             TestKit.Ok(side < PartyRows.SideMin, "и боковой нет (" + side + ")");
+
+            // f) BOTH horizontal lines, 65 px apart, and no right edge: still
+            //    not a frame. This is the case that holds SideMin up from
+            //    below, because the truth table cannot. There the strongest
+            //    empty slot (a chat window's border) PASSES the side, and no
+            //    empty slot of the table reaches TopMin at all, so none of
+            //    them can become a frame whatever the side threshold says -
+            //    drop SideMin to nothing and those images stay green. Two
+            //    borders that far apart are the window furniture this reading
+            //    has to survive: a portrait has a vertical side, furniture
+            //    does not.
+            PanelEyes f = PanelEyes.Panel();
+            f.Portrait(t0, true, true, false);
+            RowsReading rf = PartyRows.Read(f, 1920, 1080, true, When);
+            int ftop, fbottom, fside;
+            PartyRows.Frame(f.Strip(PartyRows.GrabX0, PartyRows.GrabY0, PartyRows.GrabW, PartyRows.GrabH),
+                            PartyRows.GrabW, PartyRows.GrabH, t0 - PartyRows.GrabY0, out ftop, out fbottom, out fside);
+            TestKit.Ok(ftop >= PartyRows.TopMin && fbottom >= PartyRows.BottomMin,
+                       "две горизонтальные границы: обе линии проходят порог (" + ftop + "/" + fbottom + ")");
+            TestKit.Ok(fside < PartyRows.SideMin, "но боковой у них нет (" + fside + ")");
+            TestKit.Eq(rf.Seen, RowsSeen.None, "и без боковой это не рамка, а мебель окна");
+            TestKit.Eq(rf.Members, 0, "и участников в ней нет");
         }
 
         private static bool NameRunAt(PanelEyes eyes, int slotTop)
@@ -474,7 +554,29 @@ namespace PoeChatMacro
         // 7 -----------------------------------------------------------------
         // The three constants are not guessed in the source: this measures
         // every labelled slot of tests\data\party-rows-truth.tsv and demands a
-        // split with no error, then states the margin each feature keeps.
+        // split with no error, then pins each feature from BOTH sides - the
+        // weakest member above its threshold and the strongest empty slot
+        // below it, per feature and not only in the sum (the side is the
+        // exception the table itself showed, and it is named below).
+        //
+        // The one-sided version of this test let a threshold be lowered past
+        // the class it is there to reject, as long as some OTHER feature still
+        // rejected that slot by a wide margin: the whole-slot guard used the
+        // LARGEST of the three shortfalls. Measured: with BottomMin at 2900 -
+        // ten below the strongest empty slot, a chat window at minimum height,
+        // which the bottom line then admits - the old test stayed green on all
+        // of it (split with no error, whole-slot guard 2579, both member-side
+        // margins), and only the pin below goes red, naming that image and
+        // that slot. Each threshold now has an image and a slot standing
+        // against it on each side.
+        //
+        // Asking the question per feature answered it, too: the SIDE does not
+        // separate the two classes here. It rejects most empty slots - an
+        // empty slot usually has no portrait at all - but the one that
+        // matters, a chat window's border, passes it by 1907, more than the
+        // weakest member. So these images cannot hold SideMin up from below
+        // and are not read as if they did; the case that holds it up is the
+        // synthetic (f) of test 2, and this test says so where it is checked.
         private static void TheSavedImagesSplitPerfectly()
         {
             string table = Path.Combine(DataDir(), "party-rows-truth.tsv");
@@ -482,10 +584,28 @@ namespace PoeChatMacro
             string dir = GameEyesTests.FramesDir();
             if (dir.Length == 0) { TestKit.Skip("таблица правды: разделение", "POE_FRAMES не задан"); return; }
 
-            int rows = 0, missing = 0, wrong = 0;
-            int lowMemberTop = int.MaxValue, lowMemberBottom = int.MaxValue, lowMemberSide = int.MaxValue;
+            int rows = 0, missing = 0, wrong = 0, memberRows = 0, emptyRows = 0;
             int weakestReject = int.MaxValue;
             string worst = "";
+
+            // 0 = the portrait's top line, 1 = its bottom line, 2 = its right
+            // side. Per feature: the weakest member and the strongest empty
+            // slot, each with the image and slot it came from, and the margin
+            // this table is measured to keep on each side.
+            string[] what = new string[] { "верхняя линия", "нижняя линия", "боковая" };
+            int[] floor = new int[] { PartyRows.TopMin, PartyRows.BottomMin, PartyRows.SideMin };
+            int[] memberKeeps = new int[] { 900, 150, 500 };
+            // The empty side, per feature: the top and the bottom line stay
+            // above EVERY empty slot of this table, so each of those two is
+            // held up from below by an image and a slot. The SIDE is not: the
+            // hardest empty slot here beats members on it. A 0 says "this
+            // table may not hold this one up" and is checked as such.
+            int[] emptyKeeps = new int[] { 900, 150, 0 };
+            int[] lowMember = new int[] { int.MaxValue, int.MaxValue, int.MaxValue };
+            int[] highEmpty = new int[] { int.MinValue, int.MinValue, int.MinValue };
+            int[] rejects = new int[] { 0, 0, 0 };
+            string[] lowMemberAt = new string[] { "", "", "" };
+            string[] highEmptyAt = new string[] { "", "", "" };
 
             foreach (string raw in File.ReadAllLines(table))
             {
@@ -536,18 +656,25 @@ namespace PoeChatMacro
                     Console.WriteLine("      ОШИБКА " + file + " слот " + slot + ": у серого участника нашлось имя");
                 }
 
-                if (shouldBe)
+                int[] got = new int[] { top, bottom, side };
+                string where = file + " слот " + slot;
+                if (shouldBe) memberRows++; else emptyRows++;
+                for (int i = 0; i < got.Length; i++)
                 {
-                    if (top < lowMemberTop) lowMemberTop = top;
-                    if (bottom < lowMemberBottom) lowMemberBottom = bottom;
-                    if (side < lowMemberSide) lowMemberSide = side;
+                    if (shouldBe) { if (got[i] < lowMember[i]) { lowMember[i] = got[i]; lowMemberAt[i] = where; } }
+                    else
+                    {
+                        if (got[i] > highEmpty[i]) { highEmpty[i] = got[i]; highEmptyAt[i] = where; }
+                        if (got[i] < floor[i]) rejects[i]++;
+                    }
                 }
-                else
+
+                if (!shouldBe)
                 {
                     int by = PartyRows.TopMin - top;
                     int d2 = PartyRows.BottomMin - bottom; if (d2 > by) by = d2;
                     int d3 = PartyRows.SideMin - side; if (d3 > by) by = d3;
-                    if (by < weakestReject) { weakestReject = by; worst = file + " слот " + slot; }
+                    if (by < weakestReject) { weakestReject = by; worst = where; }
                 }
             }
 
@@ -557,17 +684,35 @@ namespace PoeChatMacro
             TestKit.Eq(wrong, 0, "таблица правды разделена без единой ошибки (" + rows + " слотов)");
             TestKit.Ok(rows >= 40, "и таблица не пустая: проверено " + rows + " слотов");
 
-            Console.WriteLine("      запас по верхней линии: " + (lowMemberTop - PartyRows.TopMin)
-                + " (самый слабый участник " + lowMemberTop + ", порог " + PartyRows.TopMin + ")");
-            Console.WriteLine("      запас по нижней линии:  " + (lowMemberBottom - PartyRows.BottomMin)
-                + " (" + lowMemberBottom + " против " + PartyRows.BottomMin + ")");
-            Console.WriteLine("      запас по боковой:       " + (lowMemberSide - PartyRows.SideMin)
-                + " (" + lowMemberSide + " против " + PartyRows.SideMin + ")");
-            Console.WriteLine("      слабее всех отвергнут:  " + worst + ", с запасом " + weakestReject);
+            // Both sides below are measured against real rows, and a table
+            // that lost one of the two classes would pass them on nothing.
+            TestKit.Ok(memberRows > 0 && emptyRows > 0,
+                "в таблице есть обе стороны: участников " + memberRows + ", пустых " + emptyRows);
 
-            TestKit.Ok(lowMemberTop - PartyRows.TopMin >= 900, "участники проходят верхнюю линию с запасом >= 900");
-            TestKit.Ok(lowMemberBottom - PartyRows.BottomMin >= 150, "и нижнюю с запасом >= 150");
-            TestKit.Ok(lowMemberSide - PartyRows.SideMin >= 500, "и боковую с запасом >= 500");
+            for (int i = 0; i < what.Length; i++)
+            {
+                int above = lowMember[i] - floor[i];
+                int below = floor[i] - highEmpty[i];
+                Console.WriteLine("      " + what[i] + ": порог " + floor[i]
+                    + "; слабейший участник " + lowMember[i] + " (+" + above + ", " + lowMemberAt[i] + ")"
+                    + "; сильнейший пустой " + highEmpty[i] + " (" + (below >= 0 ? "-" + below : "+" + (-below))
+                    + ", " + highEmptyAt[i] + "); отвергает " + rejects[i] + " из " + emptyRows);
+
+                TestKit.Ok(above >= memberKeeps[i], what[i] + ": участники выше порога на >= "
+                    + memberKeeps[i] + " (слабейший: " + lowMemberAt[i] + ")");
+
+                if (emptyKeeps[i] > 0)
+                    TestKit.Ok(below >= emptyKeeps[i], what[i] + ": пустые слоты ниже порога на >= "
+                        + emptyKeeps[i] + " (сильнейший: " + highEmptyAt[i] + ")");
+                else
+                    TestKit.Ok(below < 0, what[i]
+                        + ": этот признак классы НЕ разделяет - сильнейший пустой слот (" + highEmptyAt[i]
+                        + ") проходит порог на " + (-below) + ", хотя " + rejects[i] + " из " + emptyRows
+                        + " он отвергает; снизу порог держит синтетика (f) теста 2, а не эти кадры."
+                        + " Если на новых кадрах он начнёт разделять - перенести его в измеренную группу");
+            }
+
+            Console.WriteLine("      слабее всех отвергнут:  " + worst + ", с запасом " + weakestReject);
             TestKit.Ok(weakestReject >= 1000, "а каждый пустой слот отвергнут с запасом >= 1000");
         }
 
@@ -608,6 +753,35 @@ namespace PoeChatMacro
             TestKit.Eq(r.Members, 0, "и ни одного участника");
             TestKit.Ok(r.Find("Runner1") == null, "и бегуна там нет");
             TestKit.Eq(r.Others("Runner1"), 0, "и чужих тоже");
+        }
+
+        // 9 -----------------------------------------------------------------
+        // A note goes to the journal, and a journal is quoted in reports. A
+        // refusal note from GameEyes.ReadLine is the reason PLUS the text the
+        // reader made of the rectangle - and that rectangle is somebody's
+        // name. The row keeps the reason and a character count, the way the
+        // "read, but it is not a nick" branch beside it already does, and
+        // carries nothing in quotes.
+        private static void TheNoteNeverCarriesTheNameItRead()
+        {
+            PanelEyes e = PanelEyes.Panel();
+            int t = PartyRows.SlotTop(0, 1080);
+            e.Portrait(t, true, true, true);
+            e.NameInk(t, 98, 240);
+            e.Refuses(t, "низкая уверенность (прочитано \"Buyer_2\")");
+
+            RowsReading r = PartyRows.Read(e, 1920, 1080, true, When);
+            TestKit.Eq(r.Members, 1, "рамка на месте - участник есть");
+            TestKit.Ok(r.Rows[0].Name == null, "но имя не прочиталось");
+
+            string note = r.Rows[0].Note;
+            TestKit.Ok(note.IndexOf("Buyer_2", StringComparison.Ordinal) < 0,
+                       "и прочитанного ника в заметке нет");
+            TestKit.Ok(note.IndexOf('"') < 0, "и ничего в кавычках не осталось");
+            TestKit.Ok(note.IndexOf("низкая уверенность", StringComparison.Ordinal) >= 0,
+                       "причина отказа при этом сохранена");
+            TestKit.Ok(note.IndexOf("7 симв.", StringComparison.Ordinal) >= 0,
+                       "а вместо текста - его длина: " + note);
         }
     }
 }

@@ -27,12 +27,16 @@
 // from tests\data\party-rows-truth.tsv - every slot of every saved 1920x1080
 // image, labelled member / greyed / empty by eye - and
 // PartyRowsTests.TheSavedImagesSplitPerfectly demands a split with no error
-// and states the margin each one keeps. Move one and the test names the image
-// and the slot it broke.
+// and pins each of the three from BOTH sides, per feature: the weakest member
+// above it, and below it the strongest empty slot where these images can hold
+// it (the top and the bottom line) or a synthetic row where they cannot (the
+// side - see the note by the constants). Move one in either direction and the
+// test names the image and the slot it broke.
 //
 // Nothing here clicks, types or holds a lock: it is a function of a grab.
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace PoeChatMacro
 {
@@ -107,14 +111,39 @@ namespace PoeChatMacro
                          NameMinRun = 8, NamePadRight = 14, PortraitCx = 44, PortraitDy = 33;
 
         // The one rectangle a reading grabs: the five slots and their name
-        // boxes, and nothing else. Slot 4 ends at 482+65+2 = 549.
-        public const int GrabX0 = 0, GrabY0 = 198, GrabW = 424, GrabH = 352;
+        // boxes, and nothing else - x 0..424 and y 198..550, both ends
+        // included, which is 425 x 353.
+        //
+        // Each end reaches one row or column past the geometry, and has to.
+        // PartyPanel.EdgeAt measures the step BETWEEN row y and row y+1 and
+        // answers 0 when y+1 is outside the band, so a band that ends at 549
+        // cannot measure the step 549 -> 550 at all - and 549 is the last row
+        // the bottom-line window of slot 4 looks at (482 + 65, plus the 2 px a
+        // frame line is allowed to move). The truth table measures those same
+        // slots on the whole 1080-row frame, where that step reads, so a
+        // 352-row band answered something other than the table the thresholds
+        // were set from. The name box ends at x 424 (95 + 330 - 1) for the
+        // same reason: in a band 424 wide its last column was always zero.
+        public const int GrabX0 = 0, GrabY0 = 198, GrabW = 425, GrabH = 353;
 
         // SET from tests\data\party-rows-truth.tsv, not chosen here. On that
-        // table (50 slots of 10 images, 8 of them members) they split with no
-        // error and these margins: top 954 over the weakest member and 931
-        // over the strongest empty slot, bottom 170 / 160, side 603 / 591, and
-        // every empty slot falls short of one of the three by at least 2749.
+        // table (50 slots of 10 images: 8 members, 42 empty) they split with
+        // no error, and measured per feature and on BOTH sides:
+        //   top     4200: weakest member 5154 (+954), strongest empty 3269
+        //                 (-931) - it rejects all 42;
+        //   bottom  3070: weakest member 3240 (+170), strongest empty 2910
+        //                 (-160) - it rejects all 42;
+        //   side     880: weakest member 1483 (+603), strongest empty 2787,
+        //                 which PASSES it by 1907 - so on these images the
+        //                 side does NOT separate the two classes, even though
+        //                 it rejects 39 of the 42 (an empty slot usually has
+        //                 no portrait at all). Asking per feature is what
+        //                 showed it: a chat window's border carries a vertical
+        //                 edge at x 84..88 stronger than a greyed portrait's.
+        //                 The side is kept because text with no portrait under
+        //                 it has no such edge, which is test 2 (f) - and that
+        //                 synthetic row, not these images, is what holds
+        //                 SideMin up from below.
         //
         // The thinnest is the bottom line, and the table has only ONE greyed
         // row, so these are provisional in one direction: design section 6
@@ -292,7 +321,7 @@ namespace PoeChatMacro
             {
                 string note;
                 string read = eyes.ReadLine(row.NameX, row.NameY, row.NameW, row.NameH, out note);
-                row.Note = note == null ? "" : note;
+                row.Note = Redact(note);
                 if (read != null)
                 {
                     string name = read.Trim();
@@ -310,6 +339,31 @@ namespace PoeChatMacro
             row.Member = row.Framed
                 || (row.NameRun && row.Top >= TopMin && (!readNames || row.Name != null));
             return row;
+        }
+
+        /// <summary>The reader's own note, with every quoted run replaced by
+        /// its length. A refusal note from GameEyes.ReadLine is the reason
+        /// plus ' (прочитано "&lt;text&gt;")', and that text is the row it was
+        /// pointed at - a real player's name, on its way into the journal and
+        /// into anything that quotes the journal. The reason is what the note
+        /// is for; the characters are counted instead, the way the "not a
+        /// nick" branch above already counts them.</summary>
+        private static string Redact(string note)
+        {
+            if (string.IsNullOrEmpty(note)) return "";
+            if (note.IndexOf('"') < 0) return note;
+
+            StringBuilder clean = new StringBuilder(note.Length);
+            int i = 0;
+            while (i < note.Length)
+            {
+                if (note[i] != '"') { clean.Append(note[i]); i++; continue; }
+                int end = note.IndexOf('"', i + 1);
+                int stop = end < 0 ? note.Length : end;      // an unclosed quote: to the end
+                clean.Append("<").Append(stop - i - 1).Append(" симв.>");
+                i = end < 0 ? note.Length : end + 1;
+            }
+            return clean.ToString();
         }
 
         private static byte[] Cut(byte[] src, int sw, int sh, int x, int y, int w, int h)
