@@ -19,6 +19,77 @@ namespace PoeChatMacro
             CyrillicDescendersFitEveryStep();
             TheLearnedListUndoesInOneClick();
             WhatTheHandoverLacksIsUnderTheButtons();
+            ThePreviewButtonSaysThatItIsOn();
+        }
+
+        // ---------------------------------------------------------------- the standing example's switch
+        //
+        // He pressed «Показать пример», the page said nothing about it, and the overlay - which with
+        // the example up is the union of the feed and the party-panel-anchored list, and so comes
+        // back from a drag - read as a window stuck in a strange mode. The caption must say what the
+        // next press will do and the button must be LIT while the example stands.
+        private static void ThePreviewButtonSaysThatItIsOn()
+        {
+            TestKit.Suite("Widgets: the standing example's button says that it is on");
+
+            TestKit.Eq(MainForm.PayDemoCaption(false), MainForm.PayDemoOff,
+                "off, it offers to show the example");
+            TestKit.Eq(MainForm.PayDemoCaption(true), MainForm.PayDemoOnText,
+                "on, it offers to take it away - the caption is the NEXT press, never the state alone");
+            TestKit.Ok(MainForm.PayDemoVariant(true) != MainForm.PayDemoVariant(false),
+                "and the two states do not look identical");
+            TestKit.Eq(MainForm.PayDemoVariant(true), ShadVariant.Primary,
+                "the lit one is this kit's LIT lever, as the rail's own Live button is");
+
+            Form f = NewForm();
+            try
+            {
+                MainForm m = (MainForm)f;
+                ShadButton b = TestKit.ButtonUnder(WidgetsPage(f), MainForm.PayDemoOff);
+                TestKit.Ok(b != null, "the button is really on the Widgets page he opens");
+                TestKit.Ok(!m.PayDemoOn, "a fresh install has no example standing");
+                TestKit.Eq(b.Variant, MainForm.PayDemoVariant(false), "so it starts unlit");
+
+                // The whole chain, the way he walks it: the click, the field, and what the control
+                // says afterwards. A caption read back off the control it was set on, not off the
+                // helper that computed it.
+                Click(b);
+                TestKit.Ok(m.PayDemoOn, "one press puts the example up");
+                TestKit.Eq(b.Text, MainForm.PayDemoOnText,
+                    "and the button now offers to take it away   [" + b.Text + "]");
+                TestKit.Eq(b.Variant, ShadVariant.Primary,
+                    "and is LIT, so he can see the mode without reading it");
+
+                Click(b);
+                TestKit.Ok(!m.PayDemoOn, "a second press takes it away again");
+                TestKit.Eq(b.Text, MainForm.PayDemoOff, "the caption goes back   [" + b.Text + "]");
+                TestKit.Eq(b.Variant, MainForm.PayDemoVariant(false), "and the light goes out");
+
+                // Sized for the WIDER of the two captions: the kit sizes a button once, for the
+                // caption it was built with, so a button sized for the shorter word clips the longer.
+                TestKit.Ok(b.Width >= Kit.ButtonW(MainForm.PayDemoOff, KitButton.Quiet)
+                           && b.Width >= Kit.ButtonW(MainForm.PayDemoOnText, KitButton.Quiet),
+                    "and it is wide enough for both captions, whichever it was built with   ["
+                    + b.Width + " px]");
+
+                // The mode's one real surprise, written where he reads about the example.
+                TestKit.Ok(PageMentions(WidgetsPage(f), "не перетаскивается"),
+                    "and the note warns that the overlay does not drag while the example is up");
+            }
+            finally { f.Dispose(); }
+        }
+
+        /// <summary>Is that wording anywhere he can read it on the built page?</summary>
+        private static bool PageMentions(Control page, string text)
+        {
+            int seen = 0;
+            foreach (Control c in TestKit.Descendants(page))
+            {
+                seen++;
+                if (c.Text != null && c.Text.IndexOf(text, StringComparison.Ordinal) >= 0) return true;
+            }
+            TestKit.Walked(seen, 10, "the walk over the Widgets page");
+            return false;
         }
 
         // ---------------------------------------------------------------- reflection, as WiringTests does it

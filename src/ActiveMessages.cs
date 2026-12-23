@@ -11,7 +11,8 @@
 // Nothing here knows a font, a colour or a window: it is a value and three pure functions, so the
 // suite proves every rule of the list without a window on his screen while he is selling.
 //
-// Six of his decisions live in this file (2026-12-23, each confirmed in his own «да»):
+// Seven of his decisions live in this file (2026-12-23, each confirmed in his own «да»; the last
+// 2026-12-24):
 //   * ANSWERED is any of: a reply he typed, a reply the program sent itself, an invite (his or
 //     automatic), or his own [x]. If the program invited the man, the deal is done.
 //   * ANSWERING CLEARS THE MAN, NOT THE LINE. Two whispers from one player and one reply: both
@@ -28,6 +29,10 @@
 //   * THE TOP IGNORES THE FEED FILTER. He can untick «@вх» to quiet the feed and the to-do list
 //     stays: the top is a to-do list, not a view of the feed, and a to-do list that empties itself
 //     because of a tick box is the worse failure.
+//   * UNDER QUESTION IS ONE CONDITION, serving both the pinned strip and the row's own
+//     [+] [↩] [↩+] [x]: «эти сообщения нужны только на те сообщения которые под вопросом - те на
+//     которые нету ответа», and for a man already in the party «никакие очевидно». IsWaiting below
+//     is that one condition, and the CAP is deliberately not part of it.
 
 using System;
 using System.Collections.Generic;
@@ -116,6 +121,32 @@ namespace PoeChatMacro
             return new ActiveMessages(next.ToArray());
         }
 
+        /// <summary>THE ONE DECIDER. Is this whisper still UNDER QUESTION - still waiting for an
+        /// answer? Being pinned at the top and carrying the row's own [+] [↩] [↩+] [x] are the same
+        /// question asked in two places, so they are the same CALL and cannot drift apart. His rule,
+        /// 2026-12-24: «эти сообщения нужны только на те сообщения которые под вопросом - те на
+        /// которые нету ответа». Asked which buttons a man already IN the party should get, his
+        /// answer was «никакие очевидно».
+        ///
+        /// The CAP is deliberately NOT part of this. Five is how many rows the strip may cover the
+        /// feed with - a display limit on the strip and nothing else. A sixth waiting man is not
+        /// pinned, but his whisper is exactly as unanswered as the five above him and his row keeps
+        /// its buttons: the thing he must never be unable to do is answer a man.</summary>
+        public static bool IsWaiting(bool personal, string name, ActiveMessages answered)
+        {
+            // Personal whispers only. A global line carrying his character name is still not a line
+            // he was written, and the trade channel asks him nothing.
+            if (!personal) return false;
+            return !(answered ?? Empty).IsAnswered(name);
+        }
+
+        /// <summary>The same question asked of a feed line.</summary>
+        public static bool IsWaiting(FeedLine line, ActiveMessages answered)
+        {
+            if (line == null) return false;
+            return IsWaiting(line.Channel == FeedChannel.WhisperIn, line.Name, answered);
+        }
+
         /// <summary>The MEN still waiting for an answer, NEWEST FIRST and at most Cap of them, off a
         /// feed snapshot (which is oldest first). One entry per man, carrying his newest whisper and
         /// how many he has waiting. The men past the cap wait: they are not dropped, and the next
@@ -133,10 +164,9 @@ namespace PoeChatMacro
             {
                 FeedLine line = snapshot[i];
                 if (line == null) continue;
-                // Personal whispers only. A global line carrying his character name is still not a
-                // line he was written, and the trade channel would fill the strip with spam.
-                if (line.Channel != FeedChannel.WhisperIn) continue;
-                if (done.IsAnswered(line.Name)) continue;
+                // The one decider, the same call the row's buttons are lit by: a personal whisper
+                // nobody has answered. Nothing about who is pinned is decided anywhere else.
+                if (!IsWaiting(line, done)) continue;
 
                 int at = IndexOfMan(picked, line.Name);
                 if (at >= 0) { picked[at] = picked[at].Again(); continue; }

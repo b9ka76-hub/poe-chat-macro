@@ -315,15 +315,29 @@ namespace PoeChatMacro
             // The party block cannot be seen without selling: it needs a round with somebody invited
             // and a calibrated panel. This puts a standing example on screen so he can place it,
             // judge the glass and check his calibration with nobody in the party.
-            var btnPayDemo = Kit.Button(s, PayDemoOn ? "Убрать пример" : "Показать пример", KitButton.Quiet, x, y, 0);
+            // The caption says what the NEXT press will do, and the button is LIT while the example
+            // is standing - he switched it on, could not tell from the page that he had, and then
+            // read the widened, anchored overlay as a broken window stuck in a strange mode. Sized
+            // for the WIDER of the two captions, because the kit sizes a button once, for the caption
+            // it was built with: built while the example was on, the button was too narrow to say
+            // «Показать пример» afterwards and clipped its own word.
+            int demoW = Math.Max(Kit.ButtonW(PayDemoOff, KitButton.Quiet),
+                                 Kit.ButtonW(PayDemoOnText, KitButton.Quiet));
+            var btnPayDemo = Kit.Button(s, PayDemoCaption(PayDemoOn), KitButton.Quiet, x, y, demoW);
+            btnPayDemo.Variant = PayDemoVariant(PayDemoOn);
             btnPayDemo.Click += delegate
             {
                 SetPayDemo(!PayDemoOn);
-                btnPayDemo.Text = PayDemoOn ? "Убрать пример" : "Показать пример";
+                btnPayDemo.Text = PayDemoCaption(PayDemoOn);
+                btnPayDemo.Variant = PayDemoVariant(PayDemoOn);
+                btnPayDemo.Invalidate();
             };
             y += Kit.RowH + Kit.Gap4;
 
-            const string demoNote = "Пример строк оплаты напротив панели пати - выдуманные покупатели, "
+            const string demoNote = "Пока пример показан, оверлей шире обычного и строки стоят "
+                                  + "напротив панели пати - окно в этом режиме не перетаскивается, "
+                                  + "это не поломка. Убери пример - и оверлей снова обычный. "
+                                  + "Пример строк оплаты напротив панели пати - выдуманные покупатели, "
                                   + "твоя цена. Ничего не записывается. Нужен включённый оверлей и "
                                   + "кнопка \"Calibrate the party panel\" - она в Settings -> Party and "
                                   + "screen, самая первая, НАД передачей пати (не путай с \"Calibrate "
@@ -331,6 +345,37 @@ namespace PoeChatMacro
             Kit.Note(s, demoNote, x, y, Kit.SectionW, Kit.NoteHeight(demoNote, Kit.SectionW));
 
             SealWidgetSection(s, null);
+        }
+
+        // ---- the standing example's own switch, in one place ------------------------------------
+        //
+        // A toggle whose button looks identical in both states is a toggle he cannot read, and this
+        // one changes the SHAPE of the overlay: with the example up the window is the union of the
+        // feed and the list, and the list is anchored to the game's party panel, so a drag of it
+        // comes back where it was (OverlayHost.Place / AfterGesture - that anchoring is correct and
+        // is not touched here). He pressed it, could not tell, and reported a broken overlay.
+        //
+        // Named here rather than written twice at the use site so the caption the button is SIZED
+        // for and the caption it later SAYS can never be two different strings.
+
+        /// <summary>What the button says while the example is not up: what pressing it will do.</summary>
+        internal const string PayDemoOff = "Показать пример";
+
+        /// <summary>And what it says while the example IS up - again what pressing it will do, which
+        /// is also the only wording that tells him the mode is on at all.</summary>
+        internal const string PayDemoOnText = "Убрать пример";
+
+        /// <summary>The caption for a state. One function, so the build and the click agree.</summary>
+        internal static string PayDemoCaption(bool on)
+        {
+            return on ? PayDemoOnText : PayDemoOff;
+        }
+
+        /// <summary>Lit while the example is up. Primary is this kit's LIT lever (Controls.cs:64),
+        /// so the mode is legible without reading the caption - the cheap second signal.</summary>
+        internal static ShadVariant PayDemoVariant(bool on)
+        {
+            return on ? ShadVariant.Primary : Kit.VariantOf(KitButton.Quiet);
         }
 
         // ------------------------------------------------------------------ Лента

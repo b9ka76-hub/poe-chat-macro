@@ -64,6 +64,17 @@ yet. It empties itself as the program works. The feed below is unchanged history
    to-do list stays. The top is a to-do list, not a view of the feed, and a to-do
    list that empties itself because of a tick box is the worse failure — he would
    not know it had.
+7. **The row's buttons belong to an unanswered whisper and to no other row**
+   (2026-12-24): «эти сообщения нужны только на те сообщения которые под вопросом -
+   те на которые нету ответа». Asked which buttons a man already IN the party should
+   get — not merely invited, but actually in — his answer was «никакие очевидно».
+   He reported the bug himself: `[+] [↩] [↩+] [x]` lit on every whisper to him
+   forever, so `[+]` offered to invite men the program had already invited.
+   This unifies the strip and the row buttons: **pinned at the top ⟺ buttons lit**,
+   one condition rather than two that can drift, and both are now the same call —
+   `ActiveMessages.IsWaiting`. The five-man cap stays out of that condition: it is a
+   display limit on the strip alone, so a sixth waiting man is not pinned but his row
+   keeps its buttons — he must never be unable to answer a man.
 
 ## Constraints
 

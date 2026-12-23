@@ -156,6 +156,10 @@ namespace PoeChatMacro
         private readonly List<OverlayLine> stripLines = new List<OverlayLine>();   // the strip: pinned
         private readonly List<PayBlockLine> noteLines = new List<PayBlockLine>();  // the list's notice
         private readonly List<StripItem> active = new List<StripItem>();           // the to-do list
+        // Who has been answered. Not for painting: it is what the ONE decider (ActiveMessages
+        // .IsWaiting) is asked with when a row is laid out, so a row's buttons and the pinned strip
+        // are the same judgement rather than two that can drift.
+        private ActiveMessages answered = ActiveMessages.Empty;
         private List<StripItem> strip = new List<StripItem>();
 
         private int scroll;                  // pixels hidden above the first line
@@ -439,6 +443,16 @@ namespace PoeChatMacro
         /// window is the last place it can be held.</summary>
         public void SetActive(List<StripItem> items)
         {
+            SetActive(items, answered);
+        }
+
+        /// <summary>The pinned rows AND the men they were picked from, in one call: the strip and
+        /// every row's buttons are then built from the same answer, by the same decider, in the same
+        /// breath. A caller that hands over items alone (the suite's cap check) keeps the men it
+        /// already gave.</summary>
+        public void SetActive(List<StripItem> items, ActiveMessages men)
+        {
+            answered = men ?? ActiveMessages.Empty;
             active.Clear();
             if (items != null)
                 for (int i = 0; i < items.Count && active.Count < ActiveMessages.Cap; i++)
@@ -509,11 +523,16 @@ namespace PoeChatMacro
             {
                 RowView row = rows[r];
                 RowKey key = r < keys.Count ? keys[r] : new RowKey(0, row.Name, false);
-                // The buttons belong on EVERY whisper to me, not only on a question the bot would
-                // not answer (§1 п.3): the owner's own click is the thing that must always be one
-                // click away, and a line the bot answered by itself is exactly where he reaches for
-                // [↩] to say something else.
-                bool acts = key.Mine && key.Id > 0;
+                // The buttons belong on a whisper that is STILL UNDER QUESTION and on no other row:
+                // «эти сообщения нужны только на те сообщения которые под вопросом - те на которые
+                // нету ответа» (2026-12-24). Lighting them on every whisper forever - what this line
+                // did until today - offered [+] on men he had already invited, which is the thing he
+                // reported. Asked what a man already in the party should get: «никакие очевидно».
+                //
+                // THE SAME CALL decides the pinned strip (ActiveMessages.Pick), so pinned at the top
+                // and buttons lit are one judgement, not two. Id > 0 is not part of that judgement -
+                // it is only whether there is a feed row for a click to name.
+                bool acts = ActiveMessages.IsWaiting(key.Mine, key.Who, answered) && key.Id > 0;
 
                 string head = Head(row);
                 foreach (string piece in Wrap(head + row.Text, w, Theme.FontBody))
@@ -1354,7 +1373,7 @@ namespace PoeChatMacro
             OverlayState s = read();
             lastPay = s.Pay;
             window.SetStrip(OverlayModel.Items(s.Facts, s.Checks ?? StripChecks.Default));
-            window.SetActive(Pinned(s));
+            window.SetActive(Pinned(s), s.Active);
             // The chips are a VIEW of the same two values the strip and the feed are built from, so
             // a tick changed anywhere - here, the Widgets page, a profile load - shows on them.
             window.SetChips(s.Filter, s.Checks);
@@ -1449,7 +1468,7 @@ namespace PoeChatMacro
             // and not the top would be exactly the bug this feature is for. Reload is what a new chat
             // line calls (the feed's own Changed), so the pinned list cannot wait for the next
             // half-second refresh to notice it.
-            window.SetActive(Pinned(s));
+            window.SetActive(Pinned(s), s.Active);
         }
 
         // What belongs at the top right now: the personal whispers nobody has answered, newest first,
