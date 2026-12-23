@@ -542,8 +542,12 @@ namespace PoeChatMacro
             // right edge, so a badge after it lands outside the section (x 383 of 344 once the bar
             // takes its column) and the window-clipping check catches it. Page.Settings.cs:153 makes
             // the same move for the same reason.
+            // ...and the field is narrower than two fields for the same reason: pinned, it is pulled
+            // left to bar.Left - Gap4 = 340, so at 192 wide it started at 148 and sat on the badge
+            // that ends around 160. 160 wide starts at 180 and clears it. A key name is short.
+            const int CollectBindW = 160;
             Label collectCaption = Kit.Caption(s, "Collect payment (bind)", 0, y);
-            hkCollect = Kit.Hotkey(s, right - Kit.FieldW * 2, y, Kit.FieldW * 2);
+            hkCollect = Kit.Hotkey(s, right - CollectBindW, y, CollectBindW);
             hkCollect.Key = collectKey;
             hkCollect.KeyChanged += delegate { RebindHotkeys(); };
             partyPinned.Add(hkCollect);
