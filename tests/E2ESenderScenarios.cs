@@ -96,7 +96,8 @@ namespace PoeChatMacro
                     + "queue is held, then drained", null, false, FocusGate),
                 new E2EScenario("S2a. F8 stops the cycle and leaves the round open; F9 closes it",
                     null, false, MacroKeys),
-                new E2EScenario("S2b. F8 in manual mode, with the lap still typing", null, false, F8DuringALap),
+                new E2EScenario("S2b. F8 pressed again while the manual lap is still typing is refused, and the "
+                    + "channel keeps its one advert", null, false, F8DuringALap),
                 new E2EScenario("S2c. a macro bind's key reaches RunMacro, and the gate keeps its lines off the "
                     + "keyboard", AMacroToRun, false, TheMacroKey),
                 new E2EScenario("S3a. Run now inside an open round: the macro borrows the clipboard, waits for "
@@ -173,18 +174,20 @@ namespace PoeChatMacro
 
         // The program's bugs these scenarios found. A "known" step names one; it
         // is reported, never counted, and fails the day it passes.
-        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
-        {
-            {
-                "manual-f8-rewinds-the-lap",
-                "F8 in manual mode has no \"already running\" guard, so a second press rewinds the lap that is "
-                + "still being typed and the advert goes into the same trade channel twice. The Start BUTTON "
-                + "refuses the press (Shell.cs BuildRunButtons: \"if (running) return;\"); WndProc's HK_START "
-                + "goes straight to ManualCycle (Program.cs), which sets stepIndex = 0 and only then calls "
-                + "LaunchWorker - and LaunchWorker returns at \"if (worker != null && worker.IsAlive)\" without "
-                + "undoing it. The sender, still inside OneStep, carries on from step 0: join, advert, advert"
-            }
-        };
+        //
+        // This area's one finding is FIXED, so the table is empty and every step
+        // here is counted:
+        //   manual-f8-rewinds-the-lap   F8 in manual mode had no "already running"
+        //       guard, so a second press rewound the lap that was still being typed
+        //       and the advert went into the same trade channel twice. The Start
+        //       BUTTON refused the press (Shell.cs BuildRunButtons: "if (running)
+        //       return;"); WndProc's HK_START went straight to ManualCycle, which
+        //       set stepIndex = 0 and only then called LaunchWorker - and
+        //       LaunchWorker returned at "if (worker != null && worker.IsAlive)"
+        //       without undoing it, so the sender, still inside OneStep, carried on
+        //       from step 0: join, advert, advert. ManualCycle refuses the press
+        //       itself now (MainForm.Typing.cs); S2b is the proof.
+        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>();
 
         // ------------------------------------------------------------------ S1
 
@@ -248,8 +251,9 @@ namespace PoeChatMacro
 
         // F8 sends one lap in manual mode, exactly as the button does. Then the
         // lap is frozen on its advert (the sink holds it, as a slow paste would)
-        // and F8 is pressed AGAIN. See the "manual-f8-rewinds-the-lap" entry
-        // above for what the program does with that.
+        // and F8 is pressed AGAIN: the second press is refused, the lap it would
+        // have rewound finishes once, and the channel keeps its one advert. See
+        // the "manual-f8-rewinds-the-lap" entry above for what it used to do.
         private static readonly string[] F8DuringALap =
         {
             "rail-tab       shellTabs 1",
@@ -264,7 +268,14 @@ namespace PoeChatMacro
             "quiet                                      for 1200",
             "red:      count $WTS e2e advert = 7",
             "field     chkManual.Checked = True",
-            "known manual-f8-rewinds-the-lap: check one-advert-per-join"
+            "// one lap, whatever he pressed in the middle of it",
+            "count     /trade 1 en = 1",
+            "count     $WTS e2e advert = 1",
+            "check     one-advert-per-join",
+            "// and the refused press left the lap's own place in the sweep alone:",
+            "// the lap wrapped, so the next channel is 2 and the counter has stepped",
+            "field     tradeNum = 2",
+            "field     cyclesDone = 1"
         };
 
         // ------------------------------------------------------------------ S2c

@@ -102,6 +102,7 @@ namespace PoeChatMacro
             CollapseNeverEnablesStart();
             HotkeysIgnoreTheCollapse();
             AClearedHotkeyIsNotAFault();
+            AManualLapIsNotRewound();
             NothingIsLitWhileStopped();
             TheRailSaysWhatTheSenderIsDoing();
             TheActiveVersionIsNotLit();
@@ -4415,6 +4416,72 @@ namespace PoeChatMacro
                 TestKit.Ok(m2.Run != RailRun.Fault, "the rail's lever is not lit as broken, it says " + m2.Run);
                 TestKit.Ok(string.IsNullOrEmpty(m2.FaultText),
                     "and it has no fault sentence to paint: \"" + m2.FaultText + "\"");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
+        // F8 in manual mode is the Start lever's twin, and the lever has
+        // refused a click while the sender runs since the redesign (Shell.cs
+        // BuildRunButtons: "if (running) return;"). F8 did not: ManualCycle
+        // wrote stepIndex = 0 and LaunchWorker then returned at "the worker is
+        // alive" without undoing it, so the lap in flight carried on from step
+        // 0 and the advert went into the SAME trade channel twice (E2E sender
+        // S2b, manual-f8-rewinds-the-lap).
+        //
+        // The refusal is what is checked here; no sender is started, as
+        // nowhere in this suite is. That one press really does send one lap is
+        // the E2E's job - it has a window with a sink to type into.
+        // ---------------------------------------------------------------
+        private static void AManualLapIsNotRewound()
+        {
+            TestKit.Suite("A manual lap is not rewound by a second press");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                // Belt and braces, as the inbox suite does it: even if a line
+                // escaped, it would wait for a window that does not exist.
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = true;
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+                ((ShadCheck)F(f, "chkManual")).Checked = true;
+
+                // In the middle of a lap: the channel is joined, the advert is
+                // the step still being typed, and the sender is running.
+                SetF(f, "stepIndex", 1);
+                SetF(f, "running", true);
+                Call(f, "ManualCycle");
+                TestKit.Eq(F(f, "stepIndex"), 1, "a press during a lap leaves the lap where it stands");
+                TestKit.Eq(sent.Count, 0, "and types nothing of its own");
+
+                // The other half of the same state: the stop has been posted
+                // (running is false already) but the sender's thread has not
+                // left yet, so LaunchWorker would refuse - and the rewind would
+                // be all that the press did.
+                SetF(f, "running", false);
+                Thread alive = new Thread(delegate() { Thread.Sleep(1500); });
+                alive.IsBackground = true;
+                alive.Start();
+                SetF(f, "worker", alive);
+                try
+                {
+                    Call(f, "ManualCycle");
+                    TestKit.Eq(F(f, "stepIndex"), 1, "a press behind a sender that has not left yet is refused too");
+                    TestKit.Eq(F(f, "running"), false, "and starts nothing");
+                    TestKit.Eq(sent.Count, 0, "and still types nothing");
+                }
+                finally { SetF(f, "worker", null); }
+
+                // Which end of ManualCycle the guard is at, pinned in the text:
+                // the bug was that the rewind was written FIRST and refused
+                // afterwards, by a LaunchWorker that could not undo it.
+                string body = CodeOnly(Body(Src("Program.cs"), "private void ManualCycle(") ?? "");
+                int asks = body.IndexOf("running");
+                int rewind = body.IndexOf("stepIndex = 0");
+                TestKit.Ok(asks >= 0 && rewind > asks,
+                    "ManualCycle asks whether something is already running BEFORE it rewinds the lap");
             }
             finally { f.Dispose(); }
         }
