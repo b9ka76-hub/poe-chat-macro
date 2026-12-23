@@ -3557,34 +3557,55 @@ namespace PoeChatMacro
 
             DecisionLog off = new DecisionLog();
             off.Add(t, -1, false, false, "BUY", "a", "+", "invite 1/5");
-            TestKit.Eq(off.Health(false), "word list (gateway off)",
+            TestKit.Eq(off.Health(false, false), "word list (gateway off)",
                 "the owner turned the gateway off");
 
             DecisionLog ok = new DecisionLog();
             ok.Add(t, 1.2, true, false, "BUY", "a", "+", "invite 1/5");
             ok.Add(t.AddSeconds(5), 1.4, true, false, "BUY", "b", "+", "invite 2/5");
-            TestKit.Eq(ok.Health(true), "gateway ok - 1.3s avg - 0 errors",
+            TestKit.Eq(ok.Health(true, false), "gateway ok - 1.3s avg - 0 errors",
                 "a healthy gateway shows its average");
 
             DecisionLog down = new DecisionLog();
             for (int i = 0; i < 3; i++)
                 down.Add(t.AddSeconds(i), -1, false, true, "BUY", "c" + i, "+", "invite 1/5");
-            TestKit.Eq(down.Health(true), "gateway unreachable - using the word list",
+            TestKit.Eq(down.Health(true, false), "gateway unreachable - using the word list",
                 "nothing but failures reads as unreachable");
 
             // One timeout among good answers is a count, not a verdict.
             down.Add(t.AddSeconds(9), 2.0, true, false, "BUY", "d", "+", "invite 2/5");
-            TestKit.Eq(down.Health(true), "gateway ok - 2.0s avg - 3 errors",
+            TestKit.Eq(down.Health(true, false), "gateway ok - 2.0s avg - 3 errors",
                 "one good answer back and the errors are counted, not fatal");
 
             // Only the last 20 decisions count, so an old outage ages out.
             for (int i = 0; i < 20; i++)
                 down.Add(t.AddSeconds(20 + i), 1.0, true, false, "BUY", "e" + i, "+", "invite 1/5");
-            TestKit.Eq(down.Health(true), "gateway ok - 1.0s avg - 0 errors",
+            TestKit.Eq(down.Health(true, false), "gateway ok - 1.0s avg - 0 errors",
                 "an outage older than 20 decisions is gone from the health line");
 
-            TestKit.Eq(new DecisionLog().Health(true), "gateway on - no decisions yet",
+            TestKit.Eq(new DecisionLog().Health(true, false), "gateway on - no decisions yet",
                 "an empty log claims nothing");
+
+            // A shut-out gateway leaves no mark in the decisions on purpose, so
+            // counting alone forgets the outage: these are the exact windows the
+            // owner's gateway sat dead in while the line said otherwise (E2E G5).
+            DecisionLog gated = new DecisionLog();
+            TestKit.Eq(gated.Health(true, true), "gateway unreachable - using the word list",
+                "a gateway shut out before a single decision is unreachable, not \"no decisions yet\"");
+            for (int i = 0; i < DecisionLog.HealthWindow; i++)
+                gated.Add(t.AddSeconds(i), -1, false, false, "BUY", "q" + i, "zzz", "invite 1/5");
+            TestKit.Eq(gated.Health(true, true), "gateway unreachable - using the word list",
+                "and twenty word-list decisions later it still is: the gate is still shut");
+            TestKit.Eq(gated.Health(true, false), "gateway on - no decisions yet",
+                "the counts on their own are what forgot it - which is why the gate is asked");
+
+            // And the moment the gate opens again the counts decide once more.
+            DecisionLog back = new DecisionLog();
+            back.Add(t, 1.0, true, false, "BUY", "r", "+", "invite 1/5");
+            TestKit.Eq(back.Health(true, true), "gateway unreachable - using the word list",
+                "an answer that landed while the gate was shut does not reopen the line");
+            TestKit.Eq(back.Health(true, false), "gateway ok - 1.0s avg - 0 errors",
+                "with the gate open it is the average again");
         }
 
         // A log that cannot be written must never interrupt a run.

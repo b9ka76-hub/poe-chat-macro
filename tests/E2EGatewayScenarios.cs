@@ -76,8 +76,8 @@ namespace PoeChatMacro
                     null, false, UnauthorizedShutsTheGate),
                 new E2EScenario("G4. the pause ends: one probe, not one call a whisper, and a gateway that answers is believed again",
                     EightSlots, false, TheProbeAndTheRecovery),
-                new E2EScenario("G5. twenty quiet decisions later the health line forgets the outage",
-                    null, false, HealthForgetsTheOutage),
+                new E2EScenario("G5. twenty quiet decisions later the health line still names the outage",
+                    null, false, HealthNamesTheOutage),
                 // Last on purpose, and it must stay last: it is the only scenario
                 // that can be interrupted with a call still on the wire, and a
                 // call that comes back after the next scenario has begun writes
@@ -103,21 +103,20 @@ namespace PoeChatMacro
 
         // The program's bugs these scenarios found. A "known" step names one;
         // it is reported, never counted, and fails the day it passes.
-        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
-        {
-            {
-                "gateway-health-forgets",
-                "The health line stops saying that the gateway is shut out. While the gate is open, "
-                + "ClassifyWhisper deliberately reports the decision as neither an answer nor a failure "
-                + "(read.Gateway = false, read.Failed = false, MainForm.LogEngine.cs ClassifyWhisper), so that "
-                + "the feed does not read \"failed=yes\" on every whisper for five minutes. DecisionLog.Health "
-                + "then counts only the last HealthWindow (20) decisions, and after twenty quiet ones neither "
-                + "an answer nor a failure is left in the window: it returns \"gateway on - no decisions yet\" "
-                + "and the tab reads \"шлюз включён, решений ещё не было\" - with the gateway shut out for up to "
-                + "RetrySeconds (300 s) and every decision being made by the word list. The owner's one "
-                + "indicator that the gateway he pays for is dead says, falsely, that nothing has happened yet"
-            }
-        };
+        //
+        // Empty since gateway-health-forgets was fixed. That one said: twenty
+        // quiet decisions after the gateway was shut out, the health line went
+        // back to "шлюз включён, решений ещё не было". A shut-out gateway
+        // leaves no mark in the decisions on purpose (ClassifyWhisper reports
+        // neither an answer nor a failure, so the feed does not read
+        // "failed=yes" on every whisper for five minutes), and
+        // DecisionLog.Health counted the last HealthWindow (20) decisions and
+        // nothing else - so the owner's one indicator that the gateway he pays
+        // for is dead said, falsely, that nothing had happened yet. Health now
+        // takes the gate's own state as well (DecisionLog.Health(apiOn, shut),
+        // given GatewayGate.Open by RefreshDecisionPane), which is what the
+        // overlay's strip has always read; G5's last step holds it to that.
+        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>();
 
         // ------------------------------------------------------------------ G1
         //
@@ -254,18 +253,19 @@ namespace PoeChatMacro
         // ------------------------------------------------------------------ G5
         //
         // The health line is the owner's only sign that the gateway he pays for
-        // is dead. It is read off the last DecisionLog.HealthWindow decisions,
-        // and a shut-out gateway leaves no mark in them - so twenty quiet
-        // whispers later it says that nothing has happened yet. Built from the
-        // constant, so the day the window changes the scenario follows it.
+        // is dead. It used to be read off the last DecisionLog.HealthWindow
+        // decisions and nothing else, and a shut-out gateway leaves no mark in
+        // them - so twenty quiet whispers later it said that nothing had
+        // happened yet. The twenty are built from the constant, so the day the
+        // window changes the scenario follows it.
         //
         // The twenty whispers all come from one man on purpose: the pool reads
         // one person's lines one at a time and in order, so the twenty-first
         // line being READ proves the twentieth was DECIDED - which is what makes
         // the health line below current rather than merely stale.
-        private static readonly string[] HealthForgetsTheOutage = BuildHealthForgets();
+        private static readonly string[] HealthNamesTheOutage = BuildHealthNamesTheOutage();
 
-        private static string[] BuildHealthForgets()
+        private static string[] BuildHealthNamesTheOutage()
         {
             List<string> s = new List<string>();
             s.Add("gateway   on garbage");
@@ -282,10 +282,11 @@ namespace PoeChatMacro
             s.Add("red:      field gatewayGate.Open = False");
             s.Add("field     gatewayGate.Open = True");
             s.Add("gateway   calls = 2");
-            s.Add("// What he is shown. If THIS line ever fails, the known failure under");
-            s.Add("// it was fixed and both steps should go.");
-            s.Add("gateway   health шлюз включён, решений ещё не было   within 6000");
-            s.Add("known gateway-health-forgets: gateway health шлюз не отвечает   within 2000");
+            s.Add("// What he is shown: the same sentence as before the twenty, because");
+            s.Add("// nothing about the outage has changed - the gate is still shut and every");
+            s.Add("// one of those twenty was decided by the word list. It used to read");
+            s.Add("// \"шлюз включён, решений ещё не было\" here (gateway-health-forgets).");
+            s.Add("gateway   health шлюз не отвечает, решаю по словам   within 6000");
             return s.ToArray();
         }
 
