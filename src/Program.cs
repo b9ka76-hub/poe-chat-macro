@@ -386,7 +386,7 @@ namespace PoeChatMacro
                 OverlayW = OverlayChatWindow.DefaultW;
                 OverlayH = OverlayChatWindow.DefaultH;
             }
-            OverlayGlass = Clamp(OverlayGlass, MainForm.GlassMin, MainForm.GlassMax, 80);
+            OverlayGlass = Clamp(OverlayGlass, MainForm.GlassMin, MainForm.GlassMax, 100);
             OverlayScale = Clamp(OverlayScale, MainForm.ScaleMin, MainForm.ScaleMax, 100);
             Words = MigrateWords();
             AnswerRu = null;

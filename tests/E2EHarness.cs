@@ -692,7 +692,10 @@ namespace PoeChatMacro
             }
         }
 
-        public string JournalText(string kind, bool sinceMark, string except)
+        // except: the openings of lines this reader does not want back. More than one, because a
+        // scenario that switches the overlay on gets an ERROR the harness itself causes (the shield
+        // cannot take seams the harness is already holding).
+        public string JournalText(string kind, bool sinceMark, params string[] except)
         {
             lock (gate)
             {
@@ -700,11 +703,19 @@ namespace PoeChatMacro
                 for (int i = sinceMark ? journalMark : 0; i < journal.Count; i++)
                 {
                     if (kind.Length > 0 && journal[i][0] != kind) continue;
-                    if (except.Length > 0 && journal[i][1].StartsWith(except, StringComparison.Ordinal)) continue;
+                    if (Excepted(journal[i][1], except)) continue;
                     show.Add(journal[i][0] + " " + journal[i][1]);
                 }
                 return string.Join(" | ", show.ToArray());
             }
+        }
+
+        private static bool Excepted(string text, string[] except)
+        {
+            if (except == null) return false;
+            foreach (string one in except)
+                if (!string.IsNullOrEmpty(one) && text.StartsWith(one, StringComparison.Ordinal)) return true;
+            return false;
         }
 
         // Reads what the program appended to its journal since the last call,

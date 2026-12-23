@@ -459,7 +459,7 @@ namespace PoeChatMacro
             "log", "press", "hold", "release", "mark", "game-in-front", "count", "last", "nojournal",
             "field", "check", "frame", "panel", "seen", "phone", "tab", "press-text",
             "frame-read", "set", "click", "aged", "logsplit", "replace", "refuse", "gateway",
-            "hotkey", "clipboard", "rail-tab", "rail-click", "handover" };
+            "hotkey", "clipboard", "rail-tab", "rail-click", "handover", "overlay" };
 
         public bool Expects
         {
@@ -802,6 +802,9 @@ namespace PoeChatMacro
                 case "rail-click": detail = E2ESenderSteps.Click(h, st.Arg); return detail.Length == 0;
                 case "hotkey": detail = E2ESenderSteps.Hotkey(h, st.Arg); return detail.Length == 0;
                 case "clipboard": detail = E2ESenderSteps.Board(st.Arg); return detail.Length == 0;
+                // The widgets area's own step: what the overlay window really DRAWS, and what the feed
+                // behind it still holds (tests\E2EWidgetScenarios.cs, where its sub-words are listed).
+                case "overlay": detail = E2EWidgetScenarios.Step(h, st.Arg); return detail.Length == 0;
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
@@ -831,8 +834,12 @@ namespace PoeChatMacro
             TestKit.Check(h.MouseCount() == 0, "nothing moved or clicked the mouse", h.MouseText());
             string faults = h.HookFaults();
             TestKit.Check(faults.Length == 0, "no listener at a seam failed", faults);
-            // The one expected ERROR: a window with no model.bin beside it says it is blind.
-            string errors = h.JournalText(Journal.Error, false, "eyes off");
+            // The expected ERRORs. One: a window with no model.bin beside it says it is blind.
+            // Two: the overlay's shield cannot stand inside a suite, because the HARNESS holds the
+            // two seams it needs (ScreenGrab.GrabHook and PoeMouse.SendHook - OverlayShield.Start
+            // refuses while anybody else has them), so every scenario that switches the overlay on
+            // journals that line. It is the harness' own doing, not the program's.
+            string errors = h.JournalText(Journal.Error, false, "eyes off", "щит не встал");
             TestKit.Check(errors.Length == 0, "the journal holds no ERROR line", Cut(errors));
             Console.WriteLine("      " + took.ElapsedMilliseconds + " ms");
         }

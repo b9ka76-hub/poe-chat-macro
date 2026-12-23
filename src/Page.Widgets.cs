@@ -291,7 +291,7 @@ namespace PoeChatMacro
             FeedChannel others = cfg.FeedOthersGlobal ? FeedChannel.Global : FeedChannel.Trade;
             feedFilter = new FeedFilter(!cfg.FeedHideMine, !cfg.FeedHideWhispersOut,
                                         !cfg.FeedHideWhispersIn, !cfg.FeedHideOthers, others);
-            overlayGlass = Settings.Clamp(cfg.OverlayGlass, GlassMin, GlassMax, 80);
+            overlayGlass = Settings.Clamp(cfg.OverlayGlass, GlassMin, GlassMax, 100);
             overlayScale = Settings.Clamp(cfg.OverlayScale, ScaleMin, ScaleMax, 100);
         }
 
@@ -340,9 +340,14 @@ namespace PoeChatMacro
 
         // ---------------------------------------------------------------- what the window is told
 
+        // Reload BEFORE Refresh: Refresh only redraws the strip and the player list, and the ROWS are
+        // what a tick box changes. Without the Reload a box he unticked took effect only when the next
+        // chat line happened to arrive.
         private void RefreshOverlay()
         {
-            if (overlay != null && overlay.Open) overlay.Refresh();
+            if (overlay == null || !overlay.Open) return;
+            overlay.Reload();
+            overlay.Refresh();
         }
 
         // Back onto the game's chat box, open or closed: a window he has dragged off his screen is a
