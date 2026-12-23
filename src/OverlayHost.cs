@@ -1488,8 +1488,49 @@ namespace PoeChatMacro
         }
 
         // What the list says, built under the same locks every other reader of this state uses.
+        /// <summary>The owner could only see the party block by selling: it appears with the first
+        /// invite of a round and sits beside the portraits only once the panel is calibrated. That
+        /// made it impossible to place or to judge without a live round, so the Widgets page can put
+        /// it into this standing example - invented buyers, his own asking price; no ledger is
+        /// touched, nothing is recorded and nothing is journalled.</summary>
+        private volatile bool payDemo;
+
+        internal void SetPayDemo(bool on)
+        {
+            payDemo = on;
+            if (overlay != null) overlay.Refresh();
+        }
+
+        internal bool PayDemoOn { get { return payDemo; } }
+
+        private PayView DemoPay()
+        {
+            int price = askPriceDiv > 0 ? (int)askPriceDiv : 4;
+            PayView v = new PayView();
+            v.On = true;
+            v.Phase = PayPhase.Recruiting;
+            v.Slots = inviteSlots > 0 ? inviteSlots : Settings.DefaultSlots;
+            v.Target = v.Slots;
+            v.InParty = 4;
+            v.Round = 1;
+            v.Rounds = PayRounds;
+            v.Panel = PanelNow();
+            v.Rows = new PayRowView[]
+            {
+                new PayRowView("Demo_One", price, price, PayState.Paid),
+                new PayRowView("Demo_Two", price, 0, PayState.InParty),
+                new PayRowView("Demo_Three", price, price / 2, PayState.Underpaid),
+                new PayRowView("Demo_Four", price, 0, PayState.InParty),
+                new PayRowView("Demo_Five", price, 0, PayState.Invited)
+            };
+            v.Order = new string[] { "Demo_One", "Demo_Two", "Demo_Three", "Demo_Four" };
+            v.OrderSlots = new int[] { 0, 1, 2, 3 };
+            return v;
+        }
+
         private PayView ReadPay(StripFacts f)
         {
+            if (payDemo) return DemoPay();
             Ledger led;
             RowsReading order;
             lock (payLock) { led = payLedger; order = payOrder; }

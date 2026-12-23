@@ -58,6 +58,9 @@ namespace PoeChatMacro
             // ---- the switch, and the one thing a new owner has to be told about his game's own settings.
             chkOverlayWidgets = Kit.Check(page, "Show the overlay over the game chat", x, y);
             chkOverlayWidgets.Checked = overlayOn;
+            // The ONE box for this switch now: SetOverlayOn syncs whatever `chkOverlay` points at,
+            // and there is no second box on the settings page to disagree with it.
+            chkOverlay = chkOverlayWidgets;
             chkOverlayWidgets.CheckedChanged += delegate
             {
                 if (chkOverlayWidgets.Checked != overlayOn) SetOverlayOn(chkOverlayWidgets.Checked);
@@ -68,6 +71,23 @@ namespace PoeChatMacro
                          + "Chat Box Height в минимум и Chat Font Size = Small.",
                      x, y, Kit.ClientW - 2 * Kit.PadX, 2 * Kit.LineH);
             y += 2 * Kit.LineH + Kit.Gap12;
+
+            // The party block cannot be seen without selling: it needs a round with somebody invited
+            // and a calibrated panel. This puts a standing example on screen so he can place it,
+            // judge the glass and check his calibration with nobody in the party.
+            var btnPayDemo = Kit.Button(page, PayDemoOn ? "Убрать пример" : "Показать пример", KitButton.Quiet, x, y, 0);
+            btnPayDemo.Click += delegate
+            {
+                SetPayDemo(!PayDemoOn);
+                btnPayDemo.Text = PayDemoOn ? "Убрать пример" : "Показать пример";
+            };
+            y += Kit.RowH + Kit.Gap4;
+
+            Kit.Note(page, "Пример строк оплаты напротив панели пати - выдуманные покупатели, "
+                         + "твоя цена. Ничего не записывается. Нужен оверлей включённым и "
+                         + "нажатая Calibrate, иначе строки не встанут напротив портретов.",
+                     x, y, Kit.ClientW - 2 * Kit.PadX, 3 * Kit.LineH);
+            y += 3 * Kit.LineH + Kit.Gap12;
 
             // ---- the four check boxes of the brief, in its own order, and the two bulk buttons.
             Kit.Head(page, "What the feed shows", x, y);

@@ -307,35 +307,6 @@ namespace PoeChatMacro
                 ArmHandover("slots lowered to " + HandoverMaxSlots, false);
             };
 
-            // ---- the overlay over the game's chat. It belongs in this section: like the two
-            // switches above it, it is about the game's own screen. Off until he asks - nothing is
-            // created, and the log is not read for it, while the box is clear.
-            chkOverlay = Kit.Check(s, "Show the overlay over the game chat", 0, y);
-            chkOverlay.Checked = overlayOn;
-            chkOverlay.CheckedChanged += delegate { SetOverlayOn(chkOverlay.Checked); };
-            Kit.Help(s, chkOverlay,
-                "Окно поверх чата игры: лента чата, под каждым dm - серой строкой, "
-                + "что решил бот и почему, а сверху приколота строка пати - она "
-                + "остаётся на месте, лента прокручивается под ней.\r\n\r\n"
-                + "Открывается на правой части чата: x 160-701, y 560-829 - это "
-                + "чат при минимальной высоте и мелком шрифте. Первые 160 "
-                + "столбцов оставлены игре нарочно: именно эту полосу программа "
-                + "снимает с экрана, чтобы считать пати, и окно над ней пришлось "
-                + "бы прятать на каждом снимке - оно бы мигало пару раз в "
-                + "секунду. Тащи его за середину, растягивай за края; полоса "
-                + "прокрутки появляется, только когда на ней курсор. Куда "
-                + "поставил - там и откроется в следующий раз.\r\n\r\n"
-                + "Клик по окну не забирает фокус у игры, и в собственные снимки "
-                + "экрана программа его не пускает - счёт пати по экрану работает "
-                + "как раньше. Над строками пати и над стопкой оповещений окно "
-                + "стоять не может: пока тащишь туда, рамка краснеет, отпустишь - "
-                + "окно вернётся.\r\n\r\n"
-                + "Кнопки на строках-вопросах (Reply, Invite, Reply and invite, "
-                + "Skip) пока нарисованы, но не работают - они приедут со "
-                + "следующим обновлением.\r\n\r\n"
-                + "Пока окно открыто, программа читает лог игры, даже если "
-                + "автоинвайт выключен: иначе ленте неоткуда взяться.",
-                470);
 
             // The bar measures the rows above; FitScreenNote sizes the note and tells the bar what that did.
             partyScroll = Ui.Scroll(s);
