@@ -55,16 +55,26 @@ namespace PoeChatMacro
             InviteConfig cfg = Cfg();
             cfg.Slots = 4;
             cfg.OnlyGameFull = false;
+            // The refill is a setting and it is off by default (InviteConfig.ResumeOnLeave). Without it no
+            // short count re-opens anything and the leaver below would prove nothing about the give-back,
+            // which is what this test is for: the latch (WasFull), not the switch.
+            cfg.ResumeOnLeave = true;
             InviteEngine e = New(cfg);
 
             DateTime t0 = T0;
             e.NewRound(t0);
-            for (int i = 0; i < 4; i++) e.Feed(Line("@From Nick" + i + ": +"), t0.AddSeconds(5));
+            // The fourth invite is the one that spends the last slot, so the engine announces the fill
+            // there (InviteEngine.SendInvite -> StopClock), not on the frame that confirms it. Counted
+            // across both, because what this round promises is ONE announcement, wherever it falls.
+            int filled = 0;
+            for (int i = 0; i < 4; i++)
+                filled += Count(e.Feed(Line("@From Nick" + i + ": +"), t0.AddSeconds(5)),
+                                ActionKind.PartyFilled);
 
             // the panel agrees: full, announced, the clock stopped at the real five seconds
             List<InviteAction> full = e.SeeParty(4, t0.AddSeconds(5), true);
             TestKit.Eq(Count(full, ActionKind.StopCycle), 1, "полная пати остановила круг рекламы");
-            TestKit.Eq(Count(full, ActionKind.PartyFilled), 1, "и объявила сбор - один раз");
+            TestKit.Eq(filled + Count(full, ActionKind.PartyFilled), 1, "и объявила сбор - один раз");
             TestKit.Eq((int)Math.Round(e.FillSeconds), 5, "за пять секунд");
             double frozen = e.Elapsed(t0.AddSeconds(5));
 
