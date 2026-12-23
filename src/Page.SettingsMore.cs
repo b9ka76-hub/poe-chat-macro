@@ -35,6 +35,19 @@ namespace PoeChatMacro
         // that edge, and these step left of it instead of lying under the thumb.
         private readonly List<Control> partyPinned = new List<Control>();
 
+        // The most Party slots the automatic handover can work with, and the same four
+        // HandoverSettings.Ready refuses a fifth over ("мест в пати больше четырёх",
+        // src\HandoverRun.cs): the game's party holds six, the sixth seat is the runner's, and he has to be
+        // IN the party while the owner still is to be made its leader. Four buyers + the runner + him = six.
+        // The two numbers are pinned to each other by a check in the suites, so neither can drift alone.
+        private const int HandoverMaxSlots = 4;
+        // What the section says after it has lowered the field. One sentence: what it did, and why. Built
+        // from the number above, so the sentence cannot say four while the code sets something else.
+        private static readonly string HandoverSlotsNote =
+            "Поставил Party slots: " + HandoverMaxSlots + " - шестое место в пати нужно бегуну.";
+        // Where that sentence is written. Empty until the box is ticked over a bigger number.
+        private Label lblHandoverSlots;
+
         private static int NoteLineH(Font f)
         {
             return TextRenderer.MeasureText("Ag", f, new Size(int.MaxValue, int.MaxValue), NoteFlags).Height;
@@ -254,6 +267,37 @@ namespace PoeChatMacro
 
             // The automatic handover's own rows, beside the two above (handover design v5, section 9).
             BuildHandoverRows(s, ref y);
+
+            // Ticking "Hand it over by itself when the party is full" over five slots armed NOTHING: the
+            // party holds six and the sixth seat is the runner's, so HandoverSettings.Ready refuses five and
+            // the tick only left a refusal reason behind - and Party slots is five out of the box
+            // (src\Program.cs, inviteSlots). The owner's call on 2026-12-23: four buyers is right, so the box
+            // LOWERS the field instead of refusing, and says so here. He can put the five back; then it
+            // refuses as before, which is the honest answer to "five buyers AND a handover".
+            //
+            // Through the field, not the variable: numSlots.ValueChanged is what tells the engine
+            // (SyncEngineConfig) and what the owner sees. And the watch is asked again, because the box's own
+            // handler - added in BuildHandoverRows, which runs before this one - has already been refused by
+            // the very five this is about; a handler cannot be put in front of one already subscribed.
+            // One row narrower than the section, because this row is what tips it over the page: the bar
+            // appears, ShadScroll.Place puts it at SectionW - Ui.PageX - ColumnW, and PinPartyRight gives the
+            // screen note everything up to Gap4 before that. The same edge here, fixed, so the note needs no
+            // resize of its own and cannot wrap differently once the bar is up (WiringTests "Nothing clips
+            // the window" measures against bar.Left, and caught this at 356).
+            int slotsNoteW = right - Ui.PageX - Ui.ScrollbarW - Kit.Gap4;
+            lblHandoverSlots = Kit.Note(s, "", 0, y, slotsNoteW,
+                Kit.NoteHeight(HandoverSlotsNote, slotsNoteW));
+            y = Kit.Bottom(lblHandoverSlots) + Kit.Gap4;
+            chkAutoHandover.CheckedChanged += delegate
+            {
+                if (!chkAutoHandover.Checked || numSlots == null) return;
+                if (numSlots.Value <= HandoverMaxSlots) return;
+                numSlots.Value = HandoverMaxSlots;
+                lblHandoverSlots.Text = HandoverSlotsNote;
+                J(Journal.Party, "party slots lowered to " + HandoverMaxSlots
+                    + ": the automatic handover was ticked");
+                ArmHandover("slots lowered to " + HandoverMaxSlots, false);
+            };
 
             // ---- the overlay over the game's chat. It belongs in this section: like the two
             // switches above it, it is about the game's own screen. Off until he asks - nothing is
@@ -480,9 +524,26 @@ namespace PoeChatMacro
             y += Kit.ListPitch;
 
             Kit.Caption(s, "Bot token", 0, y);
-            inpTgToken = Kit.Input(s, SettingsWideX, y, right - SettingsWideX, "8123456789:AAH...");
+            // Masked, with a Show button beside it - the same row inpApiKey and btnShowKey make in
+            // Auto-invite, built the same way. The token is the one secret that hands a stranger the bot:
+            // everything sent to it from then on, including the journal "Upload log" sends with nicknames
+            // and message text in it. It was in clear here until 2026-12-23, when a screenshot of this page
+            // cost a trip to BotFather for a new one. Nothing in this program ever PRINTS the token - not a
+            // log line, not a test - so the box is the only place it can leak from.
+            var btnShowToken = Kit.Button(s, "Show", KitButton.Text, 0, y, Kit.ButtonW("Show", KitButton.Text));
+            btnShowToken.Left = right - btnShowToken.Width;
+            inpTgToken = Kit.Input(s, SettingsWideX, y, btnShowToken.Left - Kit.Gap8 - SettingsWideX,
+                "8123456789:AAH...");
             inpTgToken.Text = tgToken;
+            inpTgToken.Inner.UseSystemPasswordChar = true;
             inpTgToken.Inner.TextChanged += delegate { tgToken = inpTgToken.Text; };
+            btnShowToken.Click += delegate
+            {
+                bool hidden = inpTgToken.Inner.UseSystemPasswordChar;
+                inpTgToken.Inner.UseSystemPasswordChar = !hidden;
+                btnShowToken.Text = hidden ? "Hide" : "Show";
+                btnShowToken.Invalidate();
+            };
             y += Kit.ListPitch;
 
             var btnTgChat = Kit.Button(s, "Find my chat", KitButton.Quiet, 0, y, 0);
