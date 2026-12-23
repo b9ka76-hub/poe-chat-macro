@@ -272,10 +272,18 @@ namespace PoeChatMacro
         {
             ShadScroll bar = Ui.Scroll(s);
             bar.AfterLayoutMeasured(Kit.PadY);
-            int edge = ShadScroll.Needed(bar.ContentHeight, bar.ViewHeight) ? bar.Left - Kit.Gap4 : Kit.SectionW;
+            int edge = SectionEdge(bar);
             if (pinned == null) return bar;
             foreach (Control c in pinned) c.Left = edge - c.Width;
             return bar;
+        }
+
+        // The edge a section's right-hand controls end on: left of the bar's own column while the bar
+        // is needed, the section's own edge while it is not. A control that SPANS the section (the
+        // learned well) takes this as its WIDTH; a control pinned to the right takes it as its right.
+        private static int SectionEdge(ShadScroll bar)
+        {
+            return ShadScroll.Needed(bar.ContentHeight, bar.ViewHeight) ? bar.Left - Kit.Gap4 : Kit.SectionW;
         }
 
         // ------------------------------------------------------------------ Оверлей
@@ -395,6 +403,18 @@ namespace PoeChatMacro
             // The bar belongs to the SECTION, never to the page (docs/REDESIGN.md section 5). ShowTaught
             // re-measures it, because a row added to the well is what makes the section outgrow its 398 px.
             widgetsScroll = SealWidgetSection(s, new Control[] { selFeedChannel });
+
+            // The well SPANS the section, so it ends on the sealed edge like the pinned field does -
+            // and everything inside it is measured off its width: the empty note here, and every row
+            // ShowTaught lays out (a row is as wide as the well, so a well left at Kit.SectionW clips
+            // the note today and clips the first learned word the moment one exists).
+            int wellEdge = SectionEdge(widgetsScroll);
+            if (taughtWell.Width != wellEdge)
+            {
+                taughtWell.Width = wellEdge;
+                lblTaughtEmpty.Width = wellEdge - 2 * Kit.Gap8;
+                ShowTaught();
+            }
         }
 
         // ------------------------------------------------------------------ Окно
