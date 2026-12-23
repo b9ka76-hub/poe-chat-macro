@@ -22,6 +22,7 @@ namespace PoeChatMacro
             TaughtTests.RunAll();
             OverlayModelTests.RunAll();
             OverlayWindowTests.RunAll();
+            OverlayHostTests.RunAll();
             UpdaterTests.RunAll();
             VocabTests.RunAll();
             TelegramTests.RunAll();

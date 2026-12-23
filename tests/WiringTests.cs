@@ -772,6 +772,8 @@ namespace PoeChatMacro
                 SetF(f, "promoteOn", true);
                 SetF(f, "runnerNick", "TheRunner");
                 SetF(f, "promoteDy", 95);
+                SetF(f, "overlayOn", true);
+                SetF(f, "overlayBounds", new Rectangle(40, 500, 800, 300));
 
                 Settings snap = (Settings)Call(f, "CaptureSettings");
 
@@ -800,6 +802,9 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.RunnerNick, "TheRunner", "CaptureSettings keeps RunnerNick");
                 TestKit.Eq(snap.PromoteOffsetKnown, true, "CaptureSettings keeps that the offset is known");
                 TestKit.Eq(snap.PromoteDy, 95, "CaptureSettings keeps the learned menu offset");
+                TestKit.Eq(snap.OverlayOn, true, "CaptureSettings keeps OverlayOn");
+                TestKit.Eq(new Rectangle(snap.OverlayX, snap.OverlayY, snap.OverlayW, snap.OverlayH),
+                    new Rectangle(40, 500, 800, 300), "CaptureSettings keeps where he put the overlay");
 
                 // The second half of the theme switch: BuildUi(snapshot) must
                 // put every value back into the live fields, or the capture was
@@ -830,6 +835,9 @@ namespace PoeChatMacro
                 TestKit.Eq(F(f, "runnerNick"), "TheRunner", "BuildUi restores runnerNick");
                 TestKit.Eq(F(f, "promoteDy"), 95,
                     "BuildUi restores the learned menu offset - a theme switch does not forget it");
+                TestKit.Eq(F(f, "overlayOn"), true, "BuildUi restores the overlay switch");
+                TestKit.Eq(F(f, "overlayBounds"), new Rectangle(40, 500, 800, 300),
+                    "BuildUi restores where the overlay was - a theme switch does not move it");
 
                 // Carry-over 1: the asking price is no longer hardcoded in the
                 // classifier. Adopting the settings must move it, or "за 4
@@ -2431,6 +2439,7 @@ namespace PoeChatMacro
             { "lblScreen", "Settings > Party and screen" }, { "chkResume", "Settings > Party and screen" },
             { "chkInviteBack", "Settings > Party and screen" }, { "inpSocialKey", "Settings > Party and screen" },
             { "chkPromote", "Settings > Party and screen" }, { "inpRunner", "Settings > Party and screen" },
+            { "chkOverlay", "Settings > Party and screen" },
 
             { "inpLogPath", "Settings > Auto-invite" }, { "selModel", "Settings > Auto-invite" },
             { "inpApiKey", "Settings > Auto-invite" }, { "chkApi", "Settings > Auto-invite" },

@@ -1,0 +1,688 @@
+﻿// The overlay's wiring: the switch, the settings, the feed reaching the painter, the party strip,
+// the shield and the window's styles. Subject: src\OverlayHost.cs.
+//
+// Somebody is playing on the machine these run on, so NO window is ever shown here: OverlayHost.Shower
+// is swapped for one that only makes the handle. Nothing is typed, clicked or pressed; the only names
+// and chat lines in this file are invented.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Reflection;
+using System.Windows.Forms;
+
+namespace PoeChatMacro
+{
+    internal static class OverlayHostTests
+    {
+        private const string Buyer = "Testy_Buyer";
+        private const string Seller = "Testy_Seller";
+
+        private static object F(object o, string name)
+        {
+            FieldInfo fi = o.GetType().GetField(name,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (fi == null) throw new Exception("no field " + name);
+            return fi.GetValue(o);
+        }
+
+        private static void SetF(object o, string name, object value)
+        {
+            FieldInfo fi = o.GetType().GetField(name,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (fi == null) throw new Exception("no field " + name);
+            fi.SetValue(o, value);
+        }
+
+        private static object Call(object o, string name, params object[] args)
+        {
+            foreach (MethodInfo cand in o.GetType().GetMethods(BindingFlags.Instance
+                | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public))
+                if (cand.Name == name && cand.GetParameters().Length == args.Length)
+                    return cand.Invoke(o, args);
+            throw new Exception("no method " + name + "/" + args.Length);
+        }
+
+        // A handle, no window: everything the host does needs one, and nothing here needs a desktop.
+        private static void HandleOnly(Form w)
+        {
+            IntPtr unused = w.Handle;
+            GC.KeepAlive(unused);
+        }
+
+        private static void Run(string suite, Action test)
+        {
+            TestKit.Suite(suite);
+            Action<Form> was = OverlayHost.Shower;
+            OverlayHost.Shower = HandleOnly;
+            try { test(); }
+            catch (Exception ex)
+            {
+                TestKit.Check(false, "the test ran to its end",
+                    ex.GetType().Name + ": " + ex.Message);
+            }
+            finally { OverlayHost.Shower = was; }
+        }
+
+        public static int RunAll()
+        {
+            Run("Overlay: nothing exists until he asks", NothingUntilHeAsks);
+            Run("Overlay: the switch opens and closes the window", TheSwitchOpensAndCloses);
+            Run("Overlay: the settings round-trip", TheSettingsRoundTrip);
+            Run("Overlay: the feed reaches the painter", TheFeedReachesThePainter);
+            Run("Overlay: the question line's buttons", TheQuestionLineHasButtons);
+            Run("Overlay: the party strip", ThePartyStrip);
+            Run("Overlay: the party strip is pinned", ThePartyStripIsPinned);
+            Run("Overlay: the party strip is one optical size", TheStripIsOneOpticalSize);
+            Run("Overlay: the shield knows the window", TheShieldKnowsTheWindow);
+            Run("Overlay: the live shield after a reopen", TheLiveShieldAfterAReopen);
+            Run("Overlay: the default place is outside what the program reads",
+                TheDefaultPlaceIsOutsideTheReadBands);
+            Run("Overlay: the window's styles and place", TheWindowStylesAndPlace);
+            return TestKit.Fails;
+        }
+
+        // ------------------------------------------------------------------ the switch
+
+        private static void NothingUntilHeAsks()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                TestKit.Eq(f.OverlayOn, false, "a fresh form has the overlay off");
+                TestKit.Eq(F(f, "overlay"), null, "and no host is made");
+                TestKit.Eq(F(f, "overlayShield"), null, "and no shield is made");
+                TestKit.Eq(f.FeedWanted, false, "and nobody wants the log read");
+                TestKit.Eq(f.OverlayBounds, OverlayChatWindow.Default(),
+                    "it would open over the game's chat box");
+            }
+            finally { f.Dispose(); }
+        }
+
+        private static void TheSwitchOpensAndCloses()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                // A calibrated party panel, so the ban below has something to ban.
+                PanelShape shape = new PanelShape();
+                shape.Y0 = 120; shape.Pitch = 40; shape.X0 = 10; shape.X1 = 260; shape.Edge = 3;
+                Call(f, "SetPanel", shape);
+
+                f.SetOverlayOn(true);
+                OverlayHost host = (OverlayHost)F(f, "overlay");
+                TestKit.Ok(host != null && host.Open, "switching it on makes the one window");
+                TestKit.Ok(f.FeedWanted, "and asks for the log to be read");
+                OverlayChatWindow w = host.Window;
+                TestKit.Ok(w != null && !w.IsDisposed, "the window is alive");
+
+                f.SetOverlayOn(true);
+                TestKit.Ok(ReferenceEquals(host.Window, w), "switching it on twice makes no second window");
+
+                // It may not be put over what the program reads off the screen.
+                TestKit.Ok(w.Allowed != null, "the window knows which places are banned");
+                TestKit.Eq(w.Allowed(new Rectangle(0, 560, 702, 270)), true,
+                    "over the game's chat box is allowed");
+                TestKit.Eq(w.Allowed(new Rectangle(0, 100, 702, 270)), false,
+                    "over the party rows is not");
+
+                f.SetOverlayOn(false);
+                TestKit.Ok(!host.Open, "switching it off takes the window down");
+                TestKit.Ok(w.IsDisposed, "and disposes it");
+                TestKit.Eq(f.FeedWanted, false, "and withdraws the request for the log");
+                TestKit.Eq(F(f, "overlayShield"), null, "and lets the shield's hooks go");
+
+                // Closing the form must not leave a window over his game.
+                f.SetOverlayOn(true);
+                OverlayChatWindow again = ((OverlayHost)F(f, "overlay")).Window;
+                Call(f, "CloseOverlay");
+                TestKit.Ok(again.IsDisposed, "closing the program takes the overlay with it");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ the settings
+
+        private static void TheSettingsRoundTrip()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Rectangle moved = new Rectangle(40, 500, 800, 300);
+                SetF(f, "overlayOn", true);
+                SetF(f, "overlayBounds", moved);
+
+                Settings snap = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(snap.OverlayOn, true, "CaptureSettings keeps OverlayOn");
+                TestKit.Eq(snap.OverlayX, 40, "CaptureSettings keeps where he put it (x)");
+                TestKit.Eq(snap.OverlayY, 500, "CaptureSettings keeps where he put it (y)");
+                TestKit.Eq(snap.OverlayW, 800, "CaptureSettings keeps how wide he made it");
+                TestKit.Eq(snap.OverlayH, 300, "CaptureSettings keeps how tall he made it");
+
+                // The other half of a theme switch or a profile load.
+                SetF(f, "overlayOn", false);
+                SetF(f, "overlayBounds", OverlayChatWindow.Default());
+                Call(f, "BuildUi", snap);
+                TestKit.Eq(F(f, "overlayOn"), true, "BuildUi restores the switch");
+                TestKit.Eq(F(f, "overlayBounds"), moved, "BuildUi restores the place");
+                ShadCheck box = (ShadCheck)F(f, "chkOverlay");
+                TestKit.Ok(box != null && box.Checked, "and the check box shows it");
+                TestKit.Eq(F(f, "overlay"), null, "a profile load does not conjure the window up");
+
+                // An old profile: every field deserialises to zero, and zero must mean off, at the
+                // measured default place.
+                Settings old = new Settings();
+                old.OverlayOn = false;
+                old.OverlayX = 0; old.OverlayY = 0; old.OverlayW = 0; old.OverlayH = 0;
+                old.NormaliseInvite();
+                TestKit.Eq(old.OverlayOn, false, "an old profile has the overlay off");
+                TestKit.Eq(new Rectangle(old.OverlayX, old.OverlayY, old.OverlayW, old.OverlayH),
+                    OverlayChatWindow.Default(), "and the default place over the game's chat box");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ the feed
+
+        private static OverlayHost Host(ChatFeed feed, OverlayShield shield, out OverlayState state)
+        {
+            OverlayState s = new OverlayState();
+            s.Checks = StripChecks.Default;
+            s.Filter = FeedFilter.AllOn();
+            s.MyName = Seller;
+            state = s;
+            OverlayState copy = s;
+            return new OverlayHost(feed, delegate() { return shield; }, delegate() { return copy; }, null);
+        }
+
+        private static List<string> TextLines(OverlayChatWindow w)
+        {
+            var all = new List<string>();
+            for (int i = 0; i < w.LineCount; i++)
+            {
+                OverlayLine l = w.LineAt(i);
+                all.Add(l.Kind + ": " + l.Text);
+            }
+            return all;
+        }
+
+        private static void TheFeedReachesThePainter()
+        {
+            ChatFeed feed = new ChatFeed(50, null);
+            OverlayState state;
+            OverlayHost host = Host(feed, null, out state);
+            try
+            {
+                DateTime t = new DateTime(2026, 12, 23, 21, 4, 0);
+                feed.Add(t, FeedChannel.Trade, "Someone_Else", "", "wts a map", false);
+                host.Show(OverlayChatWindow.Default());
+                OverlayChatWindow w = host.Window;
+                TestKit.Ok(w.LineCount >= 1, "what the feed already held is on screen when it opens");
+
+                FeedLine dm = feed.Add(t.AddSeconds(5), FeedChannel.WhisperIn, Buyer, "", "beru", true);
+                TestKit.Ok(TextLines(w).Contains("Message: @From " + Buyer + ": beru"),
+                    "a new whisper arrives as its own line");
+
+                feed.Decide(dm.Id, ChatLabel.Buy, "", true, false, "invite 3/5", 0);
+                List<string> lines = TextLines(w);
+                TestKit.Ok(lines.Contains("Verdict: BUY gw приглашён 3/5"),
+                    "and the verdict follows it as a grey line of its own");
+                TestKit.Ok(!lines.Contains("Question: BUY gw приглашён 3/5"),
+                    "an answered dm gets no buttons");
+
+                // The filter decides what is shown, and nothing else.
+                TestKit.Eq(OverlayModel.Shows(FeedFilter.AllOff(), dm, Seller), false,
+                    "with every box clear nothing is shown");
+            }
+            finally { host.Dispose(); }
+        }
+
+        private static void TheQuestionLineHasButtons()
+        {
+            ChatFeed feed = new ChatFeed(50, null);
+            OverlayState state;
+            OverlayHost host = Host(feed, null, out state);
+            try
+            {
+                host.Show(OverlayChatWindow.Default());
+                FeedLine dm = feed.Add(new DateTime(2026, 12, 23, 21, 10, 0), FeedChannel.WhisperIn,
+                                       Buyer, "", "a question nobody could answer", true);
+                feed.Decide(dm.Id, ChatLabel.Question, "price", true, false, "needs answer", 0);
+
+                List<string> lines = TextLines(host.Window);
+                TestKit.Ok(lines.Contains("Question: QUESTION:PRICE gw нужен ответ"),
+                    "a question he must answer is drawn as a question line");
+                TestKit.Ok(lines.Contains("Verdict: " + OverlayChatWindow.ButtonsNote),
+                    "with the line that says the buttons are not wired yet");
+                TestKit.Eq(OverlayChatWindow.Buttons.Length, 4,
+                    "four buttons: Reply, Invite, Reply and invite, Skip");
+                TestKit.Eq(OverlayChatWindow.Buttons[0], "Reply", "his own Reply comes first");
+                TestKit.Eq(OverlayChatWindow.Buttons[3], "Skip", "and Skip closes the question");
+                TestKit.Ok(OverlayChatWindow.ButtonsW() > 0, "they take room on the line");
+            }
+            finally { host.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ the strip
+
+        private static string StripText(StripFacts f, StripChecks c)
+        {
+            var parts = new List<string>();
+            foreach (StripItem item in OverlayModel.Items(f, c)) parts.Add(item.Text);
+            return string.Join(" | ", parts.ToArray());
+        }
+
+        private static void ThePartyStrip()
+        {
+            ChatFeed feed = new ChatFeed(10, null);
+            OverlayState state;
+            OverlayHost host = Host(feed, null, out state);
+            try
+            {
+                host.Show(OverlayChatWindow.Default());
+                OverlayChatWindow w = host.Window;
+                TestKit.Eq(w.StripLineCount, 1,
+                    "the strip is the pinned header of the window, above everything else");
+                TestKit.Ok(w.StripLineAt(0).Items != null && w.StripLineAt(0).Items.Count == 2,
+                    "by default it carries the party and the clock, and nothing else");
+
+                StripFacts f = new StripFacts();
+                f.Slots = 5;
+                f.OnScreen = 3;
+                f.RoundRunning = true;
+                f.RoundElapsed = TimeSpan.FromSeconds(252);
+                TestKit.Eq(StripText(f, StripChecks.Default), "пати 3/5 | идёт 4:12",
+                    "a round in progress reads as the rail reads it");
+
+                f.Filled = true;
+                f.FilledIn = TimeSpan.FromSeconds(252);
+                TestKit.Eq(StripText(f, StripChecks.Default), "пати 3/5 | пати за 4:12",
+                    "a filled party wins over a clock still running");
+
+                f.RoundRunning = false;
+                f.Filled = false;
+                TestKit.Eq(StripText(f, StripChecks.Default), "пати 3/5 | остановлен",
+                    "and a stopped round says so");
+
+                f.Questions = 2;
+                TestKit.Eq(StripText(f, StripChecks.Default.WithToAnswer(true)),
+                    "пати 3/5 | остановлен | вопросы 2", "an open question joins the strip");
+                // SpamState's zero is Sending, so the form always says which one it means
+                // (ReadOverlay does); a strip built from a bare StripFacts would claim it is running.
+                f.Spam = SpamState.Idle;
+                TestKit.Eq(StripText(f, StripChecks.Default.WithSpam(true).WithGateway(true)),
+                    "пати 3/5 | остановлен | Ожидание | шлюз отвечает",
+                    "so do the sender's state and the gateway's");
+
+                // The colour law: Await only while somebody really waits, and only the painter
+                // chooses a colour - the model names a role.
+                TestKit.Eq(OverlayChatWindow.ColourOf(RunRole.Await), Theme.P.Await,
+                    "the strip paints Await in the Await token");
+                TestKit.Eq(OverlayChatWindow.ColourOf(RunRole.Ledger), Theme.P.Ledger,
+                    "and digits in Ledger");
+            }
+            finally { host.Dispose(); }
+        }
+
+        // The strip was the feed's first line, so it scrolled away the moment the feed overflowed -
+        // which is every open window after a minute of trade chat (the reviewer caught it in
+        // overlay-resized-short.png). It is a pinned header now, and this says so with a feed long
+        // enough to have carried it off the top.
+        private static void ThePartyStripIsPinned()
+        {
+            ChatFeed feed = new ChatFeed(10, null);
+            OverlayState state;
+            OverlayHost host = Host(feed, null, out state);
+            try
+            {
+                host.Show(OverlayChatWindow.Default());
+                OverlayChatWindow w = host.Window;
+                w.ClientSize = new Size(OverlayChatWindow.DefaultW, OverlayChatWindow.DefaultH);
+
+                TestKit.Eq(w.StripLineCount, 1, "one pinned line to start with");
+                TestKit.Eq(w.StripHeight, Kit.LineH, "as tall as one line of a list");
+                TestKit.Eq(w.ViewTop, w.StripHeight, "and the feed starts under it");
+
+                var many = new List<RowView>();
+                for (int i = 0; i < 200; i++) many.Add(MadeRow("line number " + i));
+                w.SetRows(many);
+
+                TestKit.Ok(w.MaxScroll > 0, "two hundred lines are more than the window holds");
+                TestKit.Eq(w.ScrollOffset, w.MaxScroll, "and it is scrolled to the newest of them");
+                TestKit.Eq(w.StripLineCount, 1, "the strip is still there, scrolled to the bottom");
+                TestKit.Eq(w.StripLineAt(0).Kind, OverlayLineKind.Strip, "and it is still the strip");
+                int strips = 0;
+                for (int i = 0; i < w.LineCount; i++)
+                    if (w.LineAt(i).Kind == OverlayLineKind.Strip) strips++;
+                TestKit.Eq(strips, 0, "no strip line is left in the scrolling content");
+
+                // What the scrollbar measures is the feed's own window, not the whole client.
+                TestKit.Eq(w.ViewHeight, w.ClientSize.Height - w.StripHeight,
+                    "the feed's view is the window minus the pinned strip");
+                TestKit.Eq(w.MaxScroll, w.ContentHeight - w.ViewHeight,
+                    "and the scroll range is measured against that view");
+                TestKit.Eq(w.BarRect().Top, w.StripHeight,
+                    "the scrollbar belongs to the feed, so it starts under the strip");
+                TestKit.Ok(w.ThumbRect().Top >= w.StripHeight,
+                    "and its thumb never climbs into the strip");
+                TestKit.Ok(w.ThumbRect().Bottom <= w.ClientSize.Height,
+                    "nor past the bottom of the window");
+
+                // And it is pinned in PAINT, not only in the lists. Two renders of the same window
+                // at two scroll positions must put the very same pixels in the strip's band: a feed
+                // line scrolling under it may not show through. (It did: Kit.DrawAt writes its text
+                // with GDI, which ignores the GDI+ clip, so the header has to be painted OVER the
+                // feed rather than clipped away from it. The first render of this window had a chat
+                // line printed across the strip.)
+                Bitmap bottom = Painted(w);
+                w.SetScroll(0);
+                Bitmap top = Painted(w);
+                try
+                {
+                    TestKit.Eq(SameBand(bottom, top, 0, w.StripHeight), true,
+                        "the strip's band is the same whatever the feed is scrolled to");
+                    // The control: the two renders really are different renders.
+                    TestKit.Eq(SameBand(bottom, top, w.StripHeight, w.ClientSize.Height), false,
+                        "while the feed under it did move");
+                }
+                finally { bottom.Dispose(); top.Dispose(); }
+
+                TestKit.Eq(w.StripLineCount, 1, "scrolling to the top does not double the strip");
+                TestKit.Eq(w.ViewTop, Kit.LineH, "the header keeps its line");
+            }
+            finally { host.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ one optical size
+
+        // How tall s really stands, in pixels: the first and last row of the bitmap that got any
+        // paint. Drawn through Kit.DrawAt, the one the strip is painted with, so this measures the
+        // shipped pipeline (GDI, ClearType, NoPadding) and not a font table.
+        private static int InkHeight(string s, Font f)
+        {
+            const int W = 260, H = 40, Base = 28;
+            int top = -1, bottom = -1;
+            using (Bitmap bmp = new Bitmap(W, H))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Black);
+                    Kit.DrawAt(g, s, f, Color.White, 6, Base);
+                }
+                for (int y = 0; y < H; y++)
+                    for (int x = 0; x < W; x++)
+                    {
+                        Color c = bmp.GetPixel(x, y);
+                        // ClearType colours the edges; anything off pure black is ink.
+                        if (c.R <= 40 && c.G <= 40 && c.B <= 40) continue;
+                        if (top < 0) top = y;
+                        bottom = y;
+                        break;
+                    }
+            }
+            return bottom < 0 ? 0 : bottom - top + 1;
+        }
+
+        private static string DigitsOf(string s)
+        {
+            var kept = new List<char>();
+            foreach (char ch in s ?? "") if (ch >= '0' && ch <= '9') kept.Add(ch);
+            return new string(kept.ToArray());
+        }
+
+        // His complaint about the strip he was shown: «я про верхнюю полоску цифры сильно больше
+        // букв» (2026-12-23). The cause was not a colour and not a weight: the kit gives words the
+        // body face and digits the mono face at the SAME point size, and the mono face inks a
+        // quarter taller there, so every number shouted. This pins the rule that fixes it - whatever
+        // face a run resolves to, its digits must stand within 1 px of the letters beside them - and
+        // carries its own control, so it is known to catch the strip he saw.
+        private static void TheStripIsOneOpticalSize()
+        {
+            StripFacts f = new StripFacts();
+            f.Slots = 5;
+            f.OnScreen = 3;
+            f.RoundRunning = true;
+            f.RoundElapsed = TimeSpan.FromSeconds(252);
+            f.Questions = 1;
+            f.Spam = SpamState.Sending;
+            f.Whispers5m = 12;
+            f.HasLastWhisper = true;
+            f.LastWhisperAgo = TimeSpan.FromSeconds(40);
+            StripChecks c = StripChecks.Default.WithToAnswer(true).WithSpam(true).WithWhispers(true);
+
+            // The size of the letters: the capitals of the face every word on the strip is drawn in.
+            Font words = OverlayChatWindow.FaceOf(RunRole.Dim);
+            int letters = InkHeight("H", words);
+            TestKit.Ok(letters > 0, "the strip's word face inks something at all");
+
+            int checkedRuns = 0;
+            foreach (StripItem item in OverlayModel.Items(f, c))
+                foreach (Run run in item.Runs)
+                {
+                    string digits = DigitsOf(run.Text);
+                    if (digits.Length == 0) continue;
+                    checkedRuns++;
+                    int tall = InkHeight(digits, OverlayChatWindow.FaceOf(run.Role));
+                    TestKit.Ok(Math.Abs(tall - letters) <= 1,
+                        "«" + run.Text + "»: its digits ink " + tall + " px to the letters' "
+                        + letters + " px - one optical size is at most 1 px apart");
+                }
+            TestKit.Ok(checkedRuns >= 5, "his whole strip was measured, run by run: " + checkedRuns);
+
+            // The control. The rule has to be able to fail: the face the strip was drawn in until
+            // today - the kit's FontDigits, mono at the body's own 9 pt - breaks it outright.
+            int was = InkHeight("0", Theme.FontDigits);
+            TestKit.Ok(was - letters >= 2, "the 9 pt mono face it used to use inks " + was
+                + " px to the letters' " + letters + " px, so this test would have caught that strip");
+
+            // The clock must not twitch: a strip item is redrawn every second, so its digits have to
+            // be TABULAR - every figure the same width - or the words beside them would shuffle as the
+            // numbers change. The mono face gave that by its nature; this one is measured for it.
+            int w0 = Kit.TextW("0", Theme.FontStripDigits);
+            for (char d = '1'; d <= '9'; d++)
+                TestKit.Eq(Kit.TextW(d.ToString(), Theme.FontStripDigits), w0,
+                    "the strip's figure " + d + " is as wide as 0, so the line cannot twitch");
+            TestKit.Eq(Kit.TextW("4:12", Theme.FontStripDigits), Kit.TextW("0:00", Theme.FontStripDigits),
+                "a clock measures by its shape, not by which digits it holds");
+            TestKit.Eq(Kit.TextW("40", Theme.FontStripDigits), Kit.TextW("00", Theme.FontStripDigits),
+                "and so does a two-figure count");
+        }
+
+        // The painter, run straight onto a bitmap: no handle, no desktop, nothing shown.
+        private static Bitmap Painted(OverlayChatWindow w)
+        {
+            Bitmap bmp = new Bitmap(w.ClientSize.Width, w.ClientSize.Height);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Theme.P.Ground);
+                using (PaintEventArgs pe = new PaintEventArgs(g, new Rectangle(Point.Empty, w.ClientSize)))
+                    Call(w, "OnPaint", pe);
+            }
+            return bmp;
+        }
+
+        private static bool SameBand(Bitmap a, Bitmap b, int y0, int y1)
+        {
+            if (a.Width != b.Width || a.Height != b.Height) return false;
+            for (int y = y0; y < y1 && y < a.Height; y++)
+                for (int x = 0; x < a.Width; x++)
+                    if (a.GetPixel(x, y) != b.GetPixel(x, y)) return false;
+            return true;
+        }
+
+        // ------------------------------------------------------------------ the shield
+
+        private static int Registered(OverlayShield shield)
+        {
+            Array windows = (Array)F(shield, "windows");
+            return windows == null ? 0 : windows.Length;
+        }
+
+        private static void TheShieldKnowsTheWindow()
+        {
+            OverlayShield shield = new OverlayShield(OverlayShield.Ops.Real(), null);
+            ChatFeed feed = new ChatFeed(10, null);
+            OverlayState state;
+            OverlayHost host = Host(feed, shield, out state);
+            try
+            {
+                TestKit.Eq(Registered(shield), 0, "the shield knows no window before the overlay opens");
+                host.Show(OverlayChatWindow.Default());
+                TestKit.Eq(Registered(shield), 1,
+                    "an open overlay is registered, so it stays out of the program's own grabs");
+                host.Hide();
+                TestKit.Eq(Registered(shield), 0, "and is taken off the register when it closes");
+            }
+            finally { host.Dispose(); }
+        }
+
+        // Switching the overlay off stops the shield and drops it, so the host must not keep the
+        // instance: with the old code the second window was registered with the stopped shield and
+        // was hidden from neither the program's own screen grabs nor its own clicks.
+        private static void TheLiveShieldAfterAReopen()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                f.SetOverlayOn(true);
+                OverlayShield first = (OverlayShield)F(f, "overlayShield");
+                TestKit.Ok(first != null, "switching it on makes a shield");
+                TestKit.Eq(Registered(first), 1, "and the first window is on its register");
+
+                f.SetOverlayOn(false);
+                TestKit.Eq(Registered(first), 0, "switching it off takes that window off again");
+
+                f.SetOverlayOn(true);
+                OverlayShield live = (OverlayShield)F(f, "overlayShield");
+                TestKit.Ok(live != null, "a second open has a shield again");
+                TestKit.Ok(!ReferenceEquals(live, first), "a NEW one: the first was stopped");
+                TestKit.Eq(Registered(live), 1,
+                    "the second window is registered with the LIVE shield");
+                TestKit.Eq(Registered(first), 0,
+                    "and nothing is handed to the stopped one, which hides nothing any more");
+
+                Call(f, "CloseOverlay");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ where it opens
+
+        // The default place must be clear of every band the program reads off the screen, measured
+        // against HIS panel - the one in his own frames - and not against a friendly panel the test
+        // calibrated for itself.
+        private static void TheDefaultPlaceIsOutsideTheReadBands()
+        {
+            Rectangle def = OverlayChatWindow.Default();
+
+            PanelShape his = new PanelShape();
+            his.Y0 = 204; his.Pitch = 70; his.X0 = 0; his.X1 = 120; his.Edge = 2300;
+            Rectangle rows = Placement.PartyRows(his, Settings.DefaultSlots);
+            TestKit.Ok(rows.Height > 0, "his measured panel really has rows to keep clear of");
+            TestKit.Eq(def.IntersectsWith(rows), false,
+                "the default place misses his party rows (y " + rows.Top + ".." + rows.Bottom
+                + ", x " + rows.Left + ".." + rows.Right + ")");
+
+            // The band the party count itself is grabbed from, every couple of seconds.
+            Rectangle band = new Rectangle(0, 0, MainForm.ScreenBandW, MainForm.ScreenBandH);
+            TestKit.Eq(def.IntersectsWith(band), false,
+                "and the whole band the party is read from (" + band.Width + "x" + band.Height + ")");
+
+            // And the leader-notice stack, on his 1080p screen.
+            Rectangle notices = Placement.NoticeStack(1920, 1080);
+            TestKit.Ok(notices.Height > 0, "the notice stack is a real band at 1080p");
+            TestKit.Eq(def.IntersectsWith(notices), false, "which it also misses");
+
+            // Still over the game's chat box: x 0..701, y 560..829 at Chat Box Height minimum and
+            // Font Small, measured off his frames. Both can be true, so both are.
+            Rectangle chat = Rectangle.FromLTRB(0, 560, 702, 830);
+            TestKit.Eq(Rectangle.Intersect(def, chat), def, "it lies wholly over the game's chat box");
+            TestKit.Ok(def.Width >= 320, "and is wide enough to read a chat line in");
+
+            // The form's own ban agrees, with his panel calibrated into it.
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Call(f, "SetPanel", his);
+                f.SetOverlayOn(true);
+                OverlayChatWindow w = ((OverlayHost)F(f, "overlay")).Window;
+                TestKit.Eq(w.Allowed(def), true,
+                    "the window's own ban allows the default place at his measured panel");
+                TestKit.Eq(w.Bounds, def, "and that is where it opened");
+                f.SetOverlayOn(false);
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ------------------------------------------------------------------ the window itself
+
+        private static void TheWindowStylesAndPlace()
+        {
+            OverlayChatWindow w = new OverlayChatWindow();
+            try
+            {
+                TestKit.Eq(w.Bounds, new Rectangle(160, 560, 542, 270),
+                    "it opens over the right-hand part of the chat box, clear of the read band");
+                TestKit.Eq(w.FormBorderStyle, FormBorderStyle.None, "no border of the system's");
+                TestKit.Eq(w.ShowInTaskbar, false, "and nothing in the taskbar");
+
+                PropertyInfo cp = typeof(Form).GetProperty("CreateParams",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                int ex = ((CreateParams)cp.GetValue(w, null)).ExStyle;
+                TestKit.Ok((ex & OverlayForm.WS_EX_NOACTIVATE) != 0,
+                    "it never takes the game's focus (WS_EX_NOACTIVATE)");
+                TestKit.Ok((ex & OverlayForm.WS_EX_TOPMOST) != 0, "it stays over the game");
+                TestKit.Ok((ex & OverlayForm.WS_EX_TOOLWINDOW) != 0, "and out of alt-tab");
+
+                PropertyInfo no = typeof(Form).GetProperty("ShowWithoutActivation",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                TestKit.Eq(no.GetValue(w, null), true, "showing it activates nothing");
+                TestKit.Ok(w.Text.IndexOf("Exile", StringComparison.OrdinalIgnoreCase) < 0,
+                    "its title is not the game's, or the program would type into itself");
+
+                // The edges resize, a control is clicked, the body drags.
+                TestKit.Eq(OverlayForm.HitZone(new Size(700, 270), new Point(2, 2),
+                    OverlayForm.Grip, null), OverlayForm.HTTOPLEFT, "the corner resizes");
+                TestKit.Eq(OverlayForm.HitZone(new Size(700, 270), new Point(300, 100),
+                    OverlayForm.Grip, null), OverlayForm.HTCAPTION, "the body drags");
+
+                // The scrollbar column is reserved for ever (text must not jump) but is only drawn
+                // while the cursor is on it.
+                w.ClientSize = new Size(OverlayChatWindow.DefaultW, OverlayChatWindow.DefaultH);
+                TestKit.Ok(w.BarRect().Width == OverlayChatWindow.BarW
+                    && w.BarRect().Right == w.ClientSize.Width, "the scrollbar keeps its column");
+                TestKit.Eq(w.BarHot, false, "and is dark until the cursor is on it");
+                w.SetBarHot(true);
+                TestKit.Eq(w.BarHot, true, "the cursor on it lights it up");
+
+                // Scrolling: the newest line is followed until he scrolls up to read.
+                var rows = new List<RowView>();
+                for (int i = 0; i < 80; i++)
+                    rows.Add(MadeRow("line number " + i));
+                w.SetRows(rows);
+                TestKit.Ok(w.MaxScroll > 0, "eighty lines are more than the window holds");
+                TestKit.Eq(w.ScrollOffset, w.MaxScroll, "and it shows the newest of them");
+                w.SetScroll(0);
+                TestKit.Eq(w.ScrollOffset, 0, "scrolling up stays where he put it");
+                w.SetRows(rows);
+                TestKit.Eq(w.ScrollOffset, 0, "a new line does not drag the view back down");
+
+                // A long line wraps; nothing is cut, because there is nowhere else to read it.
+                List<string> wrapped = OverlayChatWindow.Wrap(
+                    "one two three four five six seven eight nine ten", 60, Theme.FontBody);
+                TestKit.Ok(wrapped.Count > 1, "a long line wraps instead of being cut");
+                string joined = string.Join(" ", wrapped.ToArray());
+                TestKit.Eq(joined, "one two three four five six seven eight nine ten",
+                    "and every word survives the wrap");
+            }
+            finally { w.Dispose(); }
+        }
+
+        private static RowView MadeRow(string text)
+        {
+            ChatFeed feed = new ChatFeed(1, null);
+            FeedLine line = feed.Add(DateTime.Now, FeedChannel.Trade, Buyer, "", text, false);
+            return RowView.Of(line);
+        }
+    }
+}

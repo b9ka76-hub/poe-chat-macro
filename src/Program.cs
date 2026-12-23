@@ -285,6 +285,16 @@ namespace PoeChatMacro
         [DataMember] public int PromoteDy;
         [DataMember] public string StencilNotice = "";  // "" means not harvested
 
+        // The overlay over the game's chat. Off, and with a zero rectangle, on every profile that
+        // predates it - and off is the only safe answer: the program has never drawn over his game
+        // before. A zero or impossible rectangle means "never placed": NormaliseInvite puts the
+        // measured default (the chat box at its minimum height, x 0..701 y 560..829) back.
+        [DataMember] public bool OverlayOn;
+        [DataMember] public int OverlayX;
+        [DataMember] public int OverlayY;
+        [DataMember] public int OverlayW;
+        [DataMember] public int OverlayH;
+
         public const int DefaultSlots = 5;
         public const string DefaultApiModel = "deepseek-v4.1-flash-1214";
 
@@ -304,6 +314,13 @@ namespace PoeChatMacro
             if (ApiKey == null) ApiKey = "";
             if (string.IsNullOrEmpty(ApiModel)) ApiModel = DefaultApiModel;
             if (AskPriceDiv <= 0) AskPriceDiv = Classifier.OwnerPriceDiv;
+            if (OverlayW <= 0 || OverlayH <= 0)
+            {
+                OverlayX = OverlayChatWindow.DefaultX;
+                OverlayY = OverlayChatWindow.DefaultY;
+                OverlayW = OverlayChatWindow.DefaultW;
+                OverlayH = OverlayChatWindow.DefaultH;
+            }
             Words = MigrateWords();
             AnswerRu = null;
             AnswerEn = null;
@@ -652,9 +669,10 @@ namespace PoeChatMacro
         // The whole panel fits in the first 160 columns and the first 900 rows
         // at 1080p; grabbing from the screen's own origin keeps the calibrated
         // numbers in screen coordinates, so they mean the same thing wherever
-        // they are stored.
-        private const int ScreenBandW = 160;
-        private const int ScreenBandH = 900;
+        // they are stored. Internal, not private: this band is what the overlay's
+        // default place has to stay clear of, and its test says so by name.
+        internal const int ScreenBandW = 160;
+        internal const int ScreenBandH = 900;
         private const int PanelRows = 5;      // the owner is not in the panel
         private int tgStatusId;
         private int tgFullId;
@@ -819,11 +837,18 @@ namespace PoeChatMacro
 
             clockTimer = new System.Windows.Forms.Timer();
             clockTimer.Interval = 500;   // half a second, so a whole second never looks skipped
-            clockTimer.Tick += delegate { RefreshDecisionPane(); TgPushRound(false); };
+            // The overlay's party strip lives on the same half-second clock as the rail: one tick,
+            // one reading of the engine, two windows that never disagree.
+            clockTimer.Tick += delegate
+            {
+                RefreshDecisionPane();
+                TgPushRound(false);
+                if (overlay != null) overlay.Refresh();
+            };
             CreateRailTimer();
             if (DebugStartCollapsed()) { uiLocked = true; ApplyCollapse(); }
 
-            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); StopWatcher(null); StopMacro(); lock (pollGate) { pollerRun = false; } };
+            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); CloseOverlay(); StopWatcher(null); StopMacro(); lock (pollGate) { pollerRun = false; } };
         }
 
         // Shown, not constructed: the suite builds forms it never shows, and
@@ -833,6 +858,9 @@ namespace PoeChatMacro
             base.OnShown(e);
             J(Journal.App, "start version=" + Updater.Version);
             LoadEyes();
+            // The saved switch takes effect when the window is really shown, never while a suite
+            // builds a form it will not show.
+            if (overlayOn) SetOverlayOn(true);
             // Yesterday's numbers are owed whether or not he spams again today.
             // The watcher tick is the usual path, but it only runs while the
             // auto-invite does, so a day he opens the program and closes it

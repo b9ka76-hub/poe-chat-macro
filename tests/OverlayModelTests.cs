@@ -414,7 +414,8 @@ namespace PoeChatMacro
         {
             StripFacts f = Facts();
             TestKit.Eq(Show(Only(f, OverlayModel.KeyWhispers)),
-                "Dim:лички Ledger:12 Dim:за 5 мин Dim:последняя Ledger:40 с Dim:назад", "whispers with the last");
+                "Dim:dm Ledger:12 Dim:за 5 мин Dim:последнее Ledger:40 с Dim:назад",
+                "whispers with the last, in his own word for them (REDESIGN.md 11: «dm»)");
             f.LastWhisperAgo = TimeSpan.FromSeconds(59.9);
             TestKit.Eq(Only(f, OverlayModel.KeyWhispers).Runs[4].Text, "59 с", "under a minute: seconds");
             f.LastWhisperAgo = TimeSpan.FromSeconds(60);
@@ -425,7 +426,7 @@ namespace PoeChatMacro
             TestKit.Eq(Only(f, OverlayModel.KeyWhispers).Runs[4].Text, "0 с", "a clock that went back: zero");
             f.HasLastWhisper = false;
             f.Whispers5m = 0;
-            TestKit.Eq(Show(Only(f, OverlayModel.KeyWhispers)), "Dim:лички Ledger:0 Dim:за 5 мин",
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyWhispers)), "Dim:dm Ledger:0 Dim:за 5 мин",
                 "no whisper yet: no second half");
         }
 

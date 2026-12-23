@@ -379,10 +379,12 @@ namespace PoeChatMacro
 
         private static StripItem WhispersItem(StripFacts f)
         {
+            // «dm», not «лички»: the owner's own word for a whisper, everywhere (docs/REDESIGN.md §11,
+            // decided 2026-12-23) - so «последнее», agreeing with it, and not «последняя».
             if (!f.HasLastWhisper)
-                return Item(KeyWhispers, Dim("лички"), Num(f.Whispers5m), Dim("за 5 мин"));
-            return Item(KeyWhispers, Dim("лички"), Num(f.Whispers5m), Dim("за 5 мин"),
-                        Dim("последняя"), Ledger(Ago(f.LastWhisperAgo)), Dim("назад"));
+                return Item(KeyWhispers, Dim("dm"), Num(f.Whispers5m), Dim("за 5 мин"));
+            return Item(KeyWhispers, Dim("dm"), Num(f.Whispers5m), Dim("за 5 мин"),
+                        Dim("последнее"), Ledger(Ago(f.LastWhisperAgo)), Dim("назад"));
         }
 
         private static StripItem GatewayItem(GatewayState g)
