@@ -523,8 +523,13 @@ namespace PoeChatMacro
             RefreshOverlay();
         }
 
-        // The controls, re-read from what the form holds. Handlers are guarded by the "is it already
-        // this?" test above, so putting a value back here fires nothing that loops.
+        // The controls, re-read from what the form holds. Since ShadCheck.Checked raises its event,
+        // these writes CAN fire the four handlers - but they do not, and the reason is the ORDER, not
+        // a guard: every caller writes feedFilter first and calls this second, so the values already
+        // agree and Checked's change-only setter raises nothing. (An earlier comment here claimed the
+        // handlers carry an "is it already this?" test. They do not - that guard is on the overlay
+        // switch.) A caller that reverses the order stays safe but wasteful: each handler would write
+        // feedFilter back to an equal value and refresh the overlay once. Keep writing feedFilter first.
         private void ShowFilter()
         {
             if (chkFeedMine == null) return;
