@@ -304,19 +304,19 @@ namespace PoeChatMacro
 
         bool ICollectWorld.PanicDown() { return PoeInput.PanicKeyDown(); }
 
-        TradeRequest[] ICollectWorld.Requests()
+        TradePlate[] ICollectWorld.Requests()
         {
             ITradePlates plates = collectPlates;
-            if (plates == null) return new TradeRequest[0];
+            if (plates == null) return new TradePlate[0];
             try
             {
-                TradeRequest[] rs = plates.Read();
-                return rs == null ? new TradeRequest[0] : rs;
+                TradePlate[] rs = plates.Read();
+                return rs == null ? new TradePlate[0] : rs;
             }
-            catch (Exception) { return new TradeRequest[0]; }
+            catch (Exception) { return new TradePlate[0]; }
         }
 
-        void ICollectWorld.TookRequest(TradeRequest request)
+        void ICollectWorld.TookRequest(TradePlate request)
         {
             // The plate disappears off the screen the moment it is clicked, so the live reader needs no
             // telling; a reader that keeps a list of its own clears it here.
@@ -526,5 +526,5 @@ namespace PoeChatMacro
 
     /// <summary>A plate reader that keeps a list of its own and wants telling what has been taken. Optional:
     /// a reader that re-reads the screen every time needs none of it.</summary>
-    internal interface ITradePlateSink { void Took(TradeRequest request); }
+    internal interface ITradePlateSink { void Took(TradePlate request); }
 }

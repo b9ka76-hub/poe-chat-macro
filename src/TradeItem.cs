@@ -33,14 +33,6 @@ using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
-    // ===================== SEAM STAND-IN, DELETE ON MERGE =====================
-    // TradeCell belongs to src\TradeSight.cs, which the EYES half of this work
-    // writes. This copy - spelled exactly as the agreed seam spells it - only
-    // exists so this file compiles and is tested before that file lands. The
-    // moment src\TradeSight.cs is added, DELETE the three lines below; nothing
-    // else in this file has to change.
-    internal sealed class TradeCell { public int X0, Y0, X1, Y1; }
-    // =================== end of the stand-in to be deleted ====================
 
     /// <summary>What one cell's text said. Unread = nothing is known about this
     /// cell, which is never the same thing as "no divines in it".</summary>

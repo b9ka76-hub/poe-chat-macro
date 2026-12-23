@@ -607,7 +607,7 @@ namespace PoeChatMacro
             public readonly List<string> Did = new List<string>();
             public readonly List<string> Log = new List<string>();
             public readonly List<FeedParse> Heard = new List<FeedParse>();
-            public readonly List<TradeRequest> Plates = new List<TradeRequest>();
+            public readonly List<TradePlate> Plates = new List<TradePlate>();
             public Func<TradeView> LookFn;
             public Func<TradeCell, ItemText> ReadFn;
             public bool TypeAtOnce = true, LeaseOk = true, ClickOk = true;
@@ -637,9 +637,9 @@ namespace PoeChatMacro
                 return t;
             }
 
-            public TradeRequest[] Requests() { return Plates.ToArray(); }
+            public TradePlate[] Requests() { return Plates.ToArray(); }
 
-            public void TookRequest(TradeRequest r)
+            public void TookRequest(TradePlate r)
             {
                 for (int i = 0; i < Plates.Count; i++)
                     if (Plates[i] == r) { Plates.RemoveAt(i); return; }
@@ -912,9 +912,9 @@ namespace PoeChatMacro
             return t;
         }
 
-        private static TradeRequest Plate(string sender)
+        private static TradePlate Plate(string sender)
         {
-            TradeRequest r = new TradeRequest();
+            TradePlate r = new TradePlate();
             r.Sender = sender;
             r.Accept = Button(1545, 770, 1700, 800);
             return r;

@@ -63,52 +63,11 @@ using System.Collections.Generic;
 
 namespace PoeChatMacro
 {
-    // =====================================================================
-    // STAND-IN TYPES - DELETE THIS BLOCK WHEN src\TradeSight.cs LANDS.
-    //
-    // The eyes (TradeSeen, TradeCell, TradeView, ITradeEyes) and the item
-    // reader (ItemText, IItemReader) are owned by the two sibling cores of this
-    // same stage and are built in parallel with this file. Until they land this
-    // file carries the agreed declarations verbatim, so it can be built and
-    // driven on its own - exactly as HandoverRun.cs carried its siblings' types
-    // before PartyRows.cs and PartyNotices.cs arrived. When src\TradeSight.cs
-    // is added to the build, delete everything between this banner and the
-    // "END OF THE STAND-INS" banner, unread, and change nothing else.
-    // =====================================================================
-
-    internal enum TradeSeen { Closed, Open, CannotSee }
-
-    /// <summary>A cell of the partner's half, in screen pixels.</summary>
-    internal sealed class TradeCell { public int X0, Y0, X1, Y1; }
-
-    internal sealed class TradeView
-    {
-        public TradeSeen Seen;
-        public string Why;                 // why CannotSee; never a player's text
-        public bool OurSideEmpty;          // true ONLY when the "place items here" placeholder is present
-        public TradeCell[] TheirFilled;    // cells of THEIR half that hold something; never null when Open
-        public TradeCell Accept, Cancel;   // where to click; null when not found
-        public string PartnerName;         // null when it could not be read - never guessed
-    }
-
-    internal interface ITradeEyes { TradeView Look(); }
-
-    internal sealed class ItemText
-    {
-        public bool Unread;                // the clipboard gave nothing, twice
-        public bool IsDivine;              // the text names a Divine Orb
-        public int Stack;                  // the first number of "Stack Size: N/M"; 0 when unknown
-        public string Why;
-    }
-
-    internal interface IItemReader { ItemText Read(TradeCell cell); }
-
-    // ===================================================================== END OF THE STAND-INS
 
     /// <summary>An incoming trade-request plate: who sent it and where its ACCEPT is. The plate carries
     /// both the account and, on its second line, the character - so an incoming trade is tied to a row
     /// without guessing. Sender is the CHARACTER, because that is what the ledger holds.</summary>
-    internal sealed class TradeRequest
+    internal sealed class TradePlate
     {
         public string Sender;
         public TradeCell Accept;
@@ -117,7 +76,7 @@ namespace PoeChatMacro
     /// <summary>Who reads the request plates out of the notice area. A seam of its own, because the plate
     /// is not part of the trade window and is read by the same eyes on another band of the screen; null in
     /// the form until that reader lands, and then an empty list means "no plate" - never "cannot tell".</summary>
-    internal interface ITradePlates { TradeRequest[] Read(); }
+    internal interface ITradePlates { TradePlate[] Read(); }
 
     internal enum CollectStep
     {
@@ -193,10 +152,10 @@ namespace PoeChatMacro
 
         /// <summary>The request plates standing on the screen, oldest first; empty when there are none or
         /// they cannot be read. Never null.</summary>
-        TradeRequest[] Requests();
+        TradePlate[] Requests();
 
         /// <summary>This plate has been clicked: drop it, so the pile cannot be taken twice.</summary>
-        void TookRequest(TradeRequest request);
+        void TookRequest(TradePlate request);
 
         List<FeedParse> TakeHeard();
         LineTicket Say(string line);
@@ -481,11 +440,11 @@ namespace PoeChatMacro
         // A4: a plate jumps the queue. Returns 0 when there was nothing to take.
         private int TakePlate(DateTime now)
         {
-            TradeRequest[] rs = world.Requests();
+            TradePlate[] rs = world.Requests();
             if (rs == null || rs.Length == 0) return 0;
             for (int i = 0; i < rs.Length; i++)
             {
-                TradeRequest r = rs[i];
+                TradePlate r = rs[i];
                 if (r == null || r.Accept == null) continue;
                 int who = Named(r.Sender);
                 if (who < 0 || slots[who].Complete) continue;        // not in the ledger: ignored, as the design says
