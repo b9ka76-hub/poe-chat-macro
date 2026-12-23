@@ -22,8 +22,8 @@ namespace PoeChatMacro
     //   * a profile file written BEFORE today's fields existed - the keys are
     //     simply absent from the JSON - and every new switch read off it;
     //   * the one sentence the owner must not miss when a profile carries the
-    //     auto-invite off - in the journal, where it lands, and on the status
-    //     bar, where it does not (the first of the two known failures below);
+    //     auto-invite off - in the journal and on the status bar, which the same
+    //     profile load rebuilds under it;
     //   * switching profiles while a round is running;
     //   * the hotkeys rebound, and what the window says when they are refused;
     //   * the collapse chevron;
@@ -466,12 +466,13 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------------------ S4
 
-        // The journal half of the promise holds; the status-bar half does not,
-        // and the last step says so as a KNOWN FAILURE (profile-notice-lost-on-rebuild).
-        // The journal line and the pin are written by the same two lines of
-        // AdoptInviteSettings, one after the other - so the journal line landing
-        // here is the proof that SayPinned ran too, and that what is missing is
-        // the bar it was written to, not the decision to write it.
+        // Both halves of the promise: the journal line and the line he reads on
+        // the bar. They are written by the same two lines of AdoptInviteSettings,
+        // one after the other, at the TOP of BuildUi - and BuildUi then replaces
+        // the bar they were written to, which is how the sentence used to be lost
+        // (profile-notice-lost-on-rebuild, fixed: Shell.cs SayPinned/RestorePin).
+        // The last two steps are that fix: the routine line of the load is there,
+        // the pin stands over it, and Shown is what the owner's eye lands on.
         private static readonly string[] AutoInviteOffSaid =
         {
             "set       selProfile.SelectedItem = e2e-quiet",
@@ -487,9 +488,10 @@ namespace PoeChatMacro
             "nojournal INVITE sent Buyer1",
             "nojournal DECIDE action=invite",
             "count     /invite Buyer1 = 0",
-            "// what the bar shows him instead of his sentence",
+            "// the routine line a load always writes, and his sentence pinned over it",
             "field     statusBar.routine = Profile \"e2e-quiet\" loaded.",
-            "known profile-notice-lost-on-rebuild: field statusBar.pinned = автоинвайт выключен — так сохранено в профиле"
+            "field     statusBar.pinned = автоинвайт выключен — так сохранено в профиле",
+            "field     statusBar.Shown = автоинвайт выключен — так сохранено в профиле"
         };
 
         // ------------------------------------------------------------------ S5

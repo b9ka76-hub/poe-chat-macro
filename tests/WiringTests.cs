@@ -91,6 +91,7 @@ namespace PoeChatMacro
             ASecondRoundHearsFromTheScreen();
             ThePanelShapeIsOnlyReadUnderItsLock();
             AFailingCaptureDoesNotPinTheBar();
+            APinnedLineSurvivesTheRebuild();
             OldProfilesStayOff();
             TheSequenceIsWired();
             TheCursorAlwaysGoesBack();
@@ -3293,6 +3294,56 @@ namespace PoeChatMacro
                     "a pinned note hides routine lines while it is up");
             }
             finally { bar.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
+        // A pinned line has to outlive the bar it was written to. BuildUi
+        // clears the window and BuildShell makes a NEW StatusBarView whose
+        // pinned text is empty, so a pin written before that rebuild reached a
+        // bar nobody would ever see again. The one that matters is the
+        // auto-invite sentence: AdoptInviteSettings pins it at the TOP of
+        // BuildUi, where a profile load begins, and the owner then read only
+        // 'Profile "X" loaded.' - the silence the pin exists to prevent (E2E
+        // settings S4, profile-notice-lost-on-rebuild).
+        // ---------------------------------------------------------------
+        private static void APinnedLineSurvivesTheRebuild()
+        {
+            TestKit.Suite("A pinned line survives the rebuild a profile load does");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                StatusBarView first = (StatusBarView)F(f, "statusBar");
+                TestKit.Ok(first != null, "the window has a status bar");
+                if (first == null) return;
+
+                // The load he complained about: a profile with the auto-invite
+                // off, adopted and the window rebuilt, all inside one BuildUi.
+                SetF(f, "inviteOn", true);
+                Settings off = (Settings)Call(f, "CaptureSettings");
+                off.InviteOn = false;
+                Call(f, "BuildUi", off);
+
+                StatusBarView now = (StatusBarView)F(f, "statusBar");
+                TestKit.Ok(!ReferenceEquals(now, first), "the rebuild really did throw the old bar away");
+                TestKit.Eq(now.Shown, MainForm.AutoInviteOffByProfile, "and his sentence is on the new one");
+
+                // The routine line LoadProfile writes straight after it cannot
+                // push the pin out - that is what pinning is for.
+                Call(f, "UpdateStatus", "Profile \"e2e-quiet\" loaded.");
+                TestKit.Eq(now.Shown, MainForm.AutoInviteOffByProfile,
+                    "the line the load writes next does not push it out");
+                TestKit.Eq(F(now, "routine"), "Profile \"e2e-quiet\" loaded.",
+                    "which is still underneath it, as the routine line");
+
+                // And a pin whose time is up is NOT brought back: the bar must
+                // not put an old evening's note back on a window he rebuilt.
+                Call(f, "SayPinned", "Экран: откалибровано", 0);
+                Call(f, "BuildUi", off);
+                TestKit.Eq(((StatusBarView)F(f, "statusBar")).Shown, "Profile \"e2e-quiet\" loaded.",
+                    "a pin whose time is up is not restored by the next rebuild");
+            }
+            finally { f.Dispose(); }
         }
 
         // The seam itself, without threads.

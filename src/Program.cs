@@ -2160,6 +2160,10 @@ namespace PoeChatMacro
             else if (lblScreen.Top < 0) bar.ScrollBy(lblScreen.Top);
         }
 
+        // How long a screen note stays pinned on the status bar, as the pin the
+        // auto-invite sentence uses (MainForm.Settings.cs AutoInviteOffPinMs).
+        private const int ScreenNotePinMs = 12000;
+
         private void SayScreen(string text)
         {
             screenNote = text;
@@ -2176,8 +2180,9 @@ namespace PoeChatMacro
                 // The note lives in Settings, but "Hand over the party" is on
                 // Session: the status bar is on every page, so whatever a screen
                 // button reports is seen from where it was pressed. Pinned, so
-                // routine chatter cannot push it out (docs/REDESIGN.md 5.2).
-                if (statusBar != null) statusBar.SayPinned(lblScreen.Text, 12000);
+                // routine chatter cannot push it out (docs/REDESIGN.md 5.2), and
+                // through the form's SayPinned so a rebuild cannot drop it.
+                SayPinned(lblScreen.Text, ScreenNotePinMs);
             }
             catch (ObjectDisposedException) { }
             catch (InvalidOperationException) { }
