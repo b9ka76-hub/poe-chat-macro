@@ -408,6 +408,10 @@ namespace PoeChatMacro
     //   set <path> = <value>           write one value into the window (the settings area; E2EUi.Set)
     //   click <caption>                click the one shown, enabled button or switch that says it (E2EUi.Click)
     //   aged <line>                    queue that line in the sender's inbox, stamped two minutes ago
+    //   logsplit <k> <message> / logsplit rest   a line written in two pieces, the cut inside a
+    //                                  UTF-8 character (the log-tail area; E2ELogScenarios.cs)
+    //   replace shorter <message> / replace longer <first> ;; <last>   Client.txt replaced by
+    //                                  another file (the log-tail area; E2ELogScenarios.cs)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -439,6 +443,7 @@ namespace PoeChatMacro
                                                      "set", "click" };
                                                      "count", "last", "nojournal", "field", "check", "frame", "panel",
                                                      "aged" };
+                                                     "logsplit", "replace" };
 
         public bool Expects
         {
@@ -753,6 +758,10 @@ namespace PoeChatMacro
                     detail = "queued as if it had waited two minutes";
                     return true;
                 }
+                // The log-tail area's own two steps (E2ELogScenarios.cs), which
+                // write into Client.txt in a way "log" cannot.
+                case "logsplit": return E2ELogSteps.Split(h, st.Arg, out detail);
+                case "replace": return E2ELogSteps.Replace(h, st.Arg, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
