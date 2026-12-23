@@ -1253,6 +1253,7 @@ namespace PoeChatMacro
         private readonly Func<OverlayShield> shieldNow;
         private readonly Func<OverlayState> read;
         private readonly Action<string> log;
+        private Action<string> note;   // non-faults: the capture probe's verdict (see Note)
         private readonly Action<FeedLine, bool> onChanged;
 
         // How a window is put on the screen. The suites swap it for one that only makes the handle,
@@ -1271,6 +1272,7 @@ namespace PoeChatMacro
             this.shieldNow = shield;
             this.read = read;
             this.log = log;
+
             onChanged = delegate { Reload(); };
         }
 
@@ -1490,6 +1492,9 @@ namespace PoeChatMacro
         /// <summary>The deed: (nick, one word of OverlayChatWindow.Actions, the reply text or null)
         /// answered with the note to put on the row, in his words. Null = nobody is listening, which
         /// is what a suite with no form gets.</summary>
+        /// <summary>Where the non-faults go. Unset, they fall back to the fault channel.</summary>
+        public Action<string> Noted { set { note = value; } }
+
         public Func<string, string, string, string> Did;
 
         /// <summary>For QUESTION:&lt;topic&gt; the program already knows what it would have said, so
@@ -1655,9 +1660,9 @@ namespace PoeChatMacro
             // OverlayHost.Shower is swapped for one that only makes the handle, because somebody
             // is playing on the machine they run on. Unmeasured means hidden, as before.
             if (!window.Visible)
-                Say("оверлей ещё не на экране: мерить нечего, прячу под каждый снимок");
+                Note("оверлей ещё не на экране: мерить нечего, прячу под каждый снимок");
             else if (!OverlayShield.TryExcludeFromCapture(h))
-                Say("оверлей попадает в снимки, прячу под каждый: Windows не приняла исключение");
+                Note("оверлей попадает в снимки, прячу под каждый: Windows не приняла исключение");
             else
             {
                 // Painted before it is photographed: Register runs the instant after Show, and an
@@ -1668,7 +1673,7 @@ namespace PoeChatMacro
                 try { window.Refresh(); }
                 catch (Exception ex) { Say("overlay paint: " + ex.GetType().Name + ": " + ex.Message); }
                 proven = Measure(h, window.Bounds, out why);
-                Say(proven ? "оверлей вне снимков программы, прятать не нужно: " + why
+                Note(proven ? "оверлей вне снимков программы, прятать не нужно: " + why
                            : "оверлей попадает в снимки, прячу под каждый: " + why);
             }
             live.Register(h, window.Bounds);
@@ -1706,6 +1711,18 @@ namespace PoeChatMacro
         {
             Action<string> l = log;
             if (l != null) l(text);
+        }
+
+        /// <summary>Something worth knowing that is NOT a fault. Say() goes to the journal's ERROR
+        /// channel, which is right for a fault and wrong for the capture probe's verdict: "the
+        /// overlay is not on the screen yet, nothing to measure" is the ordinary state in every
+        /// suite, and routed as an error it failed four E2E scenarios that assert the journal holds
+        /// no ERROR line. Falls back to Say when nobody wired a note channel.</summary>
+        private void Note(string text)
+        {
+            Action<string> n = note;
+            if (n != null) { n(text); return; }
+            Say(text);
         }
 
         public void Dispose()
@@ -1933,6 +1950,7 @@ namespace PoeChatMacro
                 // The LIVE shield, read on every register: CloseOverlay drops the instance.
                 overlay = new OverlayHost(feed, delegate() { return overlayShield; }, ReadOverlay,
                                           delegate(string s) { J(Journal.Error, s); });
+                overlay.Noted = delegate(string t) { J(Journal.App, t); };
                 overlay.Allowed = OverlayPlaceAllowed;
                 overlay.Did = OverlayDid;
                 overlay.Suggest = OverlaySuggest;
