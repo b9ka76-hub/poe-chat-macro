@@ -128,7 +128,7 @@ namespace PoeChatMacro
             y += Kit.ListPitch;
 
             // The click puts THIS window in front, so the work waits for the game (docs/REDESIGN.md section 3).
-            var btnCal = Kit.Button(s, "Calibrate", KitButton.Quiet, 0, y, 0);
+            var btnCal = Kit.Button(s, "Calibrate the party panel", KitButton.Quiet, 0, y, 0);
             btnCal.Click += delegate { AfterSwitchToGame("калибровка", CalibratePanel); };
             y += Kit.RowH + Kit.Gap4;
 
