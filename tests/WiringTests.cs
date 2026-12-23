@@ -720,7 +720,7 @@ namespace PoeChatMacro
                 // the person running the suite, it is not "the game".
                 SetF(f, "wantedTitle", "no-such-window-7f3a91");
 
-                string[] captions = { "Calibrate", "Calibrate invites", "Hand over the party" };
+                string[] captions = { "Calibrate the party panel", "Calibrate invites", "Hand over the party" };
                 string[] says = { "калибровка:", "калибровка приглашений:", "передача лидерства:" };
                 for (int i = 0; i < captions.Length; i++)
                 {
@@ -2721,7 +2721,10 @@ namespace PoeChatMacro
             { "Hand over the party", "Session" }, { "Make a topic", "Session" },
             { "Run now", "Messages" }, { "Base template", "Messages" },
             { "Save as", "Settings > Profile" }, { "Delete", "Settings > Profile" },
-            { "Calibrate", "Settings > Party and screen" }, { "Calibrate invites", "Settings > Party and screen" },
+            // Two Calibrate buttons on one page: each gets its own row, by its full
+            // caption, so a rename of one can never be read as the other going missing.
+            { "Calibrate the party panel", "Settings > Party and screen" },
+            { "Calibrate invites", "Settings > Party and screen" },
             { "Browse", "Settings > Auto-invite" }, { "Show", "Settings > Auto-invite" },
             { "Find my chat", "Settings > Telegram" }, { "How to set up", "Settings > Telegram" },
             { "Показать пример", "Widgets > Оверлей" },
