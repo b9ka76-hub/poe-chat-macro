@@ -333,8 +333,13 @@ namespace PoeChatMacro
         // His words, 2026-12-22: the refill must work only during F8. Seen
         // twice in his journal of 1.14.0: he pressed Stop, and 0.3 s later the
         // panel read 0, the engine re-opened the round and the spam started
-        // again on its own. A stop the ENGINE asked for (the party filled) is
-        // exactly when the refill must still work; a stop HE made is not.
+        // again on its own. A stop the ENGINE asked for is when the refill may
+        // still work; a stop HE made is not.
+        //
+        // Since 2026-12-23 that is only half the gate: a stop the engine asked
+        // for because the party COUNTED full ends the refill for the round as
+        // well (InviteEngine.WasFull), so what is tested below is the other
+        // engine stop - the game's own refusal while he is still recruiting.
         private static int Kinds(List<InviteAction> acts, ActionKind kind)
         {
             int n = 0;
@@ -353,8 +358,15 @@ namespace PoeChatMacro
             DateTime t0 = new DateTime(2026, 12, 22, 22, 0, 0);
             e.NewRound(t0);
 
-            List<InviteAction> full = e.SeeParty(4, t0.AddSeconds(2), true);
-            TestKit.Eq(Kinds(full, ActionKind.StopCycle), 1, "четверо на экране - пати полная, спам стоп");
+            // Пати полная по счёту ИГРЫ, а не по экрану: с 2026-12-23 рефил
+            // умирает навсегда, как только пати один раз собралась (WasFull,
+            // PartyPanelTests), поэтому проверять ворота runOn можно только на
+            // отказе игры - это и есть «ещё набираем».
+            List<InviteAction> full = e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(2));
+            TestKit.Eq(Kinds(full, ActionKind.StopCycle), 1, "игра сказала, что пати полная - спам стоп");
+            TestKit.Ok(!e.WasFull, "но столько людей никто не считал");
 
             List<InviteAction> stopped = e.SeeParty(0, t0.AddSeconds(4), false);
             TestKit.Eq(Kinds(stopped, ActionKind.ResumeCycle), 0,
@@ -365,8 +377,10 @@ namespace PoeChatMacro
             TestKit.Eq(Kinds(live, ActionKind.ResumeCycle), 1,
                        "а во время запуска кто-то вышел - рефил работает, как раньше");
 
-            e.SeeParty(4, t0.AddSeconds(8));
-            TestKit.Eq(Kinds(e.SeeParty(3, t0.AddSeconds(10)), ActionKind.ResumeCycle), 1,
+            e.Feed(ChatLog.Parse(
+                "[INFO Client 1] : Failed to send invitation because your party is already full."),
+                t0.AddSeconds(8));
+            TestKit.Eq(Kinds(e.SeeParty(1, t0.AddSeconds(10)), ActionKind.ResumeCycle), 1,
                        "старый вызов без признака ведёт себя как во время запуска");
         }
 

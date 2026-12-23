@@ -1,4 +1,4 @@
-# Redesign contract — poe-chat-macro main window
+﻿# Redesign contract — poe-chat-macro main window
 
 Status: **binding**. Every agent and every commit on `feat/poe-redesign` follows this file. If you find
 yourself inventing a colour, a size, a caption or a behaviour that is not here, stop and report it: that is
@@ -355,7 +355,7 @@ One `Save` (the same global save) at the bottom of the list column.
 | `Profile` | `selProfile` · `inpProfileName` · `Save as` · `Delete` |
 | `Chat and timing` | `Message tag` `inpTag` · the seven numerics with their existing captions (`numCycle`, `numOpenDelay`, `numPreSend`, `numJitter`, `numCharDelay`, `numCounter`, `numCounterStep`) · `Delay between steps (text|ms)` `inpSteps` |
 | `Typing and window` | `chkClipboard` · `chkClear` · `chkClose` · `chkFocus` + `inpWindow` · `Start` `hkStart` · `Stop` `hkStop` · `chkTop` |
-| `Party and screen` | `chkGameFull` · `chkScreen` · `btnCal` `Calibrate` · `lblScreen` · `chkResume` · `chkInviteBack` · `Social panel key` `inpSocialKey` · `btnCalInv` `Calibrate invites` · `chkPromote` · `inpRunner` |
+| `Party and screen` | `chkGameFull` · `chkScreen` · `btnCal` `Calibrate` · `lblScreen` · `chkResume` · `chkInviteBack` · `Social panel key` `inpSocialKey` · `btnCalInv` `Calibrate invites` · `chkPromote` · `inpRunner` · `chkOverlay` `Show the overlay over the game chat` (new) |
 | `Auto-invite` | `Game log` `inpLogPath` + `Browse` · `Classifier model` `selModel` · `API key` `inpApiKey` + `Show` · `chkApi` · `Never invite these` `inpIgnore` · the vocabulary line `lblVocab` + `btnVocab` `Edit topics and words` + `helpAnswers` |
 | `Telegram` | `chkTg` · `Bot token` `inpTgToken` · `Find my chat` · `How to set up` · `chkTgDaily` · `chkTgQuestions` · `Upload log` + its `?` · `lblTg` |
 | `Updates` | the version + its `?` · `btnUpdate` `Check for updates` · `lblUpdate` |

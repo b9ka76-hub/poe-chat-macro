@@ -278,6 +278,7 @@ namespace PoeChatMacro
             new Role("stamp  FontStamp",       CnRg,      CnRg,      400, delegate { return Theme.FontStamp; }),
             new Role("digits FontDigits",      CnMd,      CnMd,      500, delegate { return Theme.FontDigits; }),
             new Role("digits FontDigitsSmall", CnMd,      CnMd,      500, delegate { return Theme.FontDigitsSmall; }),
+            new Role("digits FontStripDigits", PlexSmBld, PlexSmBld, 600, delegate { return Theme.FontStripDigits; }),
             new Role("digits FontDigitsBold",  CnRg, "Martian Mono Cn Bd", 700, delegate { return Theme.FontDigitsBold; }),
             new Role("party  FontParty",       NrRg, "Martian Mono Nr Bd", 700, delegate { return Theme.FontParty; }),
         };
