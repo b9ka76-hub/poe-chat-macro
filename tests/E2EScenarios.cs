@@ -391,6 +391,8 @@ namespace PoeChatMacro
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
     //   panel <n>                      one reading of the party panel (E2EHarness.Panel)
+    //   bot <what> ... within <ms>     what reached the Telegram stand-in (E2ETelegramScenarios2 lists the sub-words)
+    //   refuse <mode> <method>         how that stand-in refuses from now on (same file)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -410,9 +412,11 @@ namespace PoeChatMacro
 
         private static readonly Regex Limit = new Regex(@"\s+(within|for)\s+(\d+)\s*$");
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
-                                                   "queued", "journal", "status", "grabbed" };
+                                                   "queued", "journal", "status", "grabbed",
+                                                   "bot" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame", "panel" };
+                                                     "count", "last", "nojournal", "field", "check", "frame", "panel",
+                                                     "refuse" };
 
         public bool Expects
         {
@@ -690,6 +694,13 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+                // The two steps the Telegram refusals need. Only that area
+                // needs them, so they live with its scenarios
+                // (tests\E2ETelegramScenarios2.cs, where the sub-words are
+                // listed) and are only dispatched here.
+                case "bot":
+                case "refuse":
+                    return E2ETelegramScenarios2.Step(h, st, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
