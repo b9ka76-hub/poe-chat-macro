@@ -391,6 +391,9 @@ namespace PoeChatMacro
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
     //   panel <n>                      one reading of the party panel (E2EHarness.Panel)
+    //   gateway <what>                 the paid gateway, answered on 127.0.0.1: its own forms and its own
+    //                                  reasons are documented in tests\E2EGatewayScenarios.cs, which no
+    //                                  other area needs
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -412,7 +415,8 @@ namespace PoeChatMacro
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
                                                    "queued", "journal", "status", "grabbed" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame", "panel" };
+                                                     "count", "last", "nojournal", "field", "check", "frame", "panel",
+                                                     "gateway" };
 
         public bool Expects
         {
@@ -690,6 +694,10 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+                // Its own area's step, kept in its own file: the gateway is the
+                // one seam a scenario has to BUILD rather than only watch.
+                case "gateway":
+                    return E2EGatewayScenarios.GatewayStep(h, st.Arg, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
