@@ -439,34 +439,29 @@ namespace PoeChatMacro
         public bool Red;
 
         private static readonly Regex Limit = new Regex(@"\s+(within|for)\s+(\d+)\s*$");
-        private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
-                                                   "queued", "journal", "status", "grabbed",
-                                                   "tg" };
-        private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame", "panel" };
-                                                     "count", "last", "nojournal", "field", "check", "frame",
-                                                     "seen" };
-                                                     "phone" };
-                                                   "says", "grabs" };
-                                                     "tab", "press-text", "frame-read" };
-                                                     "set", "click" };
-                                                     "count", "last", "nojournal", "field", "check", "frame", "panel",
-                                                     "aged" };
-                                                     "logsplit", "replace" };
-                                                   "bot" };
-                                                     "refuse" };
-                                                     "gateway" };
-                                                     // the sender area's own, implemented in E2ESenderScenarios.cs
-                                                     "tab", "click", "hotkey", "clipboard" };
+        private static readonly string[] Timed = {
+            "typed", "next", "settle", "quiet", "stopped", "inflight", "queued", "journal", "status",
+            "grabbed", "tg", "says", "grabs", "bot" };
+        private static readonly string[] Untimed = {
+            "log", "press", "hold", "release", "mark", "game-in-front", "count", "last", "nojournal",
+            "field", "check", "frame", "panel", "seen", "phone", "tab", "press-text",
+            "frame-read", "set", "click", "aged", "logsplit", "replace", "refuse", "gateway",
+            "hotkey", "clipboard", "rail-tab", "rail-click" };
 
         public bool Expects
         {
             get
             {
-                return Verb != "log" && Verb != "press" && Verb != "hold" && Verb != "release"
-                    && Verb != "mark" && Verb != "game-in-front" && Verb != "panel";
-                    && Verb != "mark" && Verb != "game-in-front"
-                    && Verb != "tab" && Verb != "press-text";     // actions, like press
+                // every step that only ACTS - nothing is asserted by it
+                return Verb != "log"
+                    && Verb != "press"
+                    && Verb != "hold"
+                    && Verb != "release"
+                    && Verb != "mark"
+                    && Verb != "game-in-front"
+                    && Verb != "panel"
+                    && Verb != "tab"
+                    && Verb != "press-text";
             }
         }
 
@@ -756,9 +751,9 @@ namespace PoeChatMacro
                 case "frame-read": return E2EScreen.FrameRead(st.Arg, out detail);
                 // The settings area's own two steps (E2ESettingsScenarios.cs, E2EUi).
                 case "set":
-                    detail = E2EUi.Set(h, st.Arg, st.Want);
+                    detail = E2EUi.Set(h, st.Arg, st.Want); return detail.Length == 0;
                 case "click":
-                    detail = E2EUi.Click(h, st.Arg);
+                    detail = E2EUi.Click(h, st.Arg); return detail.Length == 0;
                 // The queue's own ageing (MainForm.Typing.cs InboxMaxAgeMs, 90 s)
                 // cannot be reached by waiting: this hands the window's send
                 // inbox a line already two minutes old, through the overload
@@ -788,8 +783,8 @@ namespace PoeChatMacro
                 case "gateway":
                     return E2EGatewayScenarios.GatewayStep(h, st.Arg, out detail);
                 // The sender area's own steps, bodies in tests\E2ESenderScenarios.cs.
-                case "tab": detail = E2ESenderSteps.Tab(h, st.Arg); return detail.Length == 0;
-                case "click": detail = E2ESenderSteps.Click(h, st.Arg); return detail.Length == 0;
+                case "rail-tab": detail = E2ESenderSteps.Tab(h, st.Arg); return detail.Length == 0;
+                case "rail-click": detail = E2ESenderSteps.Click(h, st.Arg); return detail.Length == 0;
                 case "hotkey": detail = E2ESenderSteps.Hotkey(h, st.Arg); return detail.Length == 0;
                 case "clipboard": detail = E2ESenderSteps.Board(st.Arg); return detail.Length == 0;
             }

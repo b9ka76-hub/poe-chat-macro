@@ -71,10 +71,10 @@ namespace PoeChatMacro
         // runs on the owner's desktop too.
         private static void StepsRefuseNonsense()
         {
-            Refuses(E2ESenderSteps.Tab(null, "shellTabs"), "tab with no item number");
-            Refuses(E2ESenderSteps.Tab(null, "shellTabs 1"), "tab with no window open");
-            Refuses(E2ESenderSteps.Click(null, ""), "click with no caption");
-            Refuses(E2ESenderSteps.Click(null, "Run now"), "click with no window open");
+            Refuses(E2ESenderSteps.Tab(null, "shellTabs"), "rail-tab with no item number");
+            Refuses(E2ESenderSteps.Tab(null, "shellTabs 1"), "rail-tab with no window open");
+            Refuses(E2ESenderSteps.Click(null, ""), "rail-click with no caption");
+            Refuses(E2ESenderSteps.Click(null, "Run now"), "rail-click with no window open");
             Refuses(E2ESenderSteps.Hotkey(null, "wobble"), "hotkey with a key nobody has");
             Refuses(E2ESenderSteps.Hotkey(null, "macro 9"), "hotkey for a macro slot past the last");
             Refuses(E2ESenderSteps.Hotkey(null, "start"), "hotkey with no window open");
@@ -196,8 +196,8 @@ namespace PoeChatMacro
         {
             "press     btnStart",
             "typed     /trade 1 en                      within 4000",
-            "tab       shellTabs 2",
-            "tab       settingsNav 2",
+            "rail-tab       shellTabs 2",
+            "rail-tab       settingsNav 2",
             "press     chkFocus",
             "status    Waiting for 'Path of Exile'      within 4000",
             "mark",
@@ -252,7 +252,7 @@ namespace PoeChatMacro
         // above for what the program does with that.
         private static readonly string[] F8DuringALap =
         {
-            "tab       shellTabs 1",
+            "rail-tab       shellTabs 1",
             "press     chkManual",
             "hotkey    start",
             "next      /trade 1 en                      within 4000",
@@ -276,8 +276,8 @@ namespace PoeChatMacro
         // is asserted is that it got that far and that nothing was typed.
         private static readonly string[] TheMacroKey =
         {
-            "tab       shellTabs 2",
-            "tab       settingsNav 2",
+            "rail-tab       shellTabs 2",
+            "rail-tab       settingsNav 2",
             "press     chkFocus",
             "field     clipboardBorrowed = False",
             "mark",
@@ -315,13 +315,13 @@ namespace PoeChatMacro
             "// the cycle gave the clipboard back at its own stop, inside the open round",
             "field     clipboardBorrowed = False",
             "// the gate first: a macro types through SendChatLine, never through the sink",
-            "tab       shellTabs 2",
-            "tab       settingsNav 2",
+            "rail-tab       shellTabs 2",
+            "rail-tab       settingsNav 2",
             "press     chkFocus",
-            "tab       shellTabs 1",
-            "tab       segMessages 1",
+            "rail-tab       shellTabs 1",
+            "rail-tab       segMessages 1",
             "mark",
-            "click     Run now",
+            "rail-click     Run now",
             "status    Waiting for 'Path of Exile'      within 4000",
             "field     running = True",
             "field     roundOpen = True",
@@ -345,9 +345,9 @@ namespace PoeChatMacro
             "typed     /trade 1 en                      within 4000",
             "field     clipboardBorrowed = True",
             "field     clipboardStash = " + Keep,
-            "tab       shellTabs 1",
-            "tab       segMessages 1",
-            "click     Run now",
+            "rail-tab       shellTabs 1",
+            "rail-tab       segMessages 1",
+            "rail-click     Run now",
             "red:      status Macro E2E running         within 2000",
             "status    Busy - stop the current run first.   within 2000",
             "// refused before it could borrow anything: the cycle still holds the clipboard",
@@ -366,7 +366,7 @@ namespace PoeChatMacro
         // "if (once && wrapped)"). The state word is UpdateStatus's own.
         private static readonly string[] ManualMode =
         {
-            "tab       shellTabs 1",
+            "rail-tab       shellTabs 1",
             "press     chkManual",
             "press     btnStart",
             "next      /trade 1 en                      within 4000",
@@ -488,7 +488,7 @@ namespace PoeChatMacro
             Split(arg, out field, out rest);
             int index;
             if (field.Length == 0 || !int.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out index))
-                return "\"tab\" wants \"<field> <n>\", got \"" + arg + "\"";
+                return "\"rail-tab\" wants \"<field> <n>\", got \"" + arg + "\"";
 
             string why;
             Form f = Window(h, out why);
@@ -541,7 +541,7 @@ namespace PoeChatMacro
         // rather than clicking the wrong one.
         public static string Click(E2EHarness h, string caption)
         {
-            if (caption.Length == 0) return "\"click\" wants a caption";
+            if (caption.Length == 0) return "\"rail-click\" wants a caption";
             string why;
             Form f = Window(h, out why);
             if (f == null) return why;

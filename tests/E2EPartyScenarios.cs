@@ -98,7 +98,7 @@ namespace PoeChatMacro
         private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
         {
             {
-                "party-refill-after-full",
+                "party-refill-after-full",   // FIXED 2026-12-23 in fd2170a; kept for the record
                 "the refill re-opens a round whose party has ALREADY been full: InviteEngine.SeeParty re-opens on "
                 + "any count below the slots while \"Refill when somebody leaves\" and runOn hold, and nothing "
                 + "remembers that the panel once showed a full party - so a member stepping out of the zone during "
@@ -336,7 +336,11 @@ namespace PoeChatMacro
             "// he goes to carry, and one of the three steps out of the zone",
             "mark",
             "seen      2",
-            "known party-refill-after-full: quiet       for 1500"
+            // Fixed the same night, in the merge this file landed in: the engine now
+            // remembers that the round has been full, counted, and the refill refuses
+            // from then on (fd2170a). The mark came off; the scenario stays as the
+            // end-to-end guard of his own journal.
+            "quiet                                     for 1500"
         };
 
         // ------------------------------------------------------------------ P7
@@ -552,7 +556,12 @@ namespace PoeChatMacro
                     mine > 0 ? "" : "no \"red:\" line: nothing proves this scenario can fail");
             }
             TestKit.Check(reds >= 8, "every scenario in this file has its red line", reds + " red line(s)");
-            TestKit.Check(knowns == 1, "and one step is marked as a known failure", knowns + " known step(s)");
+            // P6's mark came off the night it was written: the refill bug it found was
+            // fixed in the same merge (fd2170a), and a "known" step fails the day it
+            // passes. The file is allowed to carry none, and must never carry one that
+            // does not name a bug in the table above - which the loop has just checked.
+            TestKit.Check(knowns == 0, "no stale known-failure mark is left in this file",
+                knowns + " known step(s)");
         }
     }
 }
