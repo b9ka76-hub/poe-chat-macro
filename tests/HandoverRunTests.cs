@@ -49,6 +49,8 @@ namespace PoeChatMacro
             TheNextRoundWaitsHisMinutes();
             AStopCancelsTheCountdown();
             TheCountdownIsWallClockAndNotObservable();
+            TheShortPartyGateIsSlotsAndNotTheArm();
+            NothingReadOffTheScreenIsJournalled();
         }
 
         // ============================================================ 1. the table
@@ -824,6 +826,117 @@ namespace PoeChatMacro
             other.W.InFront = false;
             for (int i = 0; i < 200; i++) { other.Run.Tick(); other.W.At = other.W.At.AddMilliseconds(2000); }
             TestKit.Ok(!other.Run.Finished, "а лимит шага за те же 400 секунд не истёк");
+        }
+
+        // ============================================================ 27-28. the review round
+
+        // F1. "The party went short" is the design's own line and not the buyer
+        // count the ARM happened to see: Slots buyers while the runner is still
+        // outside the party (7.2), Slots-1 once he is a member (7.5's B1 arm rule
+        // read back). A panel that was over-full when the run armed must not
+        // carry the bar up with it.
+        private static void TheShortPartyGateIsSlotsAndNotTheArm()
+        {
+            TestKit.Suite("Handover: порог неполной пати - Slots, а не то, что увидел арм");
+
+            // Slots 3, four buyers on the panel when it arms. The fourth leaves
+            // and the party is STILL full by the design's rule (3 >= Slots), so
+            // the handover goes on. THIS is the case that tells the two readings
+            // apart: keyed on the arm's own count (4) the run gives the round
+            // back here.
+            HandoverSettings cfg = Cfg();
+            cfg.Slots = 3;
+            Scene s = Start(cfg, "Buyer1", "Buyer2", "Buyer3", "Buyer4");
+            s.Notices.Add(N(NoticeKind.Joined, "Buyer4"));
+            Until(s, delegate { return s.Run.View.Step == HandoverStep.RunnerComing; }, 400);
+            s.People.RemoveAt(3);                              // 4 buyers -> 3 = Slots
+            for (int i = 0; i < 12; i++) { s.Run.Tick(); s.W.At = s.W.At.AddMilliseconds(2000); }
+            TestKit.Ok(!s.Run.Finished, "арм на четырёх при Slots=3: уход четвёртого - не изменение");
+            TestKit.Ok(!Did(s, "withdraw:PartyChanged"), "строки не отозваны");
+            s.People.Add(Runner);
+            Until(s, delegate { return Said(s, "click"); }, 400);
+            TestKit.Ok(Did(s, "click:" + AimX + "," + AimY), "и лидерка передана");
+
+            // the same Slots, armed on exactly Slots buyers: one leaving IS the
+            // change, so the gate is a real gate and not just "never short"
+            cfg = Cfg();
+            cfg.Slots = 3;
+            s = Start(cfg, "Buyer1", "Buyer2", "Buyer3");
+            s.Notices.Add(N(NoticeKind.Joined, "Buyer3"));
+            Until(s, delegate { return s.Run.View.Step == HandoverStep.RunnerComing; }, 400);
+            s.People.RemoveAt(2);                              // 3 buyers -> 2 < Slots
+            for (int i = 0; i < 12; i++) { s.Run.Tick(); s.W.At = s.W.At.AddMilliseconds(2000); }
+            TestKit.Eq(s.W.End.Why, HandoverWhy.PartyChanged, "а уход ниже Slots - PartyChanged");
+            TestKit.Eq(s.W.End.Phase, HandoverPhase.BeforeClick, "до клика");
+
+            // inside the lease the runner IS a member, so the bar is Slots-1
+            // buyers - the arm rule read back. Armed over-full with him already
+            // in, a buyer leaving before the click still leaves a party the
+            // design hands over (the arm's own count would refuse it).
+            cfg = Cfg();
+            cfg.Slots = 3;
+            s = Start(cfg, "Buyer1", "Buyer2", "Buyer3", Runner);
+            s.Notices.Add(N(NoticeKind.Joined, "Buyer3"));
+            Until(s, delegate { return s.Run.View.Step == HandoverStep.Promoting; }, 400);
+            TestKit.Eq(Count(s, "rightclick"), 0, "до аренды правого клика ещё не было");
+            s.People.Remove("Buyer3");                         // runner + Slots-1 buyers
+            Drive(s, 40);
+            TestKit.Ok(Did(s, "click:" + AimX + "," + AimY), "бегун + Slots-1 покупателей - кликаем");
+
+            // and one buyer fewer than that is the change, before any click
+            cfg = Cfg();
+            cfg.Slots = 3;
+            s = Start(cfg, "Buyer1", "Buyer2", "Buyer3", Runner);
+            s.Notices.Add(N(NoticeKind.Joined, "Buyer3"));
+            Until(s, delegate { return s.Run.View.Step == HandoverStep.Promoting; }, 400);
+            s.People.Remove("Buyer3");
+            s.People.Remove("Buyer2");                         // runner + Slots-2 buyers
+            Drive(s, 40);
+            TestKit.Eq(s.W.End.Why, HandoverWhy.PartyChanged, "на одного меньше - PartyChanged");
+            TestKit.Eq(s.W.End.Phase, HandoverPhase.BeforeClick, "и это ещё до клика");
+            TestKit.Eq(Count(s, "rightclick"), 0, "правого клика не было");
+        }
+
+        // F2. Promote builds PromoteAim.Reason out of the menu as it READ it -
+        // the header account and the second frame's text are quoted into it
+        // (Promote.cs:274, :295, :320) - so no journal line and no view may carry
+        // it: shapes and counts only, the invariant at the top of HandoverRun.cs.
+        // The marker below is invented, like every name in this file.
+        private static void NothingReadOffTheScreenIsJournalled()
+        {
+            TestKit.Suite("Handover: прочитанное с экрана в журнал не попадает");
+
+            const string Read = "Zqx-menu-text-Nobody#4242";
+
+            // the retry line, and the give-up detail after it: both exits used to
+            // print the reason verbatim
+            Scene s = AtTheMenu(Cfg());
+            s.W.Aimed = NotFound("меню ещё двигалось: второй кадр дал \"" + Read + "\"", "");
+            Drive(s, 60);
+            TestKit.Eq(s.W.End.Why, HandoverWhy.PromoteNotFound, "прицел не нашёл - PromoteNotFound");
+            TestKit.Eq(Count(s, "rightclick"), 2, "с одним повтором");
+            TestKit.Eq(Logged(s, "menu retry"), 1, "строка о повторе в журнале есть");
+            TestKit.Eq(Logged(s, Read), 0, "но ни одна строка журнала не несёт прочитанного текста");
+            TestKit.Ok(s.W.End.Detail.IndexOf(Read, StringComparison.Ordinal) < 0,
+                       "и в виде его тоже нет");
+            TestKit.Ok(Logged(s, "looks=") >= 1, "вместо текста - форма: сколько прямоугольников прочитано");
+            TestKit.Ok(Logged(s, "reason=") >= 1, "и длина причины, а не сама причина");
+
+            // the account read in the header is a name too, on both its branches
+            s = AtTheMenu(Cfg());
+            s.W.Aimed = NotFound("в шапке меню \"" + Read + "\", а передаём \"" + Account + "\"", Read);
+            Drive(s, 40);
+            TestKit.Eq(s.W.End.Why, HandoverWhy.WrongMenu, "чужой аккаунт в шапке - WrongMenu");
+            TestKit.Eq(Logged(s, Read), 0, "прочитанного ника в журнале нет");
+            TestKit.Ok(s.W.End.Detail.IndexOf(Read, StringComparison.Ordinal) < 0, "и в виде нет");
+
+            // a reason read on the LAST look, with no header at all
+            s = AtTheMenu(Cfg());
+            s.W.Aimed = NotFound("не нашёл \"PROMOTE TO LEADER\" в меню: прочитано 4 прямоугольника, "
+                                 + Read, "");
+            Drive(s, 60);
+            TestKit.Eq(Logged(s, Read), 0, "и здесь журнал чист");
+            TestKit.Ok(s.W.End.Detail.IndexOf(Read, StringComparison.Ordinal) < 0, "и вид тоже");
         }
 
         // ============================================================ the fake world

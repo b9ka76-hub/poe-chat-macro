@@ -226,7 +226,6 @@ namespace PoeChatMacro
         private bool namesUnreadable;
         private RowsReading firstFull, lastShort;
         private bool runnerWasIn, rightClicked, clicked, menuRetried, endedCalled, pinged;
-        private int armedBuyers;                  // buyers on the reading that armed the run
         private int leaderNamed, leaderAny;
         private LineTicket invite, said, leave;
         private DateTime invitedFirstAt, inviteTypedAt, sayTypedAt, leaveTypedAt, nextReinviteAt, dueAt;
@@ -402,7 +401,6 @@ namespace PoeChatMacro
                 return ReadEveryMs;
             }
             runnerWasIn = again.Find(cfg.RunnerChar) != null;
-            armedBuyers = again.Others(cfg.RunnerChar);
             Enter(HandoverStep.Committing, now);
             world.Journal("handover commit asked (" + Shape(again) + ")");
             world.Commit(tokenValue);
@@ -530,7 +528,7 @@ namespace PoeChatMacro
             }
             else noSeatSeen = 0;
 
-            if (r.AllNamed && r.Others(cfg.RunnerChar) < armedBuyers)
+            if (WentShort(r))
             {
                 if (lastShort == null) lastShort = r;
                 else if ((r.At - lastShort.At).TotalMilliseconds >= ChangedApartMs && Quiet()
@@ -585,10 +583,10 @@ namespace PoeChatMacro
             Remember(r);
             PartyRow row = r == null ? null : r.Find(cfg.RunnerChar);
             if (row == null) return GaveUp(HandoverWhy.RunnerNotOnPanel, "the runner is not on this reading", now, true);
-            // The threshold is the one the ARM used, not Slots: with the runner
-            // already a member the run armed on Slots-1 buyers (B1), and a
-            // handover that refused its own arm rule here could never click.
-            if (!cfg.ShortPartyHandsOver && r.Others(cfg.RunnerChar) < armedBuyers)
+            // The runner IS a member on this reading (row != null above), so the
+            // threshold here is Slots-1 buyers - the arm rule read back, not
+            // whatever the arm happened to see (WentShort / BuyersWanted).
+            if (!cfg.ShortPartyHandsOver && WentShort(r))
                 return GaveUp(HandoverWhy.PartyChanged, "the party went short before the click", now, true);
 
             string error;
@@ -624,7 +622,12 @@ namespace PoeChatMacro
         private int NoAim(PromoteAim aim, DateTime now)
         {
             string who = aim == null || aim.Who == null ? "" : aim.Who;
-            string reason = aim == null ? "no aim at all" : aim.Reason;
+            // NOT aim.Reason: Promote builds it out of the menu as it READ it -
+            // the header account and the second frame's text are quoted into it
+            // (Promote.cs:274, :295, :320) - and both exits below reach the
+            // journal (the retry line here, the detail of GaveUp). Shape and
+            // counts only, like Shape(RowsReading) (the invariant at the top).
+            string shape = Shape(aim);
             if (who.Length > 0 && !SameName(who, cfg.RunnerAccount))
                 return GaveUp(HandoverWhy.WrongMenu, "the menu names another account", now, true);
             if (!menuRetried)
@@ -632,10 +635,10 @@ namespace PoeChatMacro
                 menuRetried = true;
                 if (world.GameInFront() && !world.PanicDown()) world.Escape();
                 rightClicked = false;                 // our own menu is closed again
-                world.Journal("handover menu retry (" + reason + ")");
+                world.Journal("handover menu retry (" + shape + ")");
                 return InputRetryMs;
             }
-            return GaveUp(HandoverWhy.PromoteNotFound, reason, now, true);
+            return GaveUp(HandoverWhy.PromoteNotFound, shape, now, true);
         }
 
         private int Leading(DateTime now)
@@ -936,6 +939,35 @@ namespace PoeChatMacro
             return r.Others(cfg.RunnerChar) >= cfg.Slots && r.Members < 5;
         }
 
+        // How many buyers (members that are not the runner) a reading must still
+        // show for the party to count as full. The design's own line, and the arm
+        // rule above read back - never "whatever the arm happened to see":
+        //
+        //   the runner NOT a member -> Slots      (7.2: "buyers < Slots")
+        //   the runner a member     -> Slots - 1  (7.5's B1: the arm rule is
+        //                              "members >= Slots with the runner among
+        //                              them", i.e. a party with Slots-1 buyers -
+        //                              the honest consequence of Q5 (a))
+        //
+        // Keyed on the reading in hand, so the two sites that ask - RunnerComing,
+        // where the runner is still outside, and the pre-click check inside the
+        // lease, where he is in - need no state between them and cannot drift
+        // apart.
+        private int BuyersWanted(RowsReading r)
+        {
+            return r != null && r.Find(cfg.RunnerChar) != null ? cfg.Slots - 1 : cfg.Slots;
+        }
+
+        // A reading that says the party went short. Only a reading with every
+        // name read can say it: an unread name is a member who is somebody,
+        // never the runner (section 6), and a panel with no rows at all is a
+        // zone load or a hidden panel, never a change (7.2).
+        private bool WentShort(RowsReading r)
+        {
+            return r != null && r.Seen == RowsSeen.Rows && r.AllNamed
+                && r.Others(cfg.RunnerChar) < BuyersWanted(r);
+        }
+
         private void Remember(RowsReading r)
         {
             if (r == null) return;
@@ -1054,6 +1086,18 @@ namespace PoeChatMacro
         {
             if (r == null) return "no reading";
             return r.Seen + " members=" + r.Members + (r.AllNamed ? " named" : " unread");
+        }
+
+        // The same for what the menu reader answered. Its Reason quotes the menu
+        // as it was read, so only its SHAPE travels: how many rectangles were
+        // read, how long the reason is, and whether a header account was read at
+        // all - never the letters of either.
+        private static string Shape(PromoteAim aim)
+        {
+            if (aim == null) return "no aim at all";
+            string why = aim.Reason == null ? "" : aim.Reason;
+            return "looks=" + aim.Looks + " reason=" + why.Length + " chars"
+                 + (aim.Who == null || aim.Who.Length == 0 ? " no header" : " header read");
         }
 
         private void Enter(HandoverStep s, DateTime now)
