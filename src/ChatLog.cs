@@ -422,14 +422,29 @@ namespace PoeChatMacro
     }
 
     // Reads only what the log grew since the last call. Seeks to the end on the first
-    // call so a month of old whispers is never replayed, re-seeks to 0 when the file
-    // shrank (the game rotates it), and holds an unterminated tail until its newline.
+    // call so a month of old whispers is never replayed, starts again from the top when
+    // the file it was reading has been REPLACED, and holds an unterminated tail - its
+    // half character included - until its newline.
     internal sealed class LogTail
     {
+        // How much of the file's opening is kept to tell one log from another.
+        // The game appends to the one file, so its opening never changes while
+        // it is being read; two files written by two sessions differ inside
+        // their first line, which carries the clock and the client's own thread
+        // number in front of the "***** LOG FILE OPENING *****" banner.
+        private const int HeadBytes = 512;
+
         private readonly string _path;
+        // The decode carries across reads. A 300 ms poll lands inside a
+        // character often enough, and a chunk decoded on its own turns the
+        // character the cut fell inside into two U+FFFD before the pieces can
+        // be put back together - a Cyrillic name broken in half, an /invite to
+        // nobody. The incomplete bytes wait in here instead.
+        private readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
         private long _pos;
         private bool _primed;
         private string _pending = "";
+        private byte[] _head = new byte[0];
 
         public LogTail(string path)
         {
@@ -450,8 +465,12 @@ namespace PoeChatMacro
                     FileShare.ReadWrite | FileShare.Delete))
                 {
                     long len = fs.Length;
-                    if (!_primed) { _primed = true; _pos = len; return lines; }
-                    if (len < _pos) { _pos = 0; _pending = ""; }   // rotated or truncated
+                    byte[] head = ReadHead(fs, len);
+                    if (!_primed) { _primed = true; _pos = len; _head = head; return lines; }
+                    // Another file under the same name, or the same one cut
+                    // short: either way the place we left off means nothing in it.
+                    if (!SameLog(head) || len < _pos) Restart();
+                    _head = head;
                     if (len == _pos) return lines;
 
                     fs.Seek(_pos, SeekOrigin.Begin);
@@ -464,7 +483,7 @@ namespace PoeChatMacro
                         read += n;
                     }
                     _pos += read;
-                    chunk = Encoding.UTF8.GetString(buf, 0, read);
+                    chunk = Decode(buf, read);
                 }
             }
             catch (FileNotFoundException) { return lines; }
@@ -483,6 +502,61 @@ namespace PoeChatMacro
             }
             _pending = start == 0 ? _pending : _pending.Substring(start);
             return lines;
+        }
+
+        // The file's first HeadBytes, or all of it when it is shorter. Taken
+        // from the stream already open, so what the file is and what it grew
+        // are read from one and the same file.
+        private static byte[] ReadHead(FileStream fs, long len)
+        {
+            int want = (int)Math.Min(len, (long)HeadBytes);
+            byte[] head = new byte[want];
+            fs.Seek(0, SeekOrigin.Begin);
+            int read = 0;
+            while (read < want)
+            {
+                int n = fs.Read(head, read, want - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            if (read == want) return head;
+            byte[] got = new byte[read];
+            Array.Copy(head, 0, got, 0, read);
+            return got;
+        }
+
+        // Is this still the log we were reading? Length alone cannot say: the
+        // game's own rotation writes a SHORTER file and is caught by it, but a
+        // restored copy, a synced folder or a log put back by hand arrives
+        // already longer than the place we left off, and reading on from there
+        // skips everything in front of it and hands the engine the fragment the
+        // offset fell inside. A file that has only grown keeps its opening; one
+        // put in its place carries another.
+        private bool SameLog(byte[] head)
+        {
+            int n = Math.Min(_head.Length, head.Length);
+            for (int i = 0; i < n; i++)
+                if (_head[i] != head[i]) return false;
+            return true;
+        }
+
+        // Forget the place and all that was held for the next read: another
+        // file's bytes must not be joined to this one's half line or half
+        // character.
+        private void Restart()
+        {
+            _pos = 0;
+            _pending = "";
+            _utf8.Reset();
+        }
+
+        // Bytes to text, with whatever the last read ended in the middle of
+        // carried over inside the decoder instead of being spent on a U+FFFD.
+        private string Decode(byte[] buf, int read)
+        {
+            char[] chars = new char[_utf8.GetCharCount(buf, 0, read)];
+            int got = _utf8.GetChars(buf, 0, read, chars, 0);
+            return new string(chars, 0, got);
         }
     }
 }
