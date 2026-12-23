@@ -12,7 +12,7 @@ namespace PoeChatMacro
     // Two halves, because the program's eyes reach the screen through two
     // different doors:
     //
-    //   the buttons    "Calibrate" and "Calibrate invites" go through
+    //   the buttons    "Calibrate the party panel" and "Calibrate invites" go through
     //                  AfterSwitchToGame: pressing one brings THIS window to
     //                  the front, which is the one state every screen step
     //                  refuses to work in. The real buttons are pressed on the
@@ -73,7 +73,7 @@ namespace PoeChatMacro
                 new E2EScenario("S3. a member menu open over the panel: what the poll keeps and what a press saves", null, false, MenuOverThePanel),
                 new E2EScenario("S4. the invite plate: the name read, and not again within the repeat window", null, false, ThePlate),
                 new E2EScenario("S5. the notice stack: a leader notice, and join notices are not one", null, false, TheNotices),
-                new E2EScenario("S6. Calibrate acts only once the game is in front, and answers every press", ScreenCounting, false, CalibrateWaitsThenActs),
+                new E2EScenario("S6. \"Calibrate the party panel\" acts only once the game is in front, and answers every press", ScreenCounting, false, CalibrateWaitsThenActs),
                 new E2EScenario("S7. Calibrate invites waits for the game too, and learns nothing it cannot see", InviteBackReading, false, CalibrateInvitesTwice),
                 new E2EScenario("S8. a run of refused frames: said once, the count kept, the round untouched", AlreadyCalibrated, false, RefusalsDoNotPinTheBar),
                 new E2EScenario("S9. no model.bin: the window says it is blind and the fallback moves nothing", BlindWithInviteBack, false, BlindMovesNothing)
@@ -224,6 +224,14 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------------------ S6
         //
+        // This is the PARTY PANEL calibration - the first button on Settings >
+        // Party and screen, "Calibrate the party panel" (CalibratePanel), not
+        // "Calibrate invites" further down the same page (that one is S7). The
+        // caption carries "the party panel" on purpose: while both buttons read
+        // "Calibrate", the owner could not tell them apart and reported the
+        // first one as missing. The step below presses the caption word for
+        // word, so a rename goes red here instead of silently pressing nothing.
+        //
         // The press itself puts this window in front. On 2026-12-22 the button
         // guarded on the game being in front and was reached by a click, so the
         // guard could never pass - it refused every time. It now waits for the
@@ -233,7 +241,7 @@ namespace PoeChatMacro
         private static readonly string[] CalibrateWaitsThenActs =
         {
             "tab        Settings > Party and screen",
-            "press-text Calibrate",
+            "press-text Calibrate the party panel",
             "says       калибровка: переключись в Path of Exile   within 2000",
             "red:       field calPresses = 1",
             "field      calPresses = 0",
@@ -247,8 +255,8 @@ namespace PoeChatMacro
             "// nothing here is a party panel, and a press that found none saves no geometry",
             "field      panel.Pitch = 0",
             "// every press answers, and no answer is the last one word for word",
-            "press-text Calibrate",
-            "journal    CALIB press #2                           within 12000",
+            "press-text Calibrate the party panel",
+            "journal    CALIB press #2                         within 12000",
             "field      calPresses = 2",
             "says       #2                                       within 4000",
             "field      panel.Pitch = 0"
@@ -405,8 +413,9 @@ namespace PoeChatMacro
 
         // ---- press-text <caption> ------------------------------------------
 
-        // A click on a button the owner could click, found by its caption:
-        // "Calibrate" and "Calibrate invites" are local variables in their page
+        // A click on a button the owner could click, found by its caption,
+        // matched word for word: "Calibrate the party panel" and "Calibrate
+        // invites" are local variables in their page
         // builder, so no field of MainForm holds them.
         public static string PressText(E2EHarness h, string caption)
         {
