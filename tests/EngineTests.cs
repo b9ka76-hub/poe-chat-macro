@@ -39,6 +39,56 @@ namespace PoeChatMacro
             HandLeavesNoContext();
             HandCountsOnlyInvites();
             HandTextForEveryOutcome();
+            TheGiveBackDoesNotRebaseTheRound();
+        }
+
+        // What the handover's give-up before the click asks of the engine, and what it must not ask. The
+        // party is still full and it is the SAME round: it began when he pressed Start, it filled once, and
+        // the fill was announced with the span he read. Asking NewRound for the one thing the give-back
+        // needs - the panel reading forgotten, so SeeParty's StopCycle and ResumeCycle fire again (B1) -
+        // rebased everything else with it: the next readable frame re-announced the fill with a span
+        // measured from the give-up, and the run clock jumped back to 0:00 mid-round.
+        private static void TheGiveBackDoesNotRebaseTheRound()
+        {
+            TestKit.Suite("Engine: передача вернула круг - круг не начинается заново");
+
+            InviteConfig cfg = Cfg();
+            cfg.Slots = 4;
+            cfg.OnlyGameFull = false;
+            InviteEngine e = New(cfg);
+
+            DateTime t0 = T0;
+            e.NewRound(t0);
+            for (int i = 0; i < 4; i++) e.Feed(Line("@From Nick" + i + ": +"), t0.AddSeconds(5));
+
+            // the panel agrees: full, announced, the clock stopped at the real five seconds
+            List<InviteAction> full = e.SeeParty(4, t0.AddSeconds(5), true);
+            TestKit.Eq(Count(full, ActionKind.StopCycle), 1, "полная пати остановила круг рекламы");
+            TestKit.Eq(Count(full, ActionKind.PartyFilled), 1, "и объявила сбор - один раз");
+            TestKit.Eq((int)Math.Round(e.FillSeconds), 5, "за пять секунд");
+            double frozen = e.Elapsed(t0.AddSeconds(5));
+
+            // ... and ninety seconds later the handover gives the round back, with the party STILL full
+            DateTime gave = t0.AddSeconds(95);
+            e.ForgetPartyReading();
+
+            TestKit.Eq((int)Math.Round(e.FillSeconds), 5, "сбор как был пять секунд - так и остался");
+            TestKit.Eq((int)Math.Round(e.Elapsed(gave)), (int)Math.Round(frozen),
+                       "часы круга стоят там, где встали, а не на нуле");
+            TestKit.Ok(e.InvitesSent >= cfg.Slots,
+                       "счётчик инвайтов не обнулён: шестого звать некуда, пати всё ещё полная");
+
+            // the very thing the give-back needs: the next reading is believed again
+            List<InviteAction> again = e.SeeParty(4, gave.AddSeconds(2), true);
+            TestKit.Eq(Count(again, ActionKind.StopCycle), 1, "следующее чтение снова останавливает рекламу");
+            TestKit.Eq(Count(again, ActionKind.PartyFilled), 0,
+                       "но сбор второй раз не объявляется - «Пати собрана за 0:02» ему не придёт");
+            TestKit.Eq((int)Math.Round(e.FillSeconds), 5, "и число в объявлении не переписано");
+
+            // and a buyer leaving re-opens the round, which PartyFull/WasFull left latched would swallow
+            List<InviteAction> shortAgain = e.SeeParty(3, gave.AddSeconds(30), true);
+            TestKit.Eq(Count(shortAgain, ActionKind.ResumeCycle), 1, "ушедший покупатель открывает круг заново");
+            TestKit.Eq(e.InvitesSent, 3, "и бюджет инвайтов идёт за правдой экрана");
         }
 
         // --- harness -------------------------------------------------------
