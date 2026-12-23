@@ -2710,7 +2710,8 @@ namespace PoeChatMacro
             { "chkFeedIn", "Widgets > Лента" }, { "chkFeedOthers", "Widgets > Лента" },
             { "selFeedChannel", "Widgets > Лента" },
 
-            { "numGlass", "Widgets > Окно" }, { "numScale", "Widgets > Окно" },
+            // numScale is gone: the free percent box became three named steps (segFeedSize).
+            { "numGlass", "Widgets > Окно" }, { "segFeedSize", "Widgets > Окно" },
             { "inpCharName", "Widgets > Окно" }
         };
 
