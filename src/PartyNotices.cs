@@ -69,23 +69,7 @@ namespace PoeChatMacro
         public List<Notice> Notices = new List<Notice>();
         public int Lines;
         public int Unreadable;
-        public int Rows;                   // stack lines the geometry asked for (Promote.NoticeRows)
-        public int Grabbed;                // of those, the ones that came back from the grab
         public DateTime At;
-
-        /// <summary>Whether this reading may be the BASELINE a later count is measured against: every row
-        /// of the stack came back, so a notice that is absent from it is absent from the STACK and not
-        /// merely from the reading. Seen alone is not that - Read sets it as soon as ONE band of eight is
-        /// grabbed, and a reading that missed the row holding a stale plate counts that plate as 0, exactly
-        /// as a readable empty stack does. The promote click rests on such a delta, so the difference is the
-        /// difference between confirming a promote and inventing one (I5).
-        ///
-        /// Unreadable is deliberately NOT part of this. Measured on the owner's own frames, through the
-        /// real reader: party-join-notices-1920x1080.png reads 5 lines with 3 unreadable, and
-        /// party-leader-notice-1920x1080.png 3 with 4 - the band also holds ink that is not a notice at
-        /// all, so "nothing unreadable" is not a healthy screen, it is no screen. Requiring it would refuse
-        /// every real promote. What a grabbed-but-unreadable row can still hide is said in the finding.</summary>
-        public bool Whole { get { return Seen && Rows > 0 && Grabbed >= Rows; } }
 
         // How many notices of this kind name this player. name "" = anybody.
         // Case-blind: the reader returns small caps as upper case.
@@ -192,7 +176,6 @@ namespace PoeChatMacro
             string why = "";
             int grabbed = 0;
             List<int> rows = Promote.NoticeRows(screenH);
-            r.Rows = rows.Count;
             for (int i = 0; i < rows.Count; i++)
             {
                 int top = rows[i] - h / 2;
@@ -231,16 +214,11 @@ namespace PoeChatMacro
                 else r.Unreadable++;                 // ink nobody could read: an overlap
             }
 
-            r.Grabbed = grabbed;
             if (grabbed == 0)
             {
                 r.Why = why.Length > 0 ? why : "полосу оповещений не снять";
                 return r;
             }
-            // Grabbed is set above even when the reading is Seen, and that is the point: a band that was
-            // refused is otherwise invisible in the reading - it increments neither Lines nor Unreadable -
-            // so a caller measuring a count against this reading has no other way to learn that a row of
-            // the stack was never looked at. Why is left alone: Seen still means "something was read".
             r.Seen = true;
             return r;
         }

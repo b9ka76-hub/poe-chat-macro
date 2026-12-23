@@ -121,18 +121,8 @@ namespace PoeChatMacro
             if (s == null) return "нет настроек";
             if (Trim(s.RunnerAccount).Length == 0) return "нет аккаунта бегуна";
             string ch = Trim(s.RunnerChar);
-            // The by-hand press works from the ACCOUNT alone, as it did at 1.15.0. An updated 1.15.0
-            // profile has no RunnerChar key at all and NormaliseInvite leaves it "", so requiring one here
-            // refused the «Передать пати» he had always pressed - after AfterSwitchToGame, with him already
-            // in the game, and into the Decisions feed where the rail says «Ожидание» and the strip carries
-            // no handover item. Without a character the run finds his row by the one thing it can still
-            // read, the ACCOUNT in the menu header, exactly as the old button did. The character is kept as
-            // the better path - one right-click instead of up to six - and the automatic run still demands
-            // it, because /invite, the panel row and the leader notice are all by character.
-            //
-            // The order of these rows is deliberate and is pinned by a test: the account comes first.
-            if (ch.Length == 0 && !s.PromoteOnly) return "нет ника бегуна";
-            if (ch.Length > 0 && !InviteNotice.LooksLikeAName(ch)) return "ник бегуна не похож на ник";
+            if (ch.Length == 0) return "нет ника бегуна";
+            if (!InviteNotice.LooksLikeAName(ch)) return "ник бегуна не похож на ник";
             // A promote-only press waits for nothing and says nothing, so the two rows that are about the
             // WATCH and about the party line cannot refuse it: refusing a bare promote because the next
             // round's line has a typo is not what the button ever did.
@@ -188,13 +178,7 @@ namespace PoeChatMacro
         RowsReading ReadRows(bool names);
         NoticeReading ReadNotices();
         List<FeedParse> TakeHeard();
-
-        // The run's OWN token, for exactly the reason Withdraw below takes one. Keyed on whatever run the
-        // window currently holds, a line decided by a run the window has already let go is posted under the
-        // NEW run's owner - eligible, typed in the round he has just opened, and beyond the reach of the
-        // old run's Withdraw(token). The window answers null for a token that is not the run it holds, and
-        // a null reads as Refused, which is the clean give-up this already expects.
-        LineTicket Say(object token, string line);
+        LineTicket Say(string line);
 
         // The run's OWN token, not "whatever run the window is holding": the window lets a cancelled run go
         // at once (V8), so by the time the controller's tick reaches its own withdraw there may be no
@@ -225,7 +209,7 @@ namespace PoeChatMacro
                          AckMs = 5000, TypedMs = 20000, InviteAnswerMs = 5000, RunnerMs = 120000,
                          InputWaitMs = 10000, LeaderMs = 5000, LeaderPollMs = 500, EchoMs = 15000,
                          LeftMs = 10000, LeftApartMs = 1000, UnreadNamesShown = 5, PhonePingMs = 20000,
-                         NextRoundTickMs = 1000, UndoWaitMs = 1000;
+                         NextRoundTickMs = 1000;
 
         // Added by the builder: how long to wait before looking again at a wait
         // that is NOT a reading - a ticket's state, a line heard, the window's
@@ -239,7 +223,6 @@ namespace PoeChatMacro
         private readonly string say;              // "" = say nothing
         private readonly string sayEcho;          // the same line as the GAME echoes it: no channel marker
         private readonly string missing;          // "" = the settings are ready
-        private readonly bool byAccountAlone;     // the by-hand press from a profile with no RunnerChar
         private readonly object gate = new object();
 
         private volatile HandoverView view;
@@ -262,9 +245,7 @@ namespace PoeChatMacro
         private bool namesUnreadable;
         private RowsReading firstFull, lastShort;
         private bool runnerWasIn, rightClicked, clicked, menuRetried, endedCalled, pinged;
-        private int leaderNamed, leaderAny, youLeftBefore;
-        private PartyRow menuRow;                 // the row whose menu is open now
-        private readonly List<int> triedSlots = new List<int>();   // slots whose menu named somebody else
+        private int leaderNamed, leaderAny;
         private LineTicket invite, said, leave;
         private DateTime invitedFirstAt, inviteTypedAt, sayTypedAt, leaveTypedAt, nextReinviteAt, dueAt;
         private ReplyKind reply;
@@ -286,11 +267,6 @@ namespace PoeChatMacro
             // real log line, and the step would always end NotAnnounced after fifteen seconds.
             sayEcho = say.Length > 0 && say[0] == '%' ? say.Substring(1) : say;
             missing = HandoverSettings.Ready(cfg);
-            // 1.15.0's button, read back: the account alone. Only a promote-only press may run this way -
-            // Ready refuses an automatic run without a character, which /invite, the panel row and the
-            // leader notice all need by name.
-            byAccountAlone = cfg.PromoteOnly
-                && (cfg.RunnerChar == null || cfg.RunnerChar.Trim().Length == 0);
             phase = HandoverPhase.BeforeClick;
             // A promote-only press starts AT the promote: it was asked for by hand, for the party that is
             // on the panel this second, so there is nothing to watch for and nothing to hold.
@@ -486,7 +462,7 @@ namespace PoeChatMacro
 
         private void PostInvite()
         {
-            invite = world.Say(tokenValue, "/invite " + cfg.RunnerChar.Trim());
+            invite = world.Say("/invite " + cfg.RunnerChar.Trim());
             inviteTypedAt = DateTime.MinValue;
             markWaited = 0;
             nextReinviteAt = DateTime.MinValue;
@@ -634,19 +610,8 @@ namespace PoeChatMacro
 
             RowsReading r = world.ReadRows(true);
             Remember(r);
-            // By character when we have one. Without one - the by-hand press from a 1.15.0 profile - by the
-            // ACCOUNT in the menu header instead: the rows are tried one per tick, each struck off when its
-            // menu names somebody else, and the click still only ever goes where a menu naming the runner's
-            // own account was READ. That is the same proof the named path rests on; what it costs is up to
-            // six right-clicks instead of one.
-            PartyRow row = r == null ? null : (byAccountAlone ? NextUntriedRow(r) : r.Find(cfg.RunnerChar));
-            if (row == null)
-                return GaveUp(HandoverWhy.RunnerNotOnPanel,
-                              byAccountAlone
-                                  ? "no row left whose menu names the runner's account (" + triedSlots.Count
-                                    + " tried)"
-                                  : "the runner is not on this reading", now, true);
-            menuRow = row;
+            PartyRow row = r == null ? null : r.Find(cfg.RunnerChar);
+            if (row == null) return GaveUp(HandoverWhy.RunnerNotOnPanel, "the runner is not on this reading", now, true);
             // The runner IS a member on this reading (row != null above), so the
             // threshold here is Slots-1 buyers - the arm rule read back, not
             // whatever the arm happened to see (WentShort / BuyersWanted).
@@ -664,7 +629,8 @@ namespace PoeChatMacro
 
             PromoteAim aim = world.Aim(row.ClickX, row.ClickY);
             if (aim == null || !aim.Found) return NoAim(aim, now);
-            if (!SameName(aim.Who, cfg.RunnerAccount)) return NotHisMenu(now);
+            if (!SameName(aim.Who, cfg.RunnerAccount))
+                return GaveUp(HandoverWhy.WrongMenu, "the menu names another account", now, true);
 
             stop = StoppingInside(now);
             if (stop != 0) return stop;
@@ -674,36 +640,8 @@ namespace PoeChatMacro
             // not the answer to our click (I5).
             NoticeReading before = world.ReadNotices();
             CountNotices(before);
-
-            // And they are taken off a reading that covered the WHOLE stack, or not at all. A refusal
-            // (Seen false) and a reading short of a row both answer Count(...) with 0, exactly as a
-            // readable empty stack does - so a leader plate that was ALREADY on the stack would confirm a
-            // click that changed nothing, and the run would announce «платите <бегуну>» to four paying
-            // buyers and type /leave on a party whose leader never changed. Seen alone is not the test:
-            // Read sets it as soon as one band of eight comes back (NoticeReading.Whole says why).
-            //
-            // A refusal is also EVIDENCE, and the cheapest kind: the band reads blind exactly when the
-            // game is not in front. So this is a wait, not a failure - the step keeps its own ten
-            // observable seconds (the same budget the lease above gets) and only then gives up.
-            if (before == null || !before.Whole)
-            {
-                string stack = Shape(before);
-                if (stepWaited >= InputWaitMs)
-                    return GaveUp(HandoverWhy.NoticesNotReadable,
-                                  "the notice stack never read whole before the click (" + stack + ")", now, true);
-                world.Journal("handover notice baseline refused (" + stack + ")");
-                Show(HandoverStep.Promoting, "reading the notices again");
-                return InputRetryMs;
-            }
-
-            // The read above was measured at 338-700 ms on the owner's own frames, and the click below is
-            // an absolute ClickAt with no front test of its own: ask for the game once more, or the click
-            // is the first thing to notice he alt-tabbed and it lands in whatever window is in front now.
-            stop = StoppingInside(now);
-            if (stop != 0) return stop;
-
-            leaderNamed = before.Count(NoticeKind.BecameLeader, cfg.RunnerChar);
-            leaderAny = before.Count(NoticeKind.BecameLeader, "");
+            leaderNamed = before == null ? 0 : before.Count(NoticeKind.BecameLeader, cfg.RunnerChar);
+            leaderAny = before == null ? 0 : before.Count(NoticeKind.BecameLeader, "");
 
             if (!world.Click(aim.ClickX, aim.ClickY, out error))
                 return GaveUp(HandoverWhy.Error, "the promote click failed: " + error, now, true);
@@ -723,7 +661,8 @@ namespace PoeChatMacro
             // journal (the retry line here, the detail of GaveUp). Shape and
             // counts only, like Shape(RowsReading) (the invariant at the top).
             string shape = Shape(aim);
-            if (who.Length > 0 && !SameName(who, cfg.RunnerAccount)) return NotHisMenu(now);
+            if (who.Length > 0 && !SameName(who, cfg.RunnerAccount))
+                return GaveUp(HandoverWhy.WrongMenu, "the menu names another account", now, true);
             if (!menuRetried)
             {
                 menuRetried = true;
@@ -735,40 +674,6 @@ namespace PoeChatMacro
             return GaveUp(HandoverWhy.PromoteNotFound, shape, now, true);
         }
 
-        // The menu names another account. With the runner's CHARACTER known that is the end of the run: the
-        // row was found by that very name, so a menu naming somebody else means the panel and the menu
-        // disagree about who sits there and nothing may be clicked. Asked by the ACCOUNT alone there is
-        // nothing wrong - reading the header is how the row is identified at all - so this row is struck
-        // off, our own menu is closed (we are inside the lease here, so the Escape is gated) and the next
-        // row is tried on the next tick.
-        private int NotHisMenu(DateTime now)
-        {
-            if (!byAccountAlone)
-                return GaveUp(HandoverWhy.WrongMenu, "the menu names another account", now, true);
-
-            if (menuRow != null) triedSlots.Add(menuRow.Slot);
-            if (world.GameInFront() && !world.PanicDown()) world.Escape();
-            rightClicked = false;                      // our own menu is closed again
-            menuRetried = false;                       // the next row gets its own retry
-            world.Journal("handover menu belongs to another member (" + triedSlots.Count + " row(s) tried)");
-            Show(HandoverStep.Promoting, "looking for the runner's row");
-            return InputRetryMs;
-        }
-
-        // The next member row nobody has tried yet, top to bottom. A row with no readable name is tried
-        // like any other: by account alone the name on the panel decides nothing.
-        private PartyRow NextUntriedRow(RowsReading r)
-        {
-            for (int i = 0; i < r.Rows.Length; i++)
-            {
-                PartyRow row = r.Rows[i];
-                if (!row.Member) continue;
-                if (triedSlots.Contains(row.Slot)) continue;
-                return row;
-            }
-            return null;
-        }
-
         private int Leading(DateTime now)
         {
             Hear();
@@ -776,12 +681,6 @@ namespace PoeChatMacro
             if (now < nextReadAt) return Due(now);
             nextReadAt = now.AddMilliseconds(LeaderPollMs);
 
-            // By character when we have one. Asked by the account alone (1.15.0's button) RunnerChar is "",
-            // which Count reads as "anybody" - so what confirms the promote there is A new leader plate,
-            // which is precisely what the old button confirmed on, and the WrongLeader branch below cannot
-            // fire because nothing on the stack says the account. Who the lead went TO is still proven, one
-            // step earlier and more strongly: the click only ever went into a menu whose header was READ to
-            // name the runner's own account.
             NoticeReading nr = world.ReadNotices();
             CountNotices(nr);
             if (nr != null && nr.Count(NoticeKind.BecameLeader, cfg.RunnerChar) > leaderNamed)
@@ -818,7 +717,7 @@ namespace PoeChatMacro
                 return StartLeave(now);
             }
             Enter(HandoverStep.Announcing, now);
-            said = world.Say(tokenValue, say);
+            said = world.Say(say);
             sayTypedAt = DateTime.MinValue;
             pinged = false;
             return WaitTickMs;
@@ -847,20 +746,7 @@ namespace PoeChatMacro
         {
             Enter(HandoverStep.Leaving, now);
             heardLeft = false;
-            // The same baseline the promote step takes, for the same reason: Going believed
-            // Count(YouLeft) > 0 outright, so a "You have left the party." already on the stack confirmed
-            // the leave on the FIRST tick - before /leave had even been typed - and started his «через 4
-            // минуты» from a leave that never happened, with him still in the party. Measured from a
-            // reading that covered the whole stack or not at all; when the stack cannot be read the count
-            // stays 0, which is no worse than before, and the leave then rests on the game's own line.
-            youLeftBefore = 0;
-            if (lastSeen)
-            {
-                NoticeReading nr = world.ReadNotices();
-                CountNotices(nr);
-                if (nr != null && nr.Whole) youLeftBefore = nr.Count(NoticeKind.YouLeft, "");
-            }
-            leave = world.Say(tokenValue, "/leave");
+            leave = world.Say("/leave");
             leaveTypedAt = DateTime.MinValue;
             pinged = false;
             return WaitTickMs;
@@ -883,8 +769,7 @@ namespace PoeChatMacro
             {
                 NoticeReading nr = world.ReadNotices();
                 CountNotices(nr);
-                if (nr != null && nr.Whole && nr.Count(NoticeKind.YouLeft, "") > youLeftBefore)
-                    return Left(now);
+                if (nr != null && nr.Count(NoticeKind.YouLeft, "") > 0) return Left(now);
             }
             if (leaveTypedAt != DateTime.MinValue && markWaited >= LeftMs)
                 return GaveUp(HandoverWhy.DidNotLeave, "no confirmation of the leave", now, false);
@@ -1002,44 +887,13 @@ namespace PoeChatMacro
         {
             if (Keeps(why)) world.Keep(why.ToString());
             if (withdraw) world.Withdraw(tokenValue, why.ToString());
-            UndoTheMenu();
+            bool front = world.GameInFront();
+            if (rightClicked && !clicked && front && !world.PanicDown()) world.Escape();
+            if (rightClicked && front) world.CursorBack();
             string line = detail == null || detail.Length == 0 ? why.ToString() : detail;
             if (Silences(why)) line += " · silence typing until Start";
             world.Journal("handover failed " + why + " (" + phase + "): " + line);
             return Stop(Build(HandoverStep.Failed, why, line, -1), true);
-        }
-
-        // Our own right-click undone: the menu closed and the cursor put back where it was. BOTH are input
-        // into the game, so both go under the sender's gate - and until now neither did. The route there:
-        // the game stops being foreground between the right-click and the promote click, so the lease is
-        // disposed with the menu still open; the game comes back; the sender begins a line; he presses Stop
-        // or F9 inside it. The Escape then lands mid-line, the chat box closes and the rest of the line goes
-        // to the game as bare keystrokes - "two things typing at once", through the one path the design let
-        // an Escape out after a cancel without saying it still needs the gate.
-        //
-        // Refused, the menu is left open and said so: a menu nobody closed is a cosmetic leftover the next
-        // right-click replaces, while an Escape into somebody's line is not. The two conditions themselves
-        // are what they were - the panic key stops the Escape and never the cursor.
-        private void UndoTheMenu()
-        {
-            bool front = world.GameInFront();
-            bool escape = rightClicked && !clicked && front && !world.PanicDown();
-            bool cursor = rightClicked && front;
-            if (!escape && !cursor) return;
-
-            InputLease lease = world.EnterInput(UndoWaitMs);
-            try
-            {
-                if (lease == null || !lease.Ok)
-                {
-                    world.Journal("handover leaves the menu alone: the typing is busy ("
-                        + (lease == null ? "no lease" : lease.Why) + ")");
-                    return;
-                }
-                if (escape) world.Escape();
-                if (cursor) world.CursorBack();
-            }
-            finally { if (lease != null) lease.Dispose(); }
         }
 
         private int Stop(HandoverView end, bool callEnded)
@@ -1069,10 +923,8 @@ namespace PoeChatMacro
         }
 
         // A dialog may be open over the chat: the form silences typing until his
-        // next Start (I7). Internal, so the form's HandoverEnded asks THIS list
-        // rather than keeping a copy of it - the journal word and the act it
-        // promises are then one thing and cannot drift apart.
-        internal static bool Silences(HandoverWhy why)
+        // next Start (I7).
+        private static bool Silences(HandoverWhy why)
         {
             return why == HandoverWhy.LeaderNotConfirmed || why == HandoverWhy.WrongLeader
                 || why == HandoverWhy.DidNotLeave;
@@ -1280,16 +1132,6 @@ namespace PoeChatMacro
         {
             if (r == null) return "no reading";
             return r.Seen + " members=" + r.Members + (r.AllNamed ? " named" : " unread");
-        }
-
-        // The same for the notice stack: how much of it came back, and how much of what came back read.
-        // Never a notice's text and never a name - a notice carries another player's handle.
-        private static string Shape(NoticeReading nr)
-        {
-            if (nr == null) return "no reading";
-            return (nr.Seen ? "seen" : "blind") + " " + nr.Grabbed + "/" + nr.Rows + " rows"
-                 + ", lines=" + nr.Lines + ", unreadable=" + nr.Unreadable
-                 + ", notices=" + (nr.Notices == null ? 0 : nr.Notices.Count);
         }
 
         // The same for what the menu reader answered. Its Reason quotes the menu

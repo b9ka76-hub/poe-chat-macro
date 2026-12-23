@@ -241,29 +241,6 @@ namespace PoeChatMacro
             // ones the new round invites. Drain() hands them out.
         }
 
-        // The handover committed at a full party and then gave up before the click, so the round goes back
-        // to work (B1). What it needs is ONLY that the panel reading be forgotten: with PartyFull still
-        // latched and Seen already equal to the count, SeeParty swallows both the short count and the next
-        // full one, and the round would advertise a full party for the rest of its life.
-        //
-        // It used to ask NewRound for that, which was the only call that cleared the two - and NewRound
-        // rebases the whole round. The party is still full and it is the SAME round: it began when he
-        // pressed Start, it filled once, and the fill message already told him when. So the clock
-        // (_roundStart, _roundEnd), the fill span and the latch that keeps «Пати собрана за ...» from going
-        // out twice all stay exactly as they are, and so do the invite counter and who has already been
-        // invited, arrived and answered. Rebased instead, the next readable frame re-announced the fill with
-        // a span measured from the GIVE-UP (2 seconds where the real fill was 5) - into the journal, the
-        // strip, the rail and his phone - and the rail's run clock jumped back to 0:00 mid-round.
-        public void ForgetPartyReading()
-        {
-            Seen = -1;
-            _seenAt = DateTime.MinValue;
-            PartyFull = false;
-            // Cleared with it: once a round has been full a short count never re-opens it (SeeParty), and
-            // the give-back is the program itself saying this round continues.
-            _wasFull = false;
-        }
-
         // What this person said in the last few minutes, without recording
         // anything. The caller asks for it, classifies off the lock - the
         // gateway call is seconds long and the UI waits on the same lock -

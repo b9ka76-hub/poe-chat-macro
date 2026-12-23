@@ -45,26 +45,7 @@ namespace PoeChatMacro
                 return;
             }
 
-            // H9 is the one scenario here that puts a file on disk: a second profile for the selector to
-            // load. It goes beside the exe (ProfileStore.Dir), which under the quiet runner is this run's
-            // own TEMP; anywhere else the scenario is skipped rather than allowed near a real install's
-            // profiles folder. Everything before it writes nothing.
-            bool profiles = CanWriteProfiles();
-            try
-            {
-                foreach (E2EScenario sc in Scenarios())
-                {
-                    if (!profiles && sc.Title.StartsWith("H9.", StringComparison.Ordinal))
-                    {
-                        TestKit.Skip(sc.Title, "this exe is not running from the quiet runner's private TEMP, so "
-                            + "ProfileStore.Dir is some real install's profiles folder: this scenario writes a "
-                            + "profile file and will not touch it");
-                        continue;
-                    }
-                    E2EScript.Run(sc, Bugs);
-                }
-            }
-            finally { ClearAltProfile(); }
+            foreach (E2EScenario sc in Scenarios()) E2EScript.Run(sc, Bugs);
         }
 
         // Nothing here is known to fail.
@@ -88,12 +69,7 @@ namespace PoeChatMacro
                     + "queued lines with it", HandoverNoNextRound, true, ThePanicKeyCancelsIt),
                 new E2EScenario("H7. with the automatic box CLEAR the old button is what it was: it promotes, "
                     + "says nothing, leaves nobody, and needs no round running",
-                    HandoverByTheButtonOnly, true, TheButtonWithTheBoxClear),
-                new E2EScenario("H8. unticking the box mid-run stops the run it is about - it does not keep "
-                    + "reading, clicking and leaving behind a window that says \"off\"",
-                    HandoverNoNextRound, true, TheBoxClearedMidRun),
-                new E2EScenario("H9. loading a profile mid-run cancels the run armed from the old one",
-                    HandoverFromAnotherProfile, true, AProfileLoadCancelsIt)
+                    HandoverByTheButtonOnly, true, TheButtonWithTheBoxClear)
             };
         }
 
@@ -453,125 +429,6 @@ namespace PoeChatMacro
             "field     roundOpen = False",
             "quiet                                                                    within 4000"
         };
-
-        // ------------------------------------------------------------------ H8 and H9
-        //
-        // The two cancel paths WiringTests' sweep could not speak for. Its floor used to read ">= 8" over
-        // ten lines, so these two could be deleted inside the slack: unticking the box, or loading a
-        // profile, would then leave the controller reading the screen, right-clicking, typing the `%` line
-        // and /leave, while HandoverNow() reported Off and the strip and the rail both said "off" - "a Stop
-        // means stop" and "with every box unticked the program is exactly what it was" broken at once, with
-        // nothing to notice it. The floor is exact now; these two drive it.
-        //
-        // H8 writes the CONTROL, not the field: `set autoHandover = false` would miss the whole point, which
-        // is the box's own CheckedChanged handler. Ticking it again re-arms at once (K#9 is not about this
-        // cancel), which the last step reads back.
-
-        private static readonly string[] TheBoxClearedMidRun =
-        {
-            "handover  eyes on",
-            "handover  rows 0",
-            "set       autoHandover = true",
-            "press     btnStart",
-            "typed     /trade 1 en                                within 8000",
-            "hold",
-            "inflight  $WTS e2e advert                            within 8000",
-            "handover  rows 4",
-            "handover  notice joined Buyer4",
-            "journal   PARTY handover committed                    within 10000",
-            "journal   PARTY handover invite queued                within 5000",
-            "queued    1                                           within 2000",
-            "handover  committed yes",
-            "mark",
-
-            "// he unticks the box while the run is committed: the box's own handler, as he clicks it",
-            "set       chkAutoHandover.Checked = False",
-            "release",
-            "typed     $WTS e2e advert                             within 6000",
-            "red:      typed /invite RunnerOne                     within 4000",
-            "quiet                                                 within 4000",
-            "count     /invite RunnerOne = 0",
-            "journal   PARTY handover cancelled: the box was cleared   within 5000",
-            "handover-wait gone                                    within 8000",
-            "handover  committed no",
-            "handover  clicks 0",
-            "// and nothing was said in the party and nobody was left behind",
-            "count     %платит RunnerOne = 0",
-            "count     /leave = 0",
-            "// ticking it again arms at once: this cancel is not the one K#9 is about",
-            "field     autoHandover = False",
-            "set       chkAutoHandover.Checked = True",
-            "field     handoverRearmOk = True"
-        };
-
-        private static readonly string[] AProfileLoadCancelsIt =
-        {
-            "handover  eyes on",
-            "handover  rows 0",
-            "set       autoHandover = true",
-            "press     btnStart",
-            "typed     /trade 1 en                                within 8000",
-            "hold",
-            "inflight  $WTS e2e advert                            within 8000",
-            "handover  rows 4",
-            "handover  notice joined Buyer4",
-            "journal   PARTY handover committed                    within 10000",
-            "journal   PARTY handover invite queued                within 5000",
-            "queued    1                                           within 2000",
-            "handover  committed yes",
-            "mark",
-
-            "// the settings the run was armed from are replaced under it, through the real selector",
-            "set       selProfile.SelectedItem = e2e-handover-alt",
-            "release",
-            "typed     $WTS e2e advert                             within 6000",
-            "red:      typed /invite RunnerOne                     within 4000",
-            "quiet                                                 within 6000",
-            "count     /invite RunnerOne = 0",
-            "journal   PARTY handover cancelled: profile load      within 6000",
-            "handover-wait gone                                    within 10000",
-            "handover  committed no",
-            "handover  clicks 0",
-            "count     %платит RunnerOne = 0",
-            "count     /leave = 0",
-            "field     running = False"
-        };
-
-        // H9's own: a second profile on disk for the selector to load. It lives beside the exe
-        // (ProfileStore.Dir), which under the quiet runner is this run's private TEMP - RunAll refuses the
-        // scenario outright anywhere else, so a suite started by hand can never write over his profiles.
-        private const string AltProfile = "e2e-handover-alt";
-
-        private static void HandoverFromAnotherProfile(Settings s)
-        {
-            HandoverNoNextRound(s);
-            ClearAltProfile();
-            Settings other = E2EHarness.BaseSettings(s.GameLogPath);
-            other.InviteSlots = 2;
-            other.CharacterName = "Alt1";
-            other.NormalisePool();
-            ProfileStore.Save(AltProfile, other);
-        }
-
-        private static bool CanWriteProfiles()
-        {
-            string dir = ProfileStore.Dir;
-            if (string.IsNullOrEmpty(dir)) return false;
-            string temp = System.IO.Path.GetTempPath().TrimEnd(System.IO.Path.DirectorySeparatorChar);
-            if (temp.Length == 0) return false;
-            return dir.StartsWith(temp + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static void ClearAltProfile()
-        {
-            if (!CanWriteProfiles()) return;
-            try
-            {
-                string f = System.IO.Path.Combine(ProfileStore.Dir, ProfileStore.Sanitise(AltProfile) + ".json");
-                if (System.IO.File.Exists(f)) System.IO.File.Delete(f);
-            }
-            catch (Exception) { }
-        }
     }
 
     // The scripted reader. Built and installed by "handover eyes on", driven by the steps after it, and read
@@ -592,8 +449,6 @@ namespace PoeChatMacro
         private DateTime at = DateTime.UtcNow;
         private int rowsRead, noticesRead, aimed;
         private bool aimFound = true;
-        private bool noticesRefused;
-        private int noticesGrabbed = -1;             // -1 = the whole stack came back
 
         public ScriptedHandoverSeam(string runnerChar) { runner = runnerChar ?? ""; }
 
@@ -605,8 +460,6 @@ namespace PoeChatMacro
         public void Skew(int ms) { lock (gate) skewMs = ms < 0 ? 0 : ms; }
         public void Add(Notice n) { lock (gate) notices.Add(n); }
         public bool AimFound { set { lock (gate) aimFound = value; } }
-        public bool NoticesRefused { set { lock (gate) noticesRefused = value; } }
-        public int NoticesGrabbed { set { lock (gate) noticesGrabbed = value; } }
         public int RowsRead { get { lock (gate) return rowsRead; } }
         public int NoticesRead { get { lock (gate) return noticesRead; } }
         public int Aimed { get { lock (gate) return aimed; } }
@@ -684,29 +537,16 @@ namespace PoeChatMacro
             return true;
         }
 
-        // Rows and Grabbed are answered the way the real reader answers them off a 1920x1080 frame: all
-        // eight stack lines asked for, all eight grabbed. Without them the reading is not Whole, and the
-        // promote step refuses to measure its click against a stack it was never shown (I5) - so a seam
-        // that left them at zero would make every scenario here stop one step before the click.
-        // "handover notices refused" scripts the other answer, which is what an alt-tab really produces.
         public NoticeReading ReadNotices()
         {
             lock (gate)
             {
                 noticesRead++;
                 NoticeReading nr = new NoticeReading();
-                nr.At = DateTime.UtcNow;
-                nr.Rows = Promote.NoticeLines;
-                if (noticesRefused)
-                {
-                    nr.Why = "scripted: окно игры не впереди";
-                    return nr;
-                }
                 nr.Seen = true;
-                nr.Grabbed = noticesGrabbed < 0 ? Promote.NoticeLines : noticesGrabbed;
+                nr.At = DateTime.UtcNow;
                 nr.Notices = new List<Notice>(notices);
                 nr.Lines = notices.Count;
-                nr.Unreadable = Promote.NoticeLines - nr.Grabbed;
                 return nr;
             }
         }
@@ -754,7 +594,6 @@ namespace PoeChatMacro
                 case "skew": return Skew(f, rest);
                 case "rows": return Rows(f, rest);
                 case "notice": return AddNotice(f, rest);
-                case "notices": return Notices(f, rest);
                 case "aim": return SetAim(f, rest);
                 case "clicks": return Clicks(h, rest);
                 case "clicked": return Clicked(f, rest);
@@ -886,28 +725,6 @@ namespace PoeChatMacro
             n.Y = 796;
             eyes.Add(n);
             return "";
-        }
-
-        // "notices refused" (nothing came back at all, which is what an alt-tab gives), "notices whole"
-        // (every row did), "notices grabbed <n>" (n of the eight did - Seen, and silently short).
-        private static string Notices(MainForm f, string rest)
-        {
-            ScriptedHandoverSeam eyes = Script(f);
-            if (eyes == null) return "no scripted seam: say \"handover eyes on\" first";
-            string what, count;
-            Split(rest ?? "", out what, out count);
-            if (what == "refused") { eyes.NoticesRefused = true; return ""; }
-            if (what == "whole") { eyes.NoticesRefused = false; eyes.NoticesGrabbed = -1; return ""; }
-            if (what == "grabbed")
-            {
-                int n;
-                if (!int.TryParse(count, NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
-                    return "\"handover notices grabbed\" wants a count, got \"" + count + "\"";
-                eyes.NoticesRefused = false;
-                eyes.NoticesGrabbed = n;
-                return "";
-            }
-            return "\"handover notices\" wants \"refused\", \"whole\" or \"grabbed <n>\", got \"" + rest + "\"";
         }
 
         private static string SetAim(MainForm f, string rest)

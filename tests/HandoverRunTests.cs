@@ -42,10 +42,6 @@ namespace PoeChatMacro
             ALeaveNeedsANoticeOrTwoReadings();
             AnyNoticeThisRoundOpensTheGate();
             TheLeaderCountIsTakenAtTheClick();
-            TheBaselineMustHaveSeenTheWholeStack();
-            TheGameIsAskedForAgainAfterTheRead();
-            TheLeaveHasABaselineToo();
-            TheButtonWorksFromTheAccountAlone();
             EveryReplyHasAWhy();
             TheRunnerAlreadyInArmsAtSlots();
             EscapeAfterACancelClosesOurMenu();
@@ -95,8 +91,6 @@ namespace PoeChatMacro
             TestKit.Eq(s.W.End.Step, HandoverStep.Done, "кончилось Done");
             TestKit.Eq(s.W.End.Why, HandoverWhy.None, "и без причины отказа");
             TestKit.Eq(s.W.EndToken, Token, "Ended пришёл с токеном этого запуска");
-            TestKit.Eq(s.W.SaidToken, Token,
-                       "и каждая сказанная строка - со своим, а не с тем, что окно держит сейчас");
             TestKit.Ok(s.Run.Finished, "без следующего набора запуск закончен");
             TestKit.Eq(s.Run.View.NextRoundIn, -1, "обратного отсчёта нет");
             TestKit.Eq(s.W.NextRoundCount, 0, "и следующий раунд не открывался");
@@ -592,200 +586,6 @@ namespace PoeChatMacro
             TestKit.Ok(Did(s, "say:" + s.Say), "а оповещение после клика - считается");
         }
 
-        // I5, the other half. The count taken immediately before the promote click is the BASELINE the
-        // click is confirmed against, and a reading that did not cover the whole stack counts a plate that
-        // was already on it as 0 - exactly as a readable empty stack does. A stale «<бегун> has become a
-        // leader» would then confirm a click that changed nothing: «платите <бегуну>» goes to four paying
-        // buyers and /leave to a party whose leader never changed.
-        private static void TheBaselineMustHaveSeenTheWholeStack()
-        {
-            TestKit.Suite("Handover: счёт перед кликом берётся только с полного чтения стопки");
-
-            // (a) the whole band is refused at the baseline - what ScreenEyes answers when the game is no
-            // longer in front - with a leader plate for the runner already on the stack.
-            Scene s = AtTheMenu(Cfg());
-            s.Notices.Add(N(NoticeKind.BecameLeader, Runner));
-            bool once = false;
-            s.W.AfterAim = delegate { once = true; };
-            s.W.NoticeFn = delegate
-            {
-                if (!once) return Seen(s.W.At, s.Notices);
-                once = false;                                   // the baseline alone is refused
-                return Refused(s.W.At, "окно игры не впереди");
-            };
-            Drive(s, 400);
-            TestKit.Ok(!Did(s, "click:"), "отказанное чтение - клика нет");
-            TestKit.Ok(!Said(s, "say:%"), "и ничего не сказано в пати");
-            TestKit.Ok(!Said(s, "say:/leave"), "и пати не покинута");
-
-            // (b) the dangerous one: SOME bands came back, the row holding the stale plate did not. Seen is
-            // true, the reading is short by one row, and the plate is simply absent from it.
-            s = AtTheMenu(Cfg());
-            List<Notice> stale = new List<Notice>();
-            stale.Add(N(NoticeKind.BecameLeader, Runner));
-            bool partly = false;
-            s.W.AfterAim = delegate { partly = true; };
-            s.W.NoticeFn = delegate
-            {
-                if (!partly) return Seen(s.W.At, stale);
-                partly = false;
-                return Partly(s.W.At, new List<Notice>(), Promote.NoticeLines - 1);
-            };
-            Drive(s, 400);
-            TestKit.Ok(!Did(s, "click:"), "Seen, но стопка прочитана не вся - клика нет");
-            TestKit.Ok(!Said(s, "say:%"), "и ничего не сказано в пати");
-
-            // (c) it is a refusal to CLICK, not a crash: a stack that never reads whole ends the run for a
-            // named reason, before the click, with the queued lines withdrawn.
-            s = AtTheMenu(Cfg());
-            s.W.NoticeFn = delegate { return Partly(s.W.At, new List<Notice>(), 1); };
-            Drive(s, 2000);
-            TestKit.Eq(s.W.End.Why, HandoverWhy.NoticesNotReadable,
-                       "стопка так и не прочиталась целиком - NoticesNotReadable");
-            TestKit.Eq(s.W.End.Phase, HandoverPhase.BeforeClick, "и это ДО клика");
-            TestKit.Ok(!Did(s, "click:"), "клика не было ни разу");
-            TestKit.Ok(Did(s, "withdraw:NoticesNotReadable"), "строки этого запуска отозваны");
-
-            // (d) the positive control, twice over. A whole reading of an EMPTY stack is the normal case and
-            // must click; a whole reading that already HOLDS the plate must click too, and then wait for a
-            // second one - which is what makes this a baseline and not a veto.
-            s = AtTheMenu(Cfg());
-            Until(s, delegate { return Did(s, "click:"); }, 400);
-            TestKit.Ok(Did(s, "click:" + AimX + "," + AimY), "полное чтение пустой стопки - клик идёт");
-
-            s = AtTheMenu(Cfg());
-            s.Notices.Add(N(NoticeKind.BecameLeader, Runner));
-            Until(s, delegate { return Did(s, "click:"); }, 400);
-            TestKit.Ok(Did(s, "click:" + AimX + "," + AimY), "и полное чтение со старой плашкой - тоже");
-            Drive(s, 60);
-            TestKit.Eq(s.W.End.Why, HandoverWhy.LeaderNotConfirmed,
-                       "но подтверждает её только НОВАЯ плашка");
-        }
-
-        // The band read takes hundreds of milliseconds on the owner's own frames, and the click that
-        // follows it is an absolute ClickAt: it must not be the first thing to notice the game has gone, or
-        // it lands in whatever window is in front now.
-        private static void TheGameIsAskedForAgainAfterTheRead()
-        {
-            TestKit.Suite("Handover: игру спрашивают ещё раз между чтением и кликом");
-
-            // He alt-tabs DURING the band read, which is the window this is about: the step's own front
-            // test one line above it has already passed by then, and the click that follows has none of its
-            // own. (Set from AfterAim instead, this check is vacuous: the existing test between Aim and the
-            // read catches it and the click never happens either way - the red run proved exactly that.)
-            Scene s = AtTheMenu(Cfg());
-            s.W.NoticeFn = delegate
-            {
-                if (Did(s, "aim:")) s.W.InFront = false;          // the reading is the baseline's own
-                return Seen(s.W.At, s.Notices);
-            };
-            Drive(s, 20);
-            TestKit.Ok(!Did(s, "click:"), "игра ушла во время чтения - клика нет");
-
-            // and it is a wait, not a give-up: the game comes back and the click goes in
-            s.W.NoticeFn = delegate { return Seen(s.W.At, s.Notices); };
-            s.W.InFront = true;
-            Until(s, delegate { return Did(s, "click:"); }, 400);
-            TestKit.Ok(Did(s, "click:" + AimX + "," + AimY), "вернулся - клик идёт");
-        }
-
-        // The same asymmetry one step further on: /leave was confirmed by Count(YouLeft) > 0 outright, so a
-        // plate already on the stack confirmed it on the FIRST tick - before /leave had even been typed -
-        // and started his «через 4 минуты» from a leave that had not happened.
-        private static void TheLeaveHasABaselineToo()
-        {
-            TestKit.Suite("Handover: уход тоже меряется от базового счёта");
-
-            Scene s = AfterTheClick(Cfg());
-            s.Notices.Add(N(NoticeKind.BecameLeader, Runner));
-            Until(s, delegate { return Said(s, "say:%"); }, 400);
-            s.W.Heard.Add(PartyLine("Owner1", EchoOf(s.Say)));
-            Until(s, delegate { return Said(s, "say:/leave"); }, 400);
-
-            // a "You have left the party." that was ALREADY on the stack when /leave was posted
-            s.Notices.Add(N(NoticeKind.YouLeft, ""));
-            s.W.TypeAtOnce = false;                              // the /leave is still merely queued
-            Tick(s, 2);
-            TestKit.Eq(s.W.EndedCount, 0, "старая плашка ухода ничего не подтверждает");
-            TestKit.Ok(s.Run.View.Step != HandoverStep.Done, "и Done не наступил");
-
-            // a second one, after it: that is our answer
-            s.Notices.Add(N(NoticeKind.YouLeft, ""));
-            Until(s, delegate { return s.W.EndedCount > 0; }, 400);
-            TestKit.Eq(s.W.End.Step, HandoverStep.Done, "новая - подтверждает");
-        }
-
-        // The compatibility break an upgrade walks into: a 1.15.0 profile carries no RunnerChar key at all,
-        // NormaliseInvite leaves it "", and the by-hand «Передать пати» - which at 1.15.0 needed the
-        // ACCOUNT and nothing else - was refused outright with «нет ника бегуна». It works from the account
-        // alone again, by reading the menu header of one row after another, and the character stays the
-        // better path when he has filled it in.
-        private static void TheButtonWorksFromTheAccountAlone()
-        {
-            TestKit.Suite("Handover: кнопка работает от одного аккаунта (профиль 1.15.0)");
-
-            // the readiness rows themselves, in the order a test pins
-            HandoverSettings old = Cfg();
-            old.PromoteOnly = true;
-            old.RunnerChar = "";                              // what an updated 1.15.0 profile reads as
-            TestKit.Eq(HandoverSettings.Ready(old), "", "нажатие по кнопке готово и без ника персонажа");
-
-            HandoverSettings auto = Cfg();
-            auto.RunnerChar = "";
-            TestKit.Eq(HandoverSettings.Ready(auto), "нет ника бегуна",
-                       "а автоматический запуск без ника по-прежнему не готов");
-
-            HandoverSettings noAcc = Cfg();
-            noAcc.PromoteOnly = true;
-            noAcc.RunnerChar = "";
-            noAcc.RunnerAccount = "";
-            TestKit.Eq(HandoverSettings.Ready(noAcc), "нет аккаунта бегуна",
-                       "аккаунт остаётся первым в списке и без него нельзя");
-
-            HandoverSettings junk = Cfg();
-            junk.PromoteOnly = true;
-            junk.RunnerChar = "не ник вовсе!";
-            TestKit.Eq(HandoverSettings.Ready(junk), "ник бегуна не похож на ник",
-                       "а заполненный мусором ник всё так же отвергается");
-
-            // and the run itself: the runner sits in the third slot, and his row is found by the ACCOUNT in
-            // the menu header. The two rows above him are tried and struck off, one per tick.
-            Scene s = Start(old, "Buyer1", "Buyer2", Runner);
-            s.Notices.Add(N(NoticeKind.Joined, "Buyer2"));
-            s.W.Aimed = Found("SomebodyElse#1");
-            s.W.AfterRightClick = delegate
-            {
-                // the seam answers the menu of whichever row was just right-clicked
-                string where = Last(s, "rightclick:");
-                s.W.Aimed = Found(where == "rightclick:" + Row(2) ? Account : "SomebodyElse#1");
-            };
-            Until(s, delegate { return Did(s, "click:"); }, 400);
-
-            TestKit.Ok(Did(s, "rightclick:" + Row(0)), "первая строка опрошена");
-            TestKit.Ok(Did(s, "rightclick:" + Row(1)), "вторая тоже");
-            TestKit.Ok(Did(s, "rightclick:" + Row(2)), "и третья - его");
-            TestKit.Eq(Count(s, "click:" + AimX + "," + AimY), 1, "клик ровно один");
-            TestKit.Eq(Count(s, "escape"), 2, "и чужие меню закрыты - по одному Escape на строку");
-            TestKit.Ok(!Did(s, "withdraw:WrongMenu"),
-                       "чужое меню при поиске по аккаунту - не отказ, а следующая строка");
-
-            // nobody's menu names him: that ends the press, before any click
-            Scene none = Start(old, "Buyer1", "Buyer2", Runner);
-            none.Notices.Add(N(NoticeKind.Joined, "Buyer2"));
-            none.W.Aimed = Found("SomebodyElse#1");
-            Drive(none, 400);
-            TestKit.Eq(none.W.End.Why, HandoverWhy.RunnerNotOnPanel,
-                       "ни одно меню его не назвало - RunnerNotOnPanel");
-            TestKit.Ok(!Did(none, "click:"), "и ни одного клика");
-
-            // the named path is untouched: one right-click, on his row, and a wrong menu is still a refusal
-            Scene named = AtTheMenu(Cfg());
-            named.W.Aimed = Found("SomebodyElse#1");
-            Drive(named, 60);
-            TestKit.Eq(named.W.End.Why, HandoverWhy.WrongMenu,
-                       "с известным ником чужое меню - по-прежнему WrongMenu");
-        }
-
         private static void EveryReplyHasAWhy()
         {
             TestKit.Suite("Handover: у каждого ответа игры своя причина");
@@ -1203,13 +1003,8 @@ namespace PoeChatMacro
                 return xs;
             }
 
-            // The token it was asked with, so a line can be proved to name the run that decided it - the
-            // same proof Withdraw already carries. A line posted under another run's token is what the
-            // window now refuses outright.
-            public object SaidToken;
-            public LineTicket Say(object token, string line)
+            public LineTicket Say(string line)
             {
-                SaidToken = token;
                 Did.Add("say:" + line);
                 // The real LineTicket (src\ChatSender.cs) is immutable but for Set, which is
                 // how the sender itself moves one: the fake says a line the same way.
@@ -1422,15 +1217,6 @@ namespace PoeChatMacro
 
         private static bool Said(Scene s, string what) { return Did(s, what); }
 
-        // The last thing the world was asked to do that begins with `what`, or "" - how a scene answers the
-        // menu of whichever row was just right-clicked.
-        private static string Last(Scene s, string what)
-        {
-            for (int i = s.W.Did.Count - 1; i >= 0; i--)
-                if (s.W.Did[i].StartsWith(what, StringComparison.Ordinal)) return s.W.Did[i];
-            return "";
-        }
-
         private static int Count(Scene s, string what)
         {
             int n = 0;
@@ -1530,39 +1316,13 @@ namespace PoeChatMacro
             return r;
         }
 
-        // A reading that covered the whole stack: every row came back, which is what the promote step
-        // demands of the reading it measures its own click against (NoticeReading.Whole).
         private static NoticeReading Seen(DateTime at, List<Notice> ns)
         {
             NoticeReading nr = new NoticeReading();
             nr.Seen = true;
             nr.Notices = new List<Notice>(ns);
             nr.Lines = ns.Count;
-            nr.Rows = Promote.NoticeLines;
-            nr.Grabbed = Promote.NoticeLines;
             nr.At = at;
-            return nr;
-        }
-
-        // The game is not in front, or the band does not fit: nothing was grabbed and nothing is claimed.
-        // This is what ScreenEyes.Blind -> PartyNotices.Read answers, verbatim.
-        private static NoticeReading Refused(DateTime at, string why)
-        {
-            NoticeReading nr = new NoticeReading();
-            nr.Why = why;
-            nr.Rows = Promote.NoticeLines;
-            nr.At = at;
-            return nr;
-        }
-
-        // The dangerous one: some bands came back, others did not. Seen is true, the notices that WERE read
-        // are in it, and the rows that were never looked at are simply absent - indistinguishable, by count
-        // alone, from rows that held nothing.
-        private static NoticeReading Partly(DateTime at, List<Notice> ns, int grabbed)
-        {
-            NoticeReading nr = Seen(at, ns);
-            nr.Grabbed = grabbed;
-            nr.Unreadable = Promote.NoticeLines - grabbed;
             return nr;
         }
 

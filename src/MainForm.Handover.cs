@@ -555,21 +555,7 @@ namespace PoeChatMacro
                 return;
             }
             if (!beforeClick)
-            {
-                // I7, the half that was only ever a journal word. The run appends " · silence typing until
-                // Start" to its line on LeaderNotConfirmed, WrongLeader and DidNotLeave - the three cases
-                // where PoE2's "Promote {0} to Party Leader?" dialog may be sitting over the chat box - and
-                // nothing silenced anything: ChatSender.Silence had no caller in the whole of src\. So he
-                // read, in tomorrow's journal, that typing had stopped while a queued Direct line (the
-                // overlay's field, the phone's answer) went into whatever the dialog left of the chat box.
-                // The list of reasons stays the run's own, so the word and the act cannot drift apart.
-                if (HandoverRun.Silences(why) && sender != null)
-                {
-                    sender.Silence("передача пати не подтвердилась (" + why + ")");
-                    J(Journal.Party, "handover silenced the typing until his Start (" + why + ")");
-                }
                 SayPromote("бегун уже лидер (или может быть) - ты ещё в пати, напиши и выйди сам");
-            }
             else
                 SayPromote("передача не вышла: " + (end == null ? why.ToString() : end.Detail));
             RailChanged();
@@ -580,16 +566,11 @@ namespace PoeChatMacro
         // swallowed the short count with PartyFull still latched and `Seen` already equal to it - so after
         // runOn comes back the engine emits neither a ResumeCycle on the short count nor a StopCycle when
         // the party fills again, and the round would advertise a full party for the rest of its life.
-        //
-        // ForgetPartyReading clears exactly those two (and WasFull with them) and nothing else. It used to
-        // be NewRound, which clears them as part of rebasing the WHOLE round - and the party is still full
-        // here, in the same round, which filled once and was already announced. The cost of the rebase, on
-        // the next readable frame, every time: the fill re-announced with a span measured from the give-up,
-        // his run clock back at 0:00, and a second «Пати собрана за 0:02» on his phone.
+        // engine.NewRound(now) is the only call that clears both (Seen = -1, PartyFull = false).
         private void HandoverGiveTheRoundBack(HandoverWhy why)
         {
             runOn = handoverRunOnBefore;
-            lock (engineLock) { if (engine != null) engine.ForgetPartyReading(); }
+            lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
             screenSeen = -1;
             if (handoverSpamStopped && sender != null)
             {
@@ -733,17 +714,11 @@ namespace PoeChatMacro
             catch (Exception) { }
         }
 
-        // By TOKEN, exactly as Withdraw below is, and its own comment is the reason: the window lets a
-        // cancelled run go at once (V8). Keyed on `handoverRun` this posted a line decided by a run the
-        // window had already let go under the NEW run's owner - typed in the round he had just opened, and
-        // out of reach of the old run's Withdraw(token). A token that is not the run we hold gets null,
-        // which the controller reads as Refused and gives up on cleanly.
-        LineTicket IHandoverWorld.Say(object token, string line)
+        LineTicket IHandoverWorld.Say(string line)
         {
             HandoverRun r = handoverRun;
             if (sender == null || r == null) return null;
-            if (!ReferenceEquals(r.Token, token)) return null;
-            return sender.Post(line, LineSource.Handover, token);
+            return sender.Post(line, LineSource.Handover, r.Token);
         }
 
         // The run's own token, never `handoverRun`: a give-up that follows a cancel runs when the window has
