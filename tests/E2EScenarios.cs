@@ -405,6 +405,8 @@ namespace PoeChatMacro
     //   grabs <n> within <ms>          the window has copied the screen n times in all (GrabHook counted)
     //   frame-read <file> <check> = <value>   a real POE_FRAMES frame through the real readers
     //                                  (checks: panel, panel-shape, plate, plate-again, notices)
+    //   set <path> = <value>           write one value into the window (the settings area; E2EUi.Set)
+    //   click <caption>                click the one shown, enabled button or switch that says it (E2EUi.Click)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -433,6 +435,7 @@ namespace PoeChatMacro
                                                      "phone" };
                                                    "says", "grabs" };
                                                      "tab", "press-text", "frame-read" };
+                                                     "set", "click" };
 
         public bool Expects
         {
@@ -481,7 +484,7 @@ namespace PoeChatMacro
                 st.Kind = rest.Substring(0, k);
                 rest = rest.Substring(k + 1).Trim();
             }
-            if (st.Verb == "count" || st.Verb == "field")
+            if (st.Verb == "count" || st.Verb == "field" || st.Verb == "set")
             {
                 int eq = rest.LastIndexOf(" = ", StringComparison.Ordinal);
                 if (eq < 0) { error = "\"" + st.Verb + "\" wants \"<what> = <value>\": " + line; return null; }
@@ -729,6 +732,11 @@ namespace PoeChatMacro
                 case "says": return E2EScreen.Says(h, st.Arg, st.Ms, out detail);
                 case "grabs": return E2EScreen.Grabs(h, st.Arg, st.Ms, out detail);
                 case "frame-read": return E2EScreen.FrameRead(st.Arg, out detail);
+                // The settings area's own two steps (E2ESettingsScenarios.cs, E2EUi).
+                case "set":
+                    detail = E2EUi.Set(h, st.Arg, st.Want);
+                case "click":
+                    detail = E2EUi.Click(h, st.Arg);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
