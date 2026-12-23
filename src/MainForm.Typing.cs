@@ -45,6 +45,25 @@ namespace PoeChatMacro
         {
             if (macros == null || index < 0 || index >= macros.Length) return;
 
+            // A macro press is an OWNER action, and 7.4 lists it with the others: it was the one that
+            // neither cancelled a handover nor was refused by one. Two halves.
+            //
+            // While the run has COMMITTED - the promote click, the "%" party line, the /leave - it is
+            // refused: a macro is a job, and a job's pass serves the run's own queued Handover lines
+            // FIRST, so his macro text would be spliced between them, and a macro that says /leave
+            // would leave the party under the handover's feet.
+            //
+            // While it only watches or counts down to the next round it is cancelled first, exactly as
+            // his Start, his Stop, a lap, F8, a profile load and closing do - otherwise the countdown
+            // survives the press and, four minutes later, opens a round the sender then refuses.
+            // Both call sites - the button and the bound key - come through here, so both are covered.
+            if (HandoverActive())
+            {
+                UpdateStatus("\u0438\u0434\u0451\u0442 \u043f\u0435\u0440\u0435\u0434\u0430\u0447\u0430 \u043f\u0430\u0442\u0438 - F8/Stop \u043e\u0442\u043c\u0435\u043d\u044f\u0435\u0442");
+                return;
+            }
+            if (HandoverRunning()) CancelHandover("owner start");
+
             MacroBind mb = macros[index];
             List<Step> st = ParseSteps(mb.Variants[mb.ActiveVariant].Steps);
             if (st.Count == 0)
@@ -355,10 +374,53 @@ namespace PoeChatMacro
         {
             if (!clipboardBorrowed) return;
             clipboardBorrowed = false;
-            if (clipboardStash == null) return;
+            if (clipboardStash == null)
+            {
+                // He had NOTHING on it when the run began - empty, a picture, or another process owned it
+                // and GetText threw - so there is nothing to put back. What is on it is our own last
+                // advert, proved onto the clipboard by TrySetClipboard, and simply returning leaves it
+                // there: his next Ctrl+V pastes the advert into a Discord message, a search box or the
+                // game's own chat. Only ever cleared when it is still OUR line that is standing there.
+                string mine = lastPasted;
+                if (mine != null && ClipboardHolds(mine))
+                {
+                    try { Clipboard.Clear(); lastPasted = null; }
+                    catch { /* best effort */ }
+                }
+                return;
+            }
             try { Clipboard.SetText(clipboardStash); }
             catch { /* best effort */ }
             clipboardStash = null;
+        }
+
+        // The last line this program proved onto the clipboard, so that a give-back with nothing to give
+        // back can tell our own advert from whatever somebody else has put there since. Written by the
+        // sender thread inside TrySetClipboard and read by the UI thread in RestoreClipboard.
+        private static volatile string lastPasted;
+
+        // The give-back, under the sender's gate or not at all (5.9, V5) - the one thing the live
+        // give-back on Stop and on close never had. SendChatLine's own comment says why: Ctrl+V is
+        // asynchronous, the game reads the clipboard whenever it gets round to the keystroke, and a line
+        // sitting between its CtrlTap(SC_V) and its Tap(SC_ENTER) is exactly the window in which putting
+        // his own text back sends that text into trade chat - a Path of Building code, the time it
+        // happened. With no sender thread alive nothing can be pasting and nothing but this thread can
+        // start one, so it goes back here as it always has; with one alive the gate decides, and a
+        // refusal leaves the borrow standing so the next stop or the close gives it back instead.
+        private void GiveBackTheClipboard()
+        {
+            if (sender == null || !workerRunning) { RestoreClipboard(); return; }
+            if (sender.GiveBackNow(ClipboardWaitMs())) return;
+            J(Journal.App, "clipboard left: a line was still typing");
+        }
+
+        // One whole line plus the slack: the paste-to-Enter window is OpenDelay + PreSend and a little.
+        // The close waits for two (ChatSender.ClosingWaitMs) because it has nothing to come back for.
+        private int ClipboardWaitMs()
+        {
+            RunCfg c = senderCfg;
+            return c == null ? ChatSender.ClosingSlackMs
+                             : c.OpenDelay + c.PreSend + ChatSender.ClosingSlackMs;
         }
 
         // Puts text on the clipboard and reads it back to be sure it took. The
@@ -374,7 +436,7 @@ namespace PoeChatMacro
                 {
                     Clipboard.SetText(text);
                     Thread.Sleep(40);
-                    if (ClipboardHolds(text)) return true;
+                    if (ClipboardHolds(text)) { lastPasted = text; return true; }
                 }
                 catch (ExternalException) { /* another process owns it; try again */ }
                 catch (ArgumentException) { return false; }
@@ -596,16 +658,19 @@ namespace PoeChatMacro
         // its next pass. The old "if (worker != null && worker.IsAlive) return;"
         // is what swallowed a Start pressed while the stopped line was still
         // being typed (e2e 5c), and it is gone with the second thread.
-        private void LaunchWorker(bool once)
+        private bool LaunchWorker(bool once)
         {
-            LaunchWorker(once, false);
+            return LaunchWorker(once, false);
         }
 
         // auto = the handover's next round (design v5, 5.3 and 7.5): the same call, with the one difference
         // that makes "a stop means stop" true - an auto start is REFUSED while the panic key has silenced
         // the typing, where the owner's own start clears it. One senderLock section inside the core, so a
         // panic cannot be raced across a UI check.
-        private void LaunchWorker(bool once, bool auto)
+        // Returns whether the core TOOK the start. It always knew - the bool was computed here and
+        // thrown away, and StartMacro then asked `running` instead, which mirrors "any job is desired"
+        // and so reads true over the owner's own macro (F#3).
+        private bool LaunchWorker(bool once, bool auto)
         {
             StashClipboard();          // borrowed for the whole run, given back on stop
             SenderCursor at = new SenderCursor(stepIndex, tradeNum, counter);
@@ -614,10 +679,11 @@ namespace PoeChatMacro
             if (!ok)
             {
                 UpdateStatus("Busy - stop the current run first.");
-                return;
+                return false;
             }
             btnStart.Enabled = false;
             btnStop.Enabled = true;
+            return true;
         }
 
         // The whole round-opening path, for the owner's Start and for the handover's next round alike -
@@ -625,6 +691,19 @@ namespace PoeChatMacro
         // below it is the owner's.
         private void StartMacro(bool auto)
         {
+            // THE REFUSAL FIRST, and before a single line of the round below (5.3: "if that call is
+            // refused - suspended, or a Macro desired - nothing of the round is opened"). There is no
+            // owner at the keyboard when the timer fires, so a round opened over a standing refusal is
+            // not noticed and not pressed Stop on: the status reads «Работает», the rail is lit and a
+            // second handover watch is armed while nothing is ever typed. The authority is still the
+            // core's own senderLock section inside StartCycle(.., auto: true) - a panic can neither be
+            // wiped by this question nor raced across it, because the question never writes - and the
+            // branch after LaunchWorker below stays as the belt for a panic that lands in the gap.
+            if (auto && sender != null)
+            {
+                string no = sender.WhyNextRoundWouldBeRefused();
+                if (no.Length > 0) { NextRoundRefused(no); return; }
+            }
             // Every owner start cancels a handover first, while HandoverRunning() - the countdown
             // included (7.4), so a late Ended(Done) of the old run cannot close the round he just opened
             // (V8). The next round is not an owner start and must NOT cancel the run that asked for it.
@@ -671,22 +750,29 @@ namespace PoeChatMacro
             // this round's.
             RefreshInvitePanes();
 
-            LaunchWorker(false, auto);
-            if (auto && !running)
+            if (!LaunchWorker(false, auto) && auto)
             {
-                // The core refused the AUTO start: the panic key has silenced the typing, or a macro of his
-                // own is running (V2, D1). Nothing is opened and the refusal is said, not swallowed (F#12).
-                // The owner's own start keeps the path it always had.
+                // The refusal was asked for at the top, so reaching here means the panic key was latched
+                // in the gap between that question and this call. Close what the lines above opened - all
+                // of it this time, the run clock included: the old guard read `running`, which is true
+                // over his own macro, and undid three things of eleven even when it did fire.
                 roundOpen = false;
                 runOn = false;
+                lock (engineLock) { if (engine != null) engine.StopRound(DateTime.UtcNow); }
+                if (clockTimer != null) clockTimer.Stop();
                 RestoreClipboard();
-                string refused = RefusedWhy();
-                J(Journal.Party, "next round refused by the sender: " + refused);
-                UpdateStatus("Следующий набор не запустился: " + refused);
+                NextRoundRefused(RefusedWhy());
                 return;
             }
             UpdateStatus("Работает");
             ArmHandover(auto ? "next round" : "start", false);
+        }
+
+        // Said, never swallowed (F#12): the journal keeps why, and the status line tells him on the spot.
+        private void NextRoundRefused(string why)
+        {
+            J(Journal.Party, "next round refused by the sender: " + why);
+            UpdateStatus("Следующий набор не запустился: " + why);
         }
 
         private string RefusedWhy()
@@ -750,7 +836,7 @@ namespace PoeChatMacro
             if (clockTimer != null) clockTimer.Stop();
             RefreshDecisionPane();
             TgPushRound(true);
-            RestoreClipboard();        // give the owner his clipboard back, once
+            GiveBackTheClipboard();    // give the owner his clipboard back, once, and never over a live paste
             if (btnStart != null) btnStart.Enabled = true;
             if (btnStop != null) btnStop.Enabled = false;
             UpdateStatus(string.IsNullOrEmpty(reason) ? "Stopped." : reason);
@@ -773,9 +859,24 @@ namespace PoeChatMacro
         // The guard is asked FIRST, here, and a sender whose thread is still
         // winding down after a stop is the other half of it: the lap that press
         // would open is not the lap that is ending.
+        //
+        // A sender that is merely HOLDING is not busy, and the plain "the thread is alive" half swallowed
+        // the press whenever it was: manual mode with "keep inviting and answering while the spam is
+        // stopped" ticked, one /invite queued and the game not in front - which is the normal state when
+        // he presses Start in this window - leaves the thread alive with no job desired, waiting out
+        // NotInFrontRetryMs over and over. The press did nothing and said nothing, so he pressed again,
+        // and the lap only began once the queue drained or the line aged out ninety seconds later. A hold
+        // has no lap to rewind: there is no desire, the cursor is not in flight, and the live thread
+        // adopts the new one at its next pass (5.6). A thread the CORE no longer counts as alive is a
+        // different thing and is still refused - that is the dying lap, and its Job reads None, not Hold.
         private void ManualCycle()
         {
-            if (running || (worker != null && worker.IsAlive)) return;
+            if (running) { UpdateStatus("Busy - stop the current run first."); return; }
+            if (worker != null && worker.IsAlive && WriterNow().Job != SenderJob.Hold)
+            {
+                UpdateStatus("Busy - stop the current run first.");
+                return;
+            }
             // A lap is an owner start too: it cancels a handover first, the countdown included (7.4).
             if (HandoverRunning()) CancelHandover("manual lap");
             if (!InitRun()) return;

@@ -1,12 +1,17 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace PoeChatMacro
 {
     // The one sender thread (auto-handover design v5, sections 5.1-5.11, surface
-    // and test list 10.1). Core 1 of the handover: nothing here is wired into the
-    // form, nothing types, clicks or presses a key for real.
+    // and test list 10.1). Core 1 of the handover: tests 1-37 are the core alone,
+    // nothing wired into the form; the region at the FOOT of this file drives the
+    // form's two doors onto it (StartMacro(auto) and RunMacro), because that seam
+    // is where the core's refusals were thrown away. Nothing here types, clicks or
+    // presses a key for real, in either half.
     //
     // Every effect goes through the injected host, and the fake host below records
     // what it was asked for and when. No clock of its own, no sleep that is not the
@@ -61,6 +66,14 @@ namespace PoeChatMacro
             TheAutomaticNextRoundIsAnOwnerStartThatCannotUndoAPanic();
             APendingStopWakesTheWaitOnceAndThenTheLoopWaitsAgain();
             AStartIsNeverSwallowedByTheExit();
+            // The form's two doors onto this core (see the region at the foot of this file).
+            ANextRoundNeverReplacesHisMacro();
+            ANextRoundIsRefusedAfterAPanic();
+            AMacroPressIsAnOwnerActionLikeAnyOther();
+            AStalePanicDoesNotStopTheRunThatReplacedIt();
+            TheClipboardGoesBackUnderTheGate();
+            AManualLapIsNotSwallowedByAHold();
+            OurAdvertNeverStaysOnAnEmptyClipboard();
         }
 
         // ================================================================ the host
@@ -1735,6 +1748,446 @@ namespace PoeChatMacro
             TestKit.Ok(!s2.Now().Alive, "control: and nothing is alive after it");
             TestKit.Eq(h2.Threads - threads2, 0, "control: no thread was started");
             TestKit.Eq(string.Join(",", h2.StepList), "", "control: and nothing was typed");
+        }
+
+        // ================================================================ the form's two doors
+        //
+        // Everything above drives the core with the fake host. The eight checks below drive the two
+        // DOORS the form puts in front of it - StartMacro(auto) and RunMacro - because that seam is
+        // where the core's refusals were being thrown away: the core said no and the window opened the
+        // whole round anyway. The window is the real one, built and never shown exactly as the wiring
+        // suite builds it; it is pointed at a window title nothing has, with "only while the game is in
+        // front" ticked, so not a key can leave for the game; and `FakeAlive` is used wherever a start
+        // would otherwise launch a real sender thread, so no thread of ours runs here either. Every
+        // name and every line of text is invented.
+
+        private static void ANextRoundNeverReplacesHisMacro()
+        {
+            TestKit.Suite("ChatSender 38 (W1/D1, F#3): the automatic next round never replaces his macro");
+
+            Form f = NewForm();
+            try
+            {
+                ChatSender core = Core(f);
+                core.FakeAlive(SenderJob.Hold);              // nothing here launches a thread
+                TestKit.Eq(core.StartMacro(OneMacroLine()), "", "his own macro has the sender");
+                Call(f, "MirrorRun");
+                TestKit.Eq(F(f, "running"), true,
+                    "and the window's `running` says so - a Macro IS a job, which is why reading it "
+                    + "instead of the core's answer made the refusal invisible");
+
+                // The countdown fires. The core refuses ("Busy", 5.3's inherited refusal), and not one
+                // line of the round may be opened in front of that refusal.
+                Call(f, "StartMacro", true);
+
+                TestKit.Eq(F(f, "roundOpen"), false, "no round is opened");
+                TestKit.Eq(F(f, "runOn"), false, "nothing is marked as running but his macro");
+                TestKit.Ok(!Clock(f).Enabled, "the run clock was never started");
+                TestKit.Eq(core.Now().Job, SenderJob.Macro, "his macro still owns the sender");
+                TestKit.Ok(!core.Spamming, "and the desire is still his macro, not a Cycle");
+                TestKit.Ok(Said(f).IndexOf("\u043d\u0435 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u043b\u0441\u044f",
+                        StringComparison.Ordinal) >= 0,
+                    "the refusal is said, not swallowed: \"" + Said(f) + "\"");
+            }
+            finally { Close(f); }
+
+            // Control: the same call with the sender free opens the round, so the five readings above
+            // are not things that are false anyway.
+            Form g = NewForm();
+            try
+            {
+                Core(g).FakeAlive(SenderJob.Hold);
+                Call(g, "StartMacro", true);
+                TestKit.Eq(F(g, "roundOpen"), true, "control: with the sender free the next round opens");
+                TestKit.Eq(F(g, "runOn"), true, "control: and the round is marked as running");
+                TestKit.Ok(Clock(g).Enabled, "control: and the run clock is started");
+            }
+            finally { Close(g); }
+        }
+
+        private static void ANextRoundIsRefusedAfterAPanic()
+        {
+            TestKit.Suite("ChatSender 39 (W1/V2, F#3): the automatic next round is refused after a panic, and opens nothing");
+
+            Form f = NewForm();
+            try
+            {
+                ChatSender core = Core(f);
+                core.FakeAlive(SenderJob.Hold);
+                core.Panic("the watcher");                   // the key was latched before the timer fired
+                TestKit.Ok(core.Suspended, "the typing is silenced");
+
+                Call(f, "StartMacro", true);
+
+                TestKit.Eq(F(f, "roundOpen"), false, "no round is opened");
+                TestKit.Eq(F(f, "runOn"), false, "and nothing is marked as running");
+                // The old guard DID fire on this half - and undid three things of eleven. The run clock
+                // is one of the eight it left standing: it was started, never stopped, and went on
+                // counting a round that does not exist.
+                TestKit.Ok(!Clock(f).Enabled, "the run clock was never started");
+                TestKit.Ok(!core.Spamming, "the sender was never given a Cycle to want");
+                TestKit.Ok(core.Suspended, "and the panic is not undone by the timer (V2)");
+                TestKit.Ok(Said(f).IndexOf("\u043d\u0435 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u043b\u0441\u044f",
+                        StringComparison.Ordinal) >= 0,
+                    "the refusal is said: \"" + Said(f) + "\"");
+            }
+            finally { Close(f); }
+        }
+
+        private static void AMacroPressIsAnOwnerActionLikeAnyOther()
+        {
+            TestKit.Suite("ChatSender 40 (7.4, F#4): a macro press cancels a handover that is only watching, and is refused by one that has committed");
+
+            // Half one: committed. MacroPass serves the run's own queued lines FIRST, so his macro text
+            // would go out between the /invite, the "%" party line and the /leave.
+            Form f = NewForm();
+            try
+            {
+                FillMacroOne(f);
+                SetF(f, "handoverRun", NewRun(f));
+                SetF(f, "handoverCommitted", true);
+                TestKit.Ok((bool)Call(f, "HandoverActive"), "the handover has committed");
+
+                Call(f, "RunMacro", 0);
+
+                TestKit.Eq(F(f, "pendingMacro"), null, "the press is refused: no macro is queued");
+                TestKit.Eq(Core(f).Running, false, "and the sender was never given a Macro to want");
+                TestKit.Ok(F(f, "handoverRun") != null, "the committed run is left alone, as 7.4 says");
+                TestKit.Ok(Said(f).IndexOf("\u043f\u0435\u0440\u0435\u0434\u0430\u0447\u0430 \u043f\u0430\u0442\u0438",
+                        StringComparison.Ordinal) >= 0,
+                    "and it says why: \"" + Said(f) + "\"");
+            }
+            finally { Close(f); }
+
+            // Half two: only watching, or only counting down to the next round. Every other owner start
+            // cancels the run first; this one did not, which is the door the countdown walked through.
+            Form g = NewForm();
+            try
+            {
+                FillMacroOne(g);
+                Core(g).FakeAlive(SenderJob.Hold);
+                SetF(g, "handoverRun", NewRun(g));
+                TestKit.Ok((bool)Call(g, "HandoverRunning"), "a run exists and has not finished");
+                TestKit.Ok(!(bool)Call(g, "HandoverActive"), "and it has committed nothing");
+
+                Call(g, "RunMacro", 0);
+
+                TestKit.Eq(F(g, "handoverRun"), null, "the press cancels it first, like his Start and his lap");
+                TestKit.Ok(F(g, "pendingMacro") != null, "and then runs his macro");
+                TestKit.Eq(Core(g).Now().Job, SenderJob.Macro, "which is the sender's job now");
+            }
+            finally { Close(g); }
+        }
+
+        private static void AStalePanicDoesNotStopTheRunThatReplacedIt()
+        {
+            TestKit.Suite("ChatSender 41 (5.11, F#16): a stale panic closes the run it belonged to, not the one that replaced it");
+
+            Form f = NewForm();
+            try
+            {
+                ChatSender core = Core(f);
+                core.FakeAlive(SenderJob.Hold);
+                core.StartCycle(C0());
+                int stale = core.DesireSeq;                  // the seq PanicCore posted its stop for
+                SetF(f, "runOn", true);
+                // His Start lands while that post is still in the UI queue: the desire moves on.
+                core.StartCycle(C0());
+                Call(f, "MirrorRun");
+                TestKit.Ok(core.DesireSeq != stale, "the run he has just started has a desire of its own");
+
+                Call(f, "ShowStop", "Panic key pressed.", stale, (int)StopOrigin.Panic);
+
+                TestKit.Eq(F(f, "runOn"), false,
+                    "the panic's UI part runs whatever raced it - a panic is never dropped whole (5.11)");
+                TestKit.Eq(core.Running, true, "but the visible stop is NOT run over the newer desire");
+                TestKit.Eq(F(f, "running"), true, "so his new round is still the window's own");
+
+                // Control: the same post for the LIVE desire does stop it, so the reading above is not
+                // "ShowStop never stops anything".
+                Call(f, "ShowStop", "Panic key pressed.", core.DesireSeq, (int)StopOrigin.Panic);
+                TestKit.Eq(core.Running, false, "control: a panic for the live run stops it");
+            }
+            finally { Close(f); }
+        }
+
+        private static void TheClipboardGoesBackUnderTheGate()
+        {
+            TestKit.Suite("ChatSender 42 (5.9/V5, F#20): the owner's clipboard goes back under the gate, never over a live paste");
+
+            const string His = "PCM-TEST-HIS-OWN-CLIPBOARD";
+            const string Ours = "$WTS PCM test advert";
+
+            Form f = NewForm();
+            ManualResetEvent let = new ManualResetEvent(false);
+            Thread holder = null;
+            try
+            {
+                if (!PutBoard(His))
+                {
+                    TestKit.Skip("the gated give-back", "this window station refused a clipboard write");
+                    return;
+                }
+                Call(f, "StashClipboard");
+                if (!MainForm.TrySetClipboard(Ours))
+                {
+                    TestKit.Skip("the gated give-back", "this window station would not keep our own line");
+                    return;
+                }
+                SetF(f, "workerRunning", true);              // a sender thread is alive, as in a real run
+
+                // A line between its CtrlTap(SC_V) and its Tap(SC_ENTER): what the gate is held for.
+                ChatSender core = Core(f);
+                InputLease[] held = new InputLease[1];
+                ManualResetEvent got = new ManualResetEvent(false);
+                holder = new Thread(delegate()
+                {
+                    held[0] = core.EnterInput(2000);
+                    got.Set();
+                    let.WaitOne(20000);
+                    if (held[0] != null) held[0].Dispose();
+                });
+                holder.IsBackground = true;
+                holder.SetApartmentState(ApartmentState.STA);
+                holder.Start();
+                got.WaitOne(10000);
+                if (held[0] == null || !held[0].Ok)
+                {
+                    TestKit.Skip("the gated give-back",
+                        "the gate was not free to hold: " + (held[0] == null ? "no answer" : held[0].Why));
+                    return;
+                }
+
+                Call(f, "StopMacro", "test");
+                TestKit.Ok(MainForm.ClipboardHolds(Ours),
+                    "a Stop over a line that is still pasting does NOT put his text back under it");
+                TestKit.Eq(F(f, "clipboardBorrowed"), true,
+                    "the borrow stands, so the next stop or the close gives it back instead");
+
+                let.Set();
+                holder.Join(20000);
+                Call(f, "StopMacro", "test");
+                TestKit.Ok(MainForm.ClipboardHolds(His), "control: with the gate free it goes back at once");
+                TestKit.Eq(F(f, "clipboardBorrowed"), false, "control: and the borrow is over");
+            }
+            finally
+            {
+                let.Set();
+                if (holder != null) holder.Join(20000);
+                Close(f);
+                ClearBoard();
+            }
+        }
+
+        private static void AManualLapIsNotSwallowedByAHold()
+        {
+            TestKit.Suite("ChatSender 43 (F#34): a manual lap is not swallowed while the sender merely holds");
+
+            ManualResetEvent let = new ManualResetEvent(false);
+            Form f = NewForm();
+            try
+            {
+                Manual(f);
+                SetF(f, "stepIndex", 1);
+                ChatSender core = Core(f);
+                core.FakeAlive(SenderJob.Hold);              // alive with nothing desired: the hold of 5.8
+                SetF(f, "worker", Linger(let));
+                TestKit.Eq(core.Now().Job, SenderJob.Hold, "the sender is holding, not running");
+
+                Call(f, "ManualCycle");
+
+                TestKit.Eq(F(f, "running"), true, "the press is taken: a hold is not a lap in flight");
+                TestKit.Eq(F(f, "stepIndex"), 0, "and the lap it opens begins at step 0");
+                core.StopJob();
+
+                // Control, and the state the wiring suite pins: the stop is posted, the core no longer
+                // counts a sender alive, and only the Thread object lingers - the dying lap. Its Job
+                // reads None, not Hold, and the press is still refused, as it has to be.
+                Form g = NewForm();
+                try
+                {
+                    Manual(g);
+                    SetF(g, "stepIndex", 1);
+                    SetF(g, "worker", Linger(let));
+                    TestKit.Eq(Core(g).Now().Job, SenderJob.None, "control: the core counts no sender alive");
+                    Call(g, "ManualCycle");
+                    TestKit.Eq(F(g, "stepIndex"), 1, "control: a press behind a dying lap is refused");
+                    TestKit.Eq(F(g, "running"), false, "control: and starts nothing");
+                }
+                finally { Close(g); }
+            }
+            finally { let.Set(); Close(f); }
+        }
+
+        private static void OurAdvertNeverStaysOnAnEmptyClipboard()
+        {
+            TestKit.Suite("ChatSender 44 (F#35): a run begun on an empty clipboard does not leave the advert on it");
+
+            const string Ours = "$WTS PCM test advert, nothing of his";
+            const string His = "PCM-TEST-HIS-OWN-CLIPBOARD";
+
+            Form f = NewForm();
+            try
+            {
+                ClearBoard();
+                Call(f, "StashClipboard");
+                if (F(f, "clipboardStash") != null)
+                {
+                    TestKit.Skip("the give-back with nothing to give back",
+                        "this window station would not let the clipboard be emptied");
+                    return;
+                }
+                if (!MainForm.TrySetClipboard(Ours))
+                {
+                    TestKit.Skip("the give-back with nothing to give back",
+                        "this window station would not keep our own line");
+                    return;
+                }
+                TestKit.Ok(MainForm.ClipboardHolds(Ours), "the run put its advert there and proved it");
+
+                Call(f, "RestoreClipboard");
+
+                TestKit.Ok(!MainForm.ClipboardHolds(Ours),
+                    "and the give-back takes it off: his next Ctrl+V is his own again");
+            }
+            finally { Close(f); }
+
+            // Control: when he DID have something on it, the give-back is unchanged.
+            Form g = NewForm();
+            try
+            {
+                if (!PutBoard(His)) { TestKit.Skip("the control", "the station refused a clipboard write"); return; }
+                Call(g, "StashClipboard");
+                MainForm.TrySetClipboard(Ours);
+                Call(g, "RestoreClipboard");
+                TestKit.Ok(MainForm.ClipboardHolds(His), "control: his own text still comes back untouched");
+            }
+            finally { Close(g); ClearBoard(); }
+        }
+
+        // ---------------------------------------------------------------- the window, and how to ask it
+
+        private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static
+            | BindingFlags.NonPublic | BindingFlags.Public;
+
+        // Built, never shown, and pointed at a window title nothing has with the focus gate ticked, so
+        // every line the gate is asked about is refused and no key is ever synthesized. The same shape
+        // the wiring suite uses, said once here.
+        private static Form NewForm()
+        {
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+            ((ShadCheck)F(f, "chkFocus")).Checked = true;
+            ((ShadInput)F(f, "inpSteps")).Inner.Text = "/trade {t} ru|0";
+            return f;
+        }
+
+        private static void Manual(Form f)
+        {
+            ((ShadCheck)F(f, "chkManual")).Checked = true;
+        }
+
+        private static void Close(Form f)
+        {
+            if (f == null) return;
+            try { Core(f).StopJob(); }
+            catch (Exception) { }
+            f.Dispose();
+        }
+
+        private static ChatSender Core(Form f) { return (ChatSender)F(f, "sender"); }
+
+        private static System.Windows.Forms.Timer Clock(Form f)
+        {
+            return (System.Windows.Forms.Timer)F(f, "clockTimer");
+        }
+
+        private static string Said(Form f) { return (string)F(f, "pendingStatus") ?? ""; }
+
+        private static List<KeyValuePair<string, int>> OneMacroLine()
+        {
+            var lines = new List<KeyValuePair<string, int>>();
+            lines.Add(new KeyValuePair<string, int>("%one", 0));
+            return lines;
+        }
+
+        // Macro slot one, filled and unbound: RunMacro reads the ACTIVE version, and an empty one is
+        // refused before either guard is reached.
+        private static void FillMacroOne(Form f)
+        {
+            MacroBind[] ms = (MacroBind[])F(f, "macros");
+            MacroBind m = ms[0];
+            if (m.Variants == null || m.Variants.Length == 0) m.Variants = new MacroVariant[] { new MacroVariant() };
+            if (m.ActiveVariant < 0 || m.ActiveVariant >= m.Variants.Length) m.ActiveVariant = 0;
+            m.Variants[m.ActiveVariant].Steps = "%one|0\r\n%two|0";
+        }
+
+        // A run that exists and has not finished, with nothing committed: BeforeClick, no thread behind
+        // it, so nothing of it ever reaches the screen or the mouse.
+        private static HandoverRun NewRun(Form f)
+        {
+            return new HandoverRun((IHandoverWorld)f, new HandoverSettings(), new object(), DateTime.UtcNow);
+        }
+
+        // A Thread object that stays alive until the test lets it go: "the sender's thread has not left
+        // yet", without a sender thread that could type.
+        private static Thread Linger(ManualResetEvent let)
+        {
+            Thread t = new Thread(delegate() { let.WaitOne(30000); });
+            t.IsBackground = true;
+            t.Start();
+            return t;
+        }
+
+        private static bool PutBoard(string text)
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try { Clipboard.SetText(text); if (MainForm.ClipboardHolds(text)) return true; }
+                catch (Exception) { }
+                Thread.Sleep(60);
+            }
+            return false;
+        }
+
+        private static void ClearBoard()
+        {
+            try { Clipboard.Clear(); }
+            catch (Exception) { }
+        }
+
+        private static object F(object o, string name)
+        {
+            for (Type t = o.GetType(); t != null; t = t.BaseType)
+            {
+                FieldInfo fi = t.GetField(name, Any);
+                if (fi != null) return fi.GetValue(o);
+            }
+            throw new Exception("no field " + name + " on " + o.GetType().Name);
+        }
+
+        private static void SetF(object o, string name, object value)
+        {
+            for (Type t = o.GetType(); t != null; t = t.BaseType)
+            {
+                FieldInfo fi = t.GetField(name, Any);
+                if (fi != null) { fi.SetValue(o, value); return; }
+            }
+            throw new Exception("no field " + name + " on " + o.GetType().Name);
+        }
+
+        private static object Call(object o, string name, params object[] args)
+        {
+            foreach (MethodInfo cand in o.GetType().GetMethods(Any))
+                if (cand.Name == name && cand.GetParameters().Length == args.Length)
+                {
+                    try { return cand.Invoke(o, args); }
+                    catch (TargetInvocationException ex)
+                    {
+                        throw ex.InnerException == null ? (Exception)ex : ex.InnerException;
+                    }
+                }
+            throw new Exception("no method " + name + "/" + args.Length);
         }
     }
 }
