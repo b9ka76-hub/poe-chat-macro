@@ -391,6 +391,10 @@ namespace PoeChatMacro
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
     //   panel <n>                      one reading of the party panel (E2EHarness.Panel)
+    //   tab <field> <n>                click item n of the selector in that field (E2ESenderScenarios.cs)
+    //   click <caption>                click the one visible, enabled control with that caption
+    //   hotkey start|stop|macro <n>    post WM_HOTKEY to the window, as Windows would
+    //   clipboard put|is <text>        this window station's clipboard
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -412,7 +416,9 @@ namespace PoeChatMacro
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
                                                    "queued", "journal", "status", "grabbed" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame", "panel" };
+                                                     "count", "last", "nojournal", "field", "check", "frame", "panel",
+                                                     // the sender area's own, implemented in E2ESenderScenarios.cs
+                                                     "tab", "click", "hotkey", "clipboard" };
 
         public bool Expects
         {
@@ -690,6 +696,12 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+
+                // The sender area's own steps, bodies in tests\E2ESenderScenarios.cs.
+                case "tab": detail = E2ESenderSteps.Tab(h, st.Arg); return detail.Length == 0;
+                case "click": detail = E2ESenderSteps.Click(h, st.Arg); return detail.Length == 0;
+                case "hotkey": detail = E2ESenderSteps.Hotkey(h, st.Arg); return detail.Length == 0;
+                case "clipboard": detail = E2ESenderSteps.Board(st.Arg); return detail.Length == 0;
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
