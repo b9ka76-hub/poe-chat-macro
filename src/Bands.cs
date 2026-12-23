@@ -25,7 +25,13 @@ namespace PoeChatMacro
         Running,         // "Работает", Live: the loop is really sending
         WaitingForGame,  // "Ждёт окно игры", Ink: running but blocked at the focus gate
         PartyFull,       // "Пати полная", Live
-        Fault            // Model.FaultText in Fault: a hotkey could not be registered, a send failed
+        Fault,           // Model.FaultText in Fault: a hotkey could not be registered, a send failed
+        // The handover (design v5, 7.7). Three words of their own rather than a reuse of Running: the
+        // channel band below lights off Running/WaitingForGame (PaintSweep), and none of these three is
+        // the advert cycle going round.
+        Handover,        // "Передаёт пати", Live: it is happening now
+        Answering,       // "Отвечает", Ink: the spam is stopped and the sender still has lines to type
+        NextRound        // "Следующий набор", Ink: the countdown to his next round is running
     }
 
     /// <summary>Everything the rail paints. A value type: the shell builds a fresh one and assigns it;
@@ -58,8 +64,15 @@ namespace PoeChatMacro
                 && a.StartKey == b.StartKey && a.StopKey == b.StopKey;
         }
 
-        /// <summary>True while the sender is really running: the only time any Live pixel may exist.</summary>
-        public bool IsLive { get { return Run == RailRun.Running || Run == RailRun.PartyFull; } }
+        /// <summary>True while something of ours is really happening: the only time any Live pixel may exist.
+        /// A handover is one of them - it is typing, clicking and leaving the party right now.</summary>
+        public bool IsLive
+        {
+            get
+            {
+                return Run == RailRun.Running || Run == RailRun.PartyFull || Run == RailRun.Handover;
+            }
+        }
     }
 
     /// <summary>The rail. Start and Stop are real ShadButtons (btnStart, btnStop) that the shell adds as CHILDREN of

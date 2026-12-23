@@ -203,6 +203,7 @@ namespace PoeChatMacro
         private readonly HandoverSettings cfg;
         private readonly object tokenValue;
         private readonly string say;              // "" = say nothing
+        private readonly string sayEcho;          // the same line as the GAME echoes it: no channel marker
         private readonly string missing;          // "" = the settings are ready
         private readonly object gate = new object();
 
@@ -242,6 +243,11 @@ namespace PoeChatMacro
             tokenValue = token;
             string line = HandoverSettings.SayLine(cfg.Say, cfg.RunnerChar);
             say = line == null ? "" : line;
+            // What the GAME will show, which is not what we type. The leading `%` is the channel prefix the
+            // chat box eats; ChatLog reads it as the channel and hands the text on without it ("%Name: text"
+            // -> Channel Party, Text "text"). Comparing the typed line whole could therefore never match a
+            // real log line, and the step would always end NotAnnounced after fifteen seconds.
+            sayEcho = say.Length > 0 && say[0] == '%' ? say.Substring(1) : say;
             missing = HandoverSettings.Ready(cfg);
             phase = HandoverPhase.BeforeClick;
             step = missing.Length > 0 ? HandoverStep.NotReady : HandoverStep.Watching;
@@ -900,7 +906,7 @@ namespace PoeChatMacro
                     Notice n;
                     if (PartyNotices.Parse(f.Text, out n) && n.Kind == NoticeKind.YouLeft) heardLeft = true;
                 }
-                else if (f.Channel == FeedChannel.Party && say.Length > 0 && GameReply.IsEcho(f, say, null))
+                else if (f.Channel == FeedChannel.Party && say.Length > 0 && GameReply.IsEcho(f, sayEcho, null))
                     heardEcho = true;
             }
         }

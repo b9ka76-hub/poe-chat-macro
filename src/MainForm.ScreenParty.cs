@@ -369,7 +369,8 @@ namespace PoeChatMacro
         }
         private GameEyes eyes;
         private ScreenEyes screenEyes;
-        private DateTime lastPromoteTry = DateTime.MinValue;
+        // "Hand over the party" is busy: a run the BUTTON started is going. Kept by name - the suites read it
+        // to prove the button did not run at a window that is not the game's.
         private volatile bool promoteBusy;
         private int handovers;
 
@@ -404,14 +405,6 @@ namespace PoeChatMacro
         private string EyesNote()
         {
             return eyes == null ? "глаза не созданы" : eyes.Heartbeat(DateTime.Now);
-        }
-
-        // Somebody other than him is on the panel. It does NOT mean the runner
-        // is there - only reading the name can say that, and that is what Aim
-        // does before anything is clicked.
-        private bool PartyHasOthers()
-        {
-            return PanelReady() && screenSeen > 0;
         }
 
         private void SayPromote(string what)
@@ -451,19 +444,22 @@ namespace PoeChatMacro
             wait.Start();
         }
 
+        // "Hand over the party", and it now does the WHOLE thing (handover design v5, W6 and Q6 (a)): it
+        // reads the party, invites the runner if he is not in it yet, makes him leader, says the line in
+        // party chat and leaves - the same controller the box runs, started by hand. It is refused while an
+        // automatic run is going (the countdown to the next round included), because that run owns the
+        // party; the readiness table it needs is HandoverReady's, so there is one list and not two.
         private void HandOver()
         {
             if (promoteBusy) { SayPromote("передача уже идёт"); return; }
-
+            if (HandoverRunning())
+            {
+                SayPromote("передача уже идёт сама - F8 или Stop отменяет");
+                return;
+            }
             if (!promoteOn)
             {
                 SayPromote("передача лидерства выключена - поставь галочку");
-                return;
-            }
-            string who = runnerNick == null ? "" : runnerNick.Trim();
-            if (who.Length == 0)
-            {
-                SayPromote("не указан аккаунт бегуна - впиши его в поле рядом");
                 return;
             }
             string blind = screenEyes == null ? "глаза не загружены" : screenEyes.Blind;
@@ -477,149 +473,18 @@ namespace PoeChatMacro
                 SayPromote("панель пати не откалибрована - нажми Calibrate");
                 return;
             }
-            if (!PartyHasOthers())
-            {
-                SayPromote("на панели никого нет, некому передавать");
-                return;
-            }
 
+            ArmHandover("the button", true);
+            if (!HandoverRunning()) return;           // ArmHandover has already said why
             promoteBusy = true;
-            var t = new Thread(delegate() { HandOverWorker(who); });
-            t.IsBackground = true;
-            t.Start();
+            SayPromote("передаю пати бегуну - читаю панель");
         }
 
-        private void HandOverWorker(string who)
-        {
-            int backX = 0, backY = 0;
-            bool haveCursor = PoeMouse.Where(out backX, out backY);
-            string error = "";
-
-            try
-            {
-                PanelShape p = PanelNow();
-                int rows = screenSeen;
-                if (rows > PanelRows) rows = PanelRows;
-
-                // How many "has become a leader" notices are on screen BEFORE
-                // anything is clicked. The handover is confirmed by this
-                // number going up, so a stale notice from an earlier round
-                // cannot pass for this one.
-                int leadersBefore = Promote.LeaderNotices(screenEyes,
-                    ScreenGrab.ScreenWidth, ScreenGrab.ScreenHeight, null);
-                J(Journal.Screen, "handover: " + leadersBefore + " leader notice(s) on screen before the click");
-
-                J(Journal.Party, "handover: looking for \"" + who + "\" among "
-                    + rows + " row(s), panel row=" + p.Y0 + " pitch=" + p.Pitch);
-
-                for (int row = 0; row < rows; row++)
-                {
-                    if (!StillTheGame())
-                    {
-                        SayPromote("игра перестала быть активным окном - остановился");
-                        return;
-                    }
-
-                    // Only occupied rows are right-clicked. An empty slot is
-                    // not part of the panel's picture, so a click there would
-                    // land in the game world, where the right button is a
-                    // skill.
-                    int cx = (p.X0 + p.X1) / 2;
-                    int cy = p.Y0 + row * p.Pitch + p.Pitch / 2;
-
-                    if (!PoeMouse.ClickAt(cx, cy, true, out error))
-                    {
-                        SayPromote("не вышло открыть меню участника: " + error);
-                        return;
-                    }
-                    J(Journal.Party, "handover: right-clicked row " + row + " at " + cx + "," + cy);
-
-                    int sw = ScreenGrab.ScreenWidth, sh = ScreenGrab.ScreenHeight;
-                    int atRow = row;
-                    PromoteAim aim = Promote.Aim(screenEyes, cx, cy, sw, sh, promoteDy, who,
-                        delegate(string line) { J(Journal.Screen, "handover row " + atRow + ": " + line); });
-
-                    if (!aim.Found)
-                    {
-                        J(Journal.Party, "handover: row " + row + " refused - " + aim.Reason
-                            + " (прочитано прямоугольников: " + aim.Looks + ")");
-                        CloseMenu();
-                        continue;
-                    }
-
-                    // The gate again, in the instant before the click: every
-                    // reading above took time, and he may have alt-tabbed.
-                    if (!Promote.MayRun(promoteOn, who.Length > 0,
-                                        screenEyes.Blind.Length == 0, StillTheGame(),
-                                        true, DateTime.Now, DateTime.MinValue, 0))
-                    {
-                        J(Journal.Party, "handover: gate closed while the menu was opening");
-                        CloseMenu();
-                        return;
-                    }
-
-                    if (!PoeMouse.ClickAt(aim.ClickX, aim.ClickY, false, out error))
-                    {
-                        SayPromote("нашёл кнопку, но не вышло нажать: " + error);
-                        CloseMenu();
-                        return;
-                    }
-
-                    handovers++;
-                    lastPromoteTry = DateTime.Now;
-
-                    // The offset from the right-click to the plate is now
-                    // known: the next handover costs a couple of readings
-                    // instead of up to a hundred.
-                    if (promoteDy != aim.Dy)
-                    {
-                        promoteDy = aim.Dy;
-                        J(Journal.Screen, "handover: menu offset learned, dy=" + aim.Dy);
-                        try { BeginInvoke(new Action(SaveQuietly)); }
-                        catch (Exception) { }
-                    }
-
-                    J(Journal.Party, "handover: clicked PROMOTE TO LEADER at "
-                        + aim.ClickX + "," + aim.ClickY + " for \"" + aim.Who
-                        + "\" (#" + handovers + ")");
-                    // The notice arrives after a server round trip, so the
-                    // stack is read again until the count has gone up or the
-                    // time is out - the notice itself is the only thing there
-                    // is to wait on.
-                    bool told = false;
-                    int until = Environment.TickCount + HandoverCheckMs;
-                    while (!told && Environment.TickCount - until < 0)
-                    {
-                        int now = Promote.LeaderNotices(screenEyes, sw, sh,
-                            delegate(string line) { J(Journal.Screen, "handover notice " + line); });
-                        told = now > leadersBefore;
-                    }
-                    J(Journal.Party, told
-                        ? "handover CONFIRMED by a new leader notice"
-                        : "handover NOT confirmed: no new leader notice within "
-                          + (HandoverCheckMs / 1000) + " s");
-                    SayPromote(told
-                        ? "передал лидерство (#" + handovers + ") - игра подтвердила"
-                        : "нажал \"" + Promote.LeaderCaption + "\" (#" + handovers
-                          + "), но подтверждения в оповещениях не увидел - проверь сам");
-                    return;
-                }
-
-                SayPromote("ни у кого из " + rows + " в пати аккаунт не \"" + who + "\" - ничего не нажимал");
-                J(Journal.Party, "handover: nobody on the panel is the runner, nothing clicked");
-            }
-            catch (Exception ex)
-            {
-                J(Journal.Error, "handover failed: " + ex);
-                SayPromote("сорвалось: " + ex.Message);
-            }
-            finally
-            {
-                promoteBusy = false;
-                if (haveCursor && StillTheGame())
-                    PoeMouse.MoveTo(backX, backY, out error);
-            }
-        }
+        // The old by-hand worker that walked the rows and clicked is gone with this commit: the controller
+        // (src\HandoverRun.cs) does the same reading and the same two clicks, inside the sender's input lease,
+        // with the cancel, the panic key and the game window checked before each of them - and it confirms by
+        // reading rather than by position, which is the whole point. CloseMenu below is still the Escape it
+        // sends, and HandoverCheckMs is still the five seconds the help bubble promises.
 
         // Escape, and only after a right-click that was meant to open a menu.
         // Whether it closes PoE's context menu rather than opening the game's

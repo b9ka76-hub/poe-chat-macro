@@ -248,7 +248,14 @@ namespace PoeChatMacro
                 if (F(form, "engine") == null) bad.Add("the window made no engine");
                 if ((bool)F(form, "tgOn")) bad.Add("Telegram is on");
                 if ((bool)F(form, "apiOn") || F(form, "model") != null) bad.Add("the gateway model is on");
-                if ((bool)F(form, "promoteOn")) bad.Add("the hand-over is on: it clicks");
+                // The hand-over used to click from a worker of its own the moment the switch was on, so the
+                // switch was the thing to refuse. It is a controller now (src\HandoverRun.cs) that clicks
+                // only inside a run, and a run exists only once the box below is ticked AND a round is
+                // running - so what has to be off at the open is the box. A scenario that drives the
+                // handover (tests\E2EHandoverScenarios.cs) gives its reader a script and only then ticks it,
+                // so every point it clicks is one the script chose, never one read off this station.
+                if ((bool)F(form, "autoHandover"))
+                    bad.Add("the automatic hand-over is on at the open: it would read the station's screen");
                 if (((string)F(form, "stencilNotice")).Length > 0) bad.Add("a notice stencil is set: the click sequence could run");
                 if (((ShadCheck)F(form, "chkFocus")).Checked) bad.Add("'only while the game is in front' is on: the station has no game");
                 if (((HotkeyBox)F(form, "hkStart")).Key != Keys.None || ((HotkeyBox)F(form, "hkStop")).Key != Keys.None)
@@ -269,6 +276,9 @@ namespace PoeChatMacro
             MainForm f = form;
             Thread worker = f == null ? null : F(f, "worker") as Thread;
             Thread watcher = f == null ? null : F(f, "watcher") as Thread;
+            // The handover's controller. Read before the close, like the two above: the field is nulled on
+            // the UI thread, which may never run again once the window is going.
+            Thread handover = f == null ? null : F(f, "handoverThread") as Thread;
 
             if (f != null && !f.IsDisposed)
             {
@@ -279,6 +289,10 @@ namespace PoeChatMacro
             if (f != null && !f.IsDisposed) left.Add("the window was not disposed");
             if (worker != null && !worker.Join(ThreadLimitMs)) left.Add("the sender thread is still alive");
             if (watcher != null && !watcher.Join(ThreadLimitMs)) left.Add("the log watcher is still alive");
+            // Its longest sleep between two ticks is one reading interval, and the window's own FormClosing
+            // cancelled it before anything else, so this is that plus the usual slack.
+            if (handover != null && !handover.Join(ThreadLimitMs + HandoverRun.ReadEveryMs))
+                left.Add("the handover thread is still alive");
             Stopwatch pool = Stopwatch.StartNew();
             while (f != null && (int)F(f, "poolThreads") > 0 && pool.ElapsedMilliseconds < ThreadLimitMs) Thread.Sleep(PollMs);
             if (f != null && (int)F(f, "poolThreads") > 0) left.Add("a classifier thread is still alive");

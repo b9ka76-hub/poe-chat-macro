@@ -252,6 +252,9 @@ namespace PoeChatMacro
             partyPinned.Add(inpRunner);
             y = Kit.Bottom(inpRunner) + Kit.Gap8;
 
+            // The automatic handover's own rows, beside the two above (handover design v5, section 9).
+            BuildHandoverRows(s, ref y);
+
             // ---- the overlay over the game's chat. It belongs in this section: like the two
             // switches above it, it is about the game's own screen. Off until he asks - nothing is
             // created, and the log is not read for it, while the box is clear.

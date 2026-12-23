@@ -135,6 +135,13 @@ namespace PoeChatMacro
             inviteBackOn = cfg.InviteBackOn;
             promoteOn = cfg.PromoteOn;
             runnerNick = cfg.RunnerNick == null ? "" : cfg.RunnerNick;
+            // The automatic handover (section 9). A profile load is one of the owner actions that cancel a
+            // live run (LoadProfile does it before this runs), so nothing here can change a run in flight.
+            autoHandover = cfg.AutoHandover;
+            runnerChar = cfg.RunnerChar == null ? "" : cfg.RunnerChar;
+            handoverSay = cfg.HandoverSay;
+            autoNextRound = cfg.AutoNextRound;
+            nextRoundMinutes = cfg.NextRoundMinutes;
             promoteDy = cfg.PromoteOffsetKnown ? cfg.PromoteDy : Promote.Unknown;
             socialKey = cfg.SocialKey == null ? "" : cfg.SocialKey;
             stencilNotice = cfg.StencilNotice == null ? "" : cfg.StencilNotice;
@@ -223,6 +230,11 @@ namespace PoeChatMacro
                 InviteBackOn = inviteBackOn,
                 PromoteOn = promoteOn,
                 RunnerNick = runnerNick,
+                AutoHandover = autoHandover,
+                RunnerChar = runnerChar,
+                HandoverSay = handoverSay,
+                AutoNextRound = autoNextRound,
+                NextRoundMinutes = nextRoundMinutes,
                 PromoteOffsetKnown = promoteDy != Promote.Unknown,
                 PromoteDy = promoteDy == Promote.Unknown ? 0 : promoteDy,
                 SocialKey = socialKey,

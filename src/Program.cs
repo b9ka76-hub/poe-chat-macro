@@ -291,6 +291,16 @@ namespace PoeChatMacro
         [DataMember] public int PromoteDy;
         [DataMember] public string StencilNotice = "";  // "" means not harvested
 
+        // The AUTOMATIC handover (handover design v5, section 9). Every one of these reads as off or empty
+        // out of a profile that predates it, and that is the safe answer: with AutoHandover false nothing
+        // watches, nothing is invited and nothing is clicked. HandoverSay is null in an old file, which
+        // NormaliseInvite turns into the built-in line - "" is the owner's own "say nothing" and is kept.
+        [DataMember] public bool AutoHandover;
+        [DataMember] public string RunnerChar = "";
+        [DataMember] public string HandoverSay;         // null = the built-in line, "" = say nothing
+        [DataMember] public bool AutoNextRound;
+        [DataMember] public int NextRoundMinutes;       // wall-clock minutes after leaving; 0 = at once
+
         // The overlay over the game's chat. Off, and with a zero rectangle, on every profile that
         // predates it - and off is the only safe answer: the program has never drawn over his game
         // before. A zero or impossible rectangle means "never placed": NormaliseInvite puts the
@@ -317,6 +327,12 @@ namespace PoeChatMacro
             if (TgSummaryDay == null) TgSummaryDay = "";
             if (SocialKey == null) SocialKey = "";
             if (StencilNotice == null) StencilNotice = "";
+            if (RunnerChar == null) RunnerChar = "";
+            // null = an old profile that never had the field: the owner gets the built-in line, which the
+            // box then shows him. "" is his own answer ("say nothing") and survives untouched (K#12).
+            if (HandoverSay == null) HandoverSay = MainForm.HandoverSayDefault;
+            if (NextRoundMinutes < 0) NextRoundMinutes = 0;
+            if (NextRoundMinutes > MainForm.NextRoundMinutesMax) NextRoundMinutes = MainForm.NextRoundMinutesMax;
             if (ApiKey == null) ApiKey = "";
             if (string.IsNullOrEmpty(ApiModel)) ApiModel = DefaultApiModel;
             if (AskPriceDiv <= 0) AskPriceDiv = Classifier.OwnerPriceDiv;
@@ -867,7 +883,9 @@ namespace PoeChatMacro
             CreateRailTimer();
             if (DebugStartCollapsed()) { uiLocked = true; ApplyCollapse(); }
 
-            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); CloseOverlay(); StopWatcher(null); StopMacro(); CloseSender(); lock (pollGate) { pollerRun = false; } };
+            // The handover goes FIRST, and it is the one cancel that withdraws the lines the run had already
+            // posted even after the click (M5): the window is going, so nothing is left to type them (7.4).
+            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); if (HandoverRunning()) CancelHandover("closing", true); CloseOverlay(); StopWatcher(null); StopMacro(); CloseSender(); lock (pollGate) { pollerRun = false; } };
         }
 
         // Shown, not constructed: the suite builds forms it never shows, and
@@ -1765,6 +1783,10 @@ namespace PoeChatMacro
             }
             if (s == null) { UpdateStatus("Profile \"" + name + "\" not found."); return; }
 
+            // After the early returns above, so a suppressed event or a re-select of the same profile does
+            // not kill a live handover, and before any setting of the new profile is adopted (7.4).
+            if (HandoverRunning()) CancelHandover("profile load");
+
             runOn = false;
             StopMacro("Загружаю профиль");
 
@@ -2151,6 +2173,9 @@ namespace PoeChatMacro
 
         private bool StillTheGame()
         {
+            // gameProbe: the suites' seam, null in the shipped program (MainForm.Sender.cs says why).
+            Func<bool> probe = gameProbe;
+            if (probe != null) return probe();
             return ScreenGrab.LooksLike(ScreenGrab.ForegroundTitle(), WindowTitleWanted());
         }
 
@@ -2322,6 +2347,13 @@ namespace PoeChatMacro
                 if (id == HK_START)
                 {
                     if (chkManual.Checked) ManualCycle();
+                    // F8 over a handover that has committed anything - the next-round countdown included -
+                    // CANCELS it and opens nothing. It cannot be a plain `if` in front of the chain: after a
+                    // commit `running` is false, so falling through would reach StartMacro() and open the very
+                    // round the press was trying to kill. Keyed on HandoverRunning() so it still reaches the
+                    // countdown (B-2), and on !HandoverOnlyWatching() so F8 over a merely watching run keeps
+                    // today's path and stops the spam, as it always has (7.4).
+                    else if (HandoverRunning() && !HandoverOnlyWatching()) CancelHandover("F8");
                     else if (running) { runOn = false; StopMacro(); }
                     else StartMacro();
                 }

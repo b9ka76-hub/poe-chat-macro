@@ -119,6 +119,12 @@ namespace PoeChatMacro
             QuestionsAreSentWithButtons();
             DeclinedWordsSurvive();
             TheRussianChannelCodeIsLatin();
+            AnOldProfileHandsNothingOver();
+            EveryCancelIsKeyedOnTheRunItself();
+            StopStaysPressableWhileAHandoverRuns();
+            TheRailHasItsOwnHandoverWords();
+            AHandoverSaysWhatIsMissing();
+            TheHandoverButtonDoesTheWholeThing();
         }
 
 
@@ -778,6 +784,12 @@ namespace PoeChatMacro
                 SetF(f, "promoteOn", true);
                 SetF(f, "runnerNick", "TheRunner");
                 SetF(f, "promoteDy", 95);
+                // The automatic handover's five (handover design v5, section 9).
+                SetF(f, "autoHandover", true);
+                SetF(f, "runnerChar", "RunnerChar");
+                SetF(f, "handoverSay", "%платит {runner}");
+                SetF(f, "autoNextRound", true);
+                SetF(f, "nextRoundMinutes", 4);
                 SetF(f, "overlayOn", true);
                 SetF(f, "overlayBounds", new Rectangle(40, 500, 800, 300));
 
@@ -808,6 +820,11 @@ namespace PoeChatMacro
                 TestKit.Eq(snap.RunnerNick, "TheRunner", "CaptureSettings keeps RunnerNick");
                 TestKit.Eq(snap.PromoteOffsetKnown, true, "CaptureSettings keeps that the offset is known");
                 TestKit.Eq(snap.PromoteDy, 95, "CaptureSettings keeps the learned menu offset");
+                TestKit.Eq(snap.AutoHandover, true, "CaptureSettings keeps AutoHandover");
+                TestKit.Eq(snap.RunnerChar, "RunnerChar", "CaptureSettings keeps the runner's character");
+                TestKit.Eq(snap.HandoverSay, "%платит {runner}", "CaptureSettings keeps the party line");
+                TestKit.Eq(snap.AutoNextRound, true, "CaptureSettings keeps AutoNextRound");
+                TestKit.Eq(snap.NextRoundMinutes, 4, "CaptureSettings keeps his minutes");
                 TestKit.Eq(snap.OverlayOn, true, "CaptureSettings keeps OverlayOn");
                 TestKit.Eq(new Rectangle(snap.OverlayX, snap.OverlayY, snap.OverlayW, snap.OverlayH),
                     new Rectangle(40, 500, 800, 300), "CaptureSettings keeps where he put the overlay");
@@ -841,6 +858,11 @@ namespace PoeChatMacro
                 TestKit.Eq(F(f, "runnerNick"), "TheRunner", "BuildUi restores runnerNick");
                 TestKit.Eq(F(f, "promoteDy"), 95,
                     "BuildUi restores the learned menu offset - a theme switch does not forget it");
+                TestKit.Eq(F(f, "autoHandover"), true, "BuildUi restores autoHandover");
+                TestKit.Eq(F(f, "runnerChar"), "RunnerChar", "BuildUi restores the runner's character");
+                TestKit.Eq(F(f, "handoverSay"), "%платит {runner}", "BuildUi restores the party line");
+                TestKit.Eq(F(f, "autoNextRound"), true, "BuildUi restores autoNextRound");
+                TestKit.Eq(F(f, "nextRoundMinutes"), 4, "BuildUi restores his minutes");
                 TestKit.Eq(F(f, "overlayOn"), true, "BuildUi restores the overlay switch");
                 TestKit.Eq(F(f, "overlayBounds"), new Rectangle(40, 500, 800, 300),
                     "BuildUi restores where the overlay was - a theme switch does not move it");
@@ -870,6 +892,32 @@ namespace PoeChatMacro
 
                 ((ShadNumeric)F(f, "numSlots")).Value = 6;
                 TestKit.Eq(F(f, "inviteSlots"), 6, "the slot box writes into inviteSlots");
+
+                // The handover's own five controls, driven the way a hand drives them. A box wired to
+                // nothing looks exactly as alive as a box that works, which is the whole point of this half.
+                ((ShadInput)F(f, "inpRunnerChar")).Inner.Text = "OtherChar";
+                TestKit.Eq(F(f, "runnerChar"), "OtherChar", "the character box writes into runnerChar");
+                ((ShadInput)F(f, "inpHandoverSay")).Inner.Text = "%готово";
+                TestKit.Eq(F(f, "handoverSay"), "%готово", "the party-line box writes into handoverSay");
+                ((ShadNumeric)F(f, "numNextRoundMinutes")).Value = 7;
+                TestKit.Eq(F(f, "nextRoundMinutes"), 7, "the minutes box writes into nextRoundMinutes");
+                // The two boxes are CLICKED, not assigned: writing Checked does not raise CheckedChanged,
+                // so an assignment would prove nothing about the wiring (Click is what the owner's finger
+                // reaches).
+                ShadCheck nextBox = (ShadCheck)F(f, "chkAutoNextRound");
+                Click(nextBox);
+                TestKit.Eq(F(f, "autoNextRound"), false, "the next-round box writes into autoNextRound");
+                TestKit.Eq(((ShadNumeric)F(f, "numNextRoundMinutes")).Enabled, false,
+                    "and the minutes box means nothing while it is clear, so it is not pressable");
+                Click(nextBox);
+                TestKit.Eq(F(f, "autoNextRound"), true, "and back on again");
+                TestKit.Eq(((ShadNumeric)F(f, "numNextRoundMinutes")).Enabled, true,
+                    "ticked again, the minutes are his to set");
+                ShadCheck autoBox = (ShadCheck)F(f, "chkAutoHandover");
+                Click(autoBox);
+                TestKit.Eq(F(f, "autoHandover"), false, "the automatic-handover box writes into autoHandover");
+                TestKit.Eq(Call(f, "HandoverRunning"), false,
+                    "and clearing it leaves no run behind");
 
                 ((ShadInput)F(f, "inpIgnore")).Inner.Text = "Торн\r\nTaleron";
                 TestKit.Eq(F(f, "ignoreList"), "Торн\r\nTaleron",
@@ -4834,8 +4882,12 @@ namespace PoeChatMacro
                 snd.StartCycle(new SenderCursor(0, 1, 1));
                 snd.RunOnePass();
                 WriterView w = snd.Now();
-                TestKit.Ok(w.LastTypedAt > w.LastFailedAt,
-                    "the line that went out is the newer of the two");
+                // Both stamps come from one clock (ISenderHost.Now -> DateTime.UtcNow) and two
+                // passes can fall inside a single tick, so a tie is expected and is NOT a fault:
+                // the product's own test (Shell.cs, LastFailedAt > LastTypedAt) reads equal
+                // stamps as "no fault", which is the harmless side. Assert what the rail needs.
+                TestKit.Ok(w.LastTypedAt >= w.LastFailedAt,
+                    "the line that went out is not older than the failure");
                 snd.StopJob();
                 SetF(f, "running", false);
                 Call(f, "RailChanged");
@@ -5133,6 +5185,324 @@ namespace PoeChatMacro
                 "and a placeholder cannot disagree with itself");
             TestKit.Eq(MainForm.PriceWarning("Sekhemas 4 floor", 4.0), "",
                 "no price in the advert, nothing to compare");
+        }
+
+        // ===============================================================
+        // The automatic party handover (handover design v5, sections 7, 9 and 11: W6 and W7). The flow
+        // itself is driven end to end in tests\E2EHandoverScenarios.cs, through the real window; what is
+        // here is what a scenario cannot see - the zero values, the predicate every cancel path hangs on,
+        // and the readiness list the owner reads.
+        // ===============================================================
+
+        // An old profile has none of these fields, and the serializer does not run field initialisers - so
+        // what an old file reads as IS the off state. Said out loud here, because the whole feature clicks
+        // and leaves parties: a zero value that read as "on" would hand somebody's party away unasked.
+        private static void AnOldProfileHandsNothingOver()
+        {
+            TestKit.Suite("The handover: an old profile hands nothing over");
+
+            string old = "{\"ActivePreset\":0,\"DarkTheme\":true,\"MaxTrade\":10,"
+                + "\"Message\":\"old profile\",\"Steps\":\"{cmd} {t}|1000\"}";
+            Settings loaded;
+            using (var ms = new MemoryStream(new System.Text.UTF8Encoding(false).GetBytes(old)))
+                loaded = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(ms);
+
+            TestKit.Eq(loaded.AutoHandover, false, "the automatic handover is off before he asks for it");
+            TestKit.Eq(loaded.PromoteOn, false, "and so is the master switch it needs");
+            TestKit.Eq(loaded.RunnerChar, null, "no runner character was ever written");
+            TestKit.Eq(loaded.HandoverSay, null, "nor a party line");
+            TestKit.Eq(loaded.AutoNextRound, false, "no next round");
+            TestKit.Eq(loaded.NextRoundMinutes, 0, "and no minutes for one");
+
+            loaded.NormaliseInvite();
+
+            TestKit.Eq(loaded.AutoHandover, false, "normalising does not switch it on");
+            TestKit.Eq(loaded.RunnerChar, "", "the character normalises to empty");
+            TestKit.Eq(loaded.HandoverSay, MainForm.HandoverSayDefault,
+                "and the missing line becomes the built-in one, so the box shows what would be typed (K#12)");
+            TestKit.Eq(loaded.AutoNextRound, false, "the next round stays off");
+
+            // "" is his OWN answer - say nothing - and must survive untouched. Only null is "never written".
+            Settings quiet = new Settings();
+            quiet.HandoverSay = "";
+            quiet.NormaliseInvite();
+            TestKit.Eq(quiet.HandoverSay, "", "an empty line he typed himself means 'say nothing' and is kept");
+
+            // A fresh install is in the same place, and the settings core refuses it for a named reason.
+            Settings fresh = new Settings();
+            fresh.NormaliseInvite();
+            TestKit.Eq(fresh.AutoHandover, false, "a fresh install is off too");
+            HandoverSettings none = new HandoverSettings();
+            TestKit.Ok(HandoverSettings.Ready(none).Length > 0,
+                "and with nothing filled in the handover is not ready: " + HandoverSettings.Ready(none));
+        }
+
+        // The bug this is here for, in one sentence: Ended(Done) clears the committed flag BEFORE the
+        // next-round countdown starts, so every cancel path keyed on "committed" is dead while it ticks -
+        // handover done, four minutes counting, the owner presses F8, and four minutes later a round opens
+        // with the sender relaunched and adverts typing. So the rule is: the cancel sites read the RUN.
+        private static void EveryCancelIsKeyedOnTheRunItself()
+        {
+            TestKit.Suite("The handover: every cancel is keyed on the run, not on the commit");
+
+            string src = TestKit.FormSource();
+            if (src == null)
+            {
+                TestKit.Skip("the cancel predicate", "no source tree beside the tests");
+                return;
+            }
+            string code = CodeOnly(src);
+
+            // The scanner can see real code and not prose: without this a broken sweep passes by seeing
+            // nothing at all.
+            TestKit.Ok(code.IndexOf("private void CancelHandover(string why, bool withdraw)") >= 0,
+                "the scanner still sees real code");
+
+            // What the two predicates ARE. HandoverRunning must not read the committed flag, or it is the
+            // committed flag under another name.
+            string running = CodeOnly(Body(src, "internal bool HandoverRunning(") ?? "");
+            TestKit.Ok(running.IndexOf("handoverRun") >= 0 && running.IndexOf("Finished") >= 0,
+                "HandoverRunning asks the run itself: a run exists and has not finished");
+            TestKit.Eq(LinesUsing(running, "handoverCommitted").Count, 0,
+                "and never the committed flag, which Ended clears before the countdown starts");
+            string active = CodeOnly(Body(src, "internal bool HandoverActive(") ?? "");
+            TestKit.Ok(active.IndexOf("handoverCommitted") >= 0,
+                "HandoverActive is the committed window and says so");
+
+            // Every call of CancelHandover is guarded by HandoverRunning() on its own line - except the one
+            // overload calling the other, where a guard would be asked twice. CodeOnly blanks string
+            // literals, so "CancelHandover(" is all that is left of a call and the sweep reads it as that.
+            List<string> calls = LinesUsing(code, "CancelHandover");
+            int guardless = 0;
+            string bad = "";
+            for (int i = 0; i < calls.Count; i++)
+            {
+                string line = calls[i].Trim();
+                if (line.IndexOf("private void CancelHandover(") >= 0) continue;   // the two declarations
+                if (line == "CancelHandover(why, false);") continue;               // one overload, the other
+                if (line.IndexOf("HandoverRunning()") >= 0) continue;
+                guardless++;
+                bad += "\n      " + line;
+            }
+            TestKit.Eq(guardless, 0, "every cancel site asks HandoverRunning() first" + bad);
+            TestKit.Ok(calls.Count >= 7,
+                "and there are as many of them as there are owner actions: " + calls.Count);
+
+            // The one site that is an if/else chain rather than a plain handler. Both halves are pinned:
+            // keyed on HandoverActive() it is dead in the countdown (B-2), and without the watching test
+            // F8 over a merely watching run would cancel the watch instead of stopping the spam. Read off
+            // the RAW source, because the arm names its reason in a string.
+            string hot = Body(src, "protected override void WndProc(") ?? "";
+            int arm = hot.IndexOf("else if (HandoverRunning() && !HandoverOnlyWatching()) CancelHandover(\"F8\")");
+            int manual = hot.IndexOf("if (chkManual.Checked) ManualCycle()");
+            int stop = hot.IndexOf("else if (running) { runOn = false; StopMacro(); }");
+            TestKit.Ok(arm >= 0, "F8 has an arm of its own for a handover that has committed something");
+            TestKit.Ok(manual >= 0 && manual < arm, "after the Manual branch");
+            TestKit.Ok(stop > arm, "and BEFORE today's stop, which it must not fall through to");
+            TestKit.Eq(CodeOnly(hot).IndexOf("HandoverActive()"), -1,
+                "and it does not ask the committed flag, which is dead during the countdown");
+
+            // The watch's own death: an OWNER stop clears runOn, and that - not the call being made - is
+            // what ends a watch. The engine's own stop at the fifth invite leaves runOn alone, which is the
+            // very moment the party is full and the watch matters most.
+            string stopMacro = CodeOnly(Body(src, "private void StopMacro(string reason)") ?? "");
+            TestKit.Ok(stopMacro.IndexOf("!runOn && HandoverRunning() && HandoverOnlyWatching()") >= 0,
+                "StopMacro ends a WATCH only when the owner's run has been taken away");
+
+            // And the committed window is opened before the stop it causes, or the commit would cancel the
+            // very run that asked for it through the line above.
+            string commit = CodeOnly(Body(src, "private void HandoverCommit(object token)") ?? "");
+            int flag = commit.IndexOf("handoverCommitted = true");
+            int visible = commit.IndexOf("StopMacro(");
+            TestKit.Ok(flag >= 0 && visible > flag,
+                "the commit marks itself committed before it stops the spam");
+        }
+
+        // Stop is the button that cancels the countdown, so it has to be pressable while one ticks - and
+        // Ended(Done) has already left the committed window by then. Start's own look stays on `running`.
+        private static void StopStaysPressableWhileAHandoverRuns()
+        {
+            TestKit.Suite("The handover: Stop stays pressable while a run is going");
+
+            string src = TestKit.FormSource();
+            if (src == null)
+            {
+                TestKit.Skip("Stop's predicate", "no source tree beside the tests");
+                return;
+            }
+            string sync = CodeOnly(Body(src, "private void SyncRunButtons(") ?? "");
+            TestKit.Ok(sync.Length > 0, "SyncRunButtons is there to read");
+            TestKit.Ok(sync.IndexOf("HandoverRunning()") >= 0,
+                "Stop is enabled while a handover runs, the countdown included");
+            TestKit.Ok(sync.IndexOf("bool on = running;") >= 0,
+                "and Start's look is left on `running` alone - a handover does not light the lever");
+            TestKit.Ok(sync.IndexOf("if (!btnStart.Enabled) btnStart.Enabled = true;") >= 0,
+                "the unconditional re-enable stays, or the collapse test flips");
+
+            // No new call site: the collapse path must still never reach it (CollapseNeverEnablesStart).
+            TestKit.Eq(LinesUsing(CodeOnly(src), "SyncRunButtons").Count, 3,
+                "SyncRunButtons still has exactly its declaration and its two call sites");
+        }
+
+        // Three words of its own, and not a reuse of "Работает": the channel band below the word lights off
+        // Running/WaitingForGame, and none of the three is the advert cycle going round.
+        private static void TheRailHasItsOwnHandoverWords()
+        {
+            TestKit.Suite("The handover: the rail has words of its own");
+
+            RailModel m = new RailModel();
+            m.Run = RailRun.Handover;
+            TestKit.Ok(m.IsLive, "a handover is live - it is typing, clicking and leaving the party now");
+            m.Run = RailRun.NextRound;
+            TestKit.Ok(!m.IsLive, "a countdown is not: nothing is being typed");
+            m.Run = RailRun.Answering;
+            TestKit.Ok(!m.IsLive, "and neither is a sender answering with the spam stopped");
+
+            string bands = Src("Bands.cs");
+            if (bands == null)
+            {
+                TestKit.Skip("the channel band", "no source tree beside the tests");
+                return;
+            }
+            string sweep = CodeOnly(Body(bands, "private void PaintSweep(") ?? "");
+            TestKit.Ok(sweep.IndexOf("RailRun.Handover") < 0 && sweep.IndexOf("RailRun.NextRound") < 0,
+                "the channel sweep knows nothing of the three: it lights off Running and WaitingForGame alone");
+
+            string shell = Src("Shell.cs");
+            if (shell == null) return;
+            string rail = CodeOnly(Body(shell, "private RailModel ReadRail(") ?? "");
+            int handover = rail.IndexOf("RailRun.Handover");
+            int full = rail.IndexOf("RailRun.PartyFull");
+            TestKit.Ok(handover >= 0 && full > handover,
+                "and the handover is asked BEFORE the full party: during a commit the party IS full, and "
+                + "the full-party word would hide the thing that is happening");
+        }
+
+        // The readiness table of 7.1, in the owner's own words: the FIRST thing missing, never a bare "no".
+        private static void AHandoverSaysWhatIsMissing()
+        {
+            TestKit.Suite("The handover: it says what is missing");
+
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+
+                // Nothing filled in: the master switch is the first thing it asks for.
+                SetF(f, "promoteOn", false);
+                HandoverSettings s = (HandoverSettings)Call(f, "HandoverSettingsNow");
+                string why = (string)Call(f, "HandoverReady", s);
+                TestKit.Ok(why.IndexOf("передача пати выключена") >= 0,
+                    "with the master switch clear it says so first, got \"" + why + "\"");
+
+                SetF(f, "promoteOn", true);
+                SetF(f, "runnerNick", "");
+                s = (HandoverSettings)Call(f, "HandoverSettingsNow");
+                why = (string)Call(f, "HandoverReady", s);
+                TestKit.Ok(why.IndexOf("аккаунт") >= 0, "then the account, got \"" + why + "\"");
+
+                SetF(f, "runnerNick", "RunnerAcc#4711");
+                SetF(f, "runnerChar", "");
+                s = (HandoverSettings)Call(f, "HandoverSettingsNow");
+                why = (string)Call(f, "HandoverReady", s);
+                TestKit.Ok(why.IndexOf("ник") >= 0, "then the character, got \"" + why + "\"");
+
+                // Slots: four buyers + the runner + the owner is the game's six, so five slots leaves the
+                // runner no seat. His own live journal ran with five.
+                SetF(f, "runnerChar", "RunnerOne");
+                SetF(f, "inviteSlots", 5);
+                s = (HandoverSettings)Call(f, "HandoverSettingsNow");
+                why = (string)Call(f, "HandoverReady", s);
+                TestKit.Ok(why.IndexOf("больше четырёх") >= 0,
+                    "five slots leave the runner no seat, and it says which, got \"" + why + "\"");
+
+                // The say line: a party line or nothing. "%/exit" would be a COMMAND typed into the party
+                // channel, which is why it is refused as hard as a line with no marker at all.
+                SetF(f, "inviteSlots", 4);
+                SetF(f, "handoverSay", "платим бегуну");
+                s = (HandoverSettings)Call(f, "HandoverSettingsNow");
+                why = (string)Call(f, "HandoverReady", s);
+                TestKit.Ok(why.IndexOf("строка в пати") >= 0,
+                    "a line with no % is not a party line, got \"" + why + "\"");
+                SetF(f, "handoverSay", "%/exit");
+                s = (HandoverSettings)Call(f, "HandoverSettingsNow");
+                why = (string)Call(f, "HandoverReady", s);
+                TestKit.Ok(why.IndexOf("строка в пати") >= 0,
+                    "and neither is a command behind the marker, got \"" + why + "\"");
+
+                // "" is "say nothing", which IS ready, and the settings are then whole: what is left is the
+                // eyes, the log and this window's own place, which a suite window has none of.
+                SetF(f, "handoverSay", "");
+                s = (HandoverSettings)Call(f, "HandoverSettingsNow");
+                TestKit.Eq(HandoverSettings.Ready(s), "",
+                    "an empty line means 'say nothing' and the settings are ready");
+                TestKit.Eq(HandoverSettings.SayLine("", "RunnerOne"), "",
+                    "and the step is skipped rather than typed");
+
+                // {runner} is expanded where the owner put it, and the line is flattened to one.
+                TestKit.Eq(HandoverSettings.SayLine("%платит\r\n  {runner}", "RunnerOne"), "%платит RunnerOne",
+                    "the party line is one line, with the runner's name in it");
+
+                // Nothing armed: the box is clear, so the strip shows Off and nothing watches.
+                SetF(f, "autoHandover", false);
+                HandoverView v = (HandoverView)Call(f, "HandoverNow");
+                TestKit.Eq(v.Step, HandoverStep.Off, "with the box clear the strip's item is hidden");
+                Call(f, "ArmHandover", "test", false);
+                TestKit.Eq(Call(f, "HandoverRunning"), false, "and nothing arms");
+
+                // The box on but no round running: it says that, and still nothing watches. A handover
+                // holds a round; with none there is nothing to hold.
+                SetF(f, "autoHandover", true);
+                SetF(f, "runOn", false);
+                Call(f, "ArmHandover", "test", false);
+                TestKit.Eq(Call(f, "HandoverRunning"), false, "with no round of his, nothing arms either");
+                v = (HandoverView)Call(f, "HandoverNow");
+                TestKit.Eq(v.Step, HandoverStep.NotReady, "and the strip says it is not ready");
+                TestKit.Ok(v.NotReady.IndexOf("Start") >= 0,
+                    "naming what to do about it, got \"" + v.NotReady + "\"");
+            }
+            finally { if (f != null) f.Dispose(); }
+        }
+
+        // W6: the button is the same controller, started by hand. The by-hand worker that walked the rows
+        // and clicked by position is gone, and nothing may bring it back - it confirmed nothing by reading.
+        private static void TheHandoverButtonDoesTheWholeThing()
+        {
+            TestKit.Suite("The handover: the button does the whole thing");
+
+            string src = TestKit.FormSource();
+            if (src == null)
+            {
+                TestKit.Skip("the button", "no source tree beside the tests");
+                return;
+            }
+            string code = CodeOnly(src);
+            TestKit.Eq(code.IndexOf("HandOverWorker"), -1,
+                "the by-hand worker is gone: nothing walks the rows and clicks by position any more");
+
+            string hand = CodeOnly(Body(src, "private void HandOver(") ?? "");
+            TestKit.Ok(hand.IndexOf("ArmHandover(") >= 0, "the button arms the one controller");
+            TestKit.Ok(hand.IndexOf("HandoverRunning()") >= 0,
+                "and refuses while an automatic run owns the party - the countdown included");
+            TestKit.Ok(hand.IndexOf("promoteOn") >= 0, "the master switch is still its first question");
+
+            // The press still goes through AfterSwitchToGame, so it waits for the game instead of reading
+            // whatever is in front (ScreenButtonsWaitForTheGame drives that half). Read off the RAW source:
+            // CodeOnly blanks the caption, which is half of what this pins.
+            TestKit.Ok(src.IndexOf("AfterSwitchToGame(\"\u043f\u0435\u0440\u0435\u0434\u0430\u0447\u0430 \u043b\u0438\u0434\u0435\u0440\u0441\u0442\u0432\u0430\", HandOver)") >= 0,
+                "and the button still waits for the game to come forward");
+
+            // A form the suites build has no run and no busy flag - said here because
+            // ScreenButtonsWaitForTheGame reads promoteBusy by name and would pass on a field that no
+            // longer means anything.
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+                TestKit.Eq(F(f, "promoteBusy"), false, "a fresh window is not handing anything over");
+                TestKit.Eq(Call(f, "HandoverRunning"), false, "and has no run");
+            }
+            finally { if (f != null) f.Dispose(); }
         }
 
     }

@@ -396,7 +396,14 @@ namespace PoeChatMacro
 
             string stopKey = KeyLabel(StopKey());
             if (btnStop.Hint != stopKey) { btnStop.Hint = stopKey; btnStop.Invalidate(); }
-            if (btnStop.Enabled != on) btnStop.Enabled = on;
+            // Stop takes a predicate of its own (design v5, 7.7): there is more to stop than a running cycle
+            // now - a sender holding with lines it may still type, and a handover, the countdown to the next
+            // round INCLUDED. Keyed on HandoverRunning() and not on HandoverActive(), or the button would go
+            // grey the moment Ended(Done) fired, while the countdown he is meant to be able to stop ticks on.
+            // Start's own look is left on `running` alone, and this method gains no new call site: the
+            // collapse path never calls it, which is what keeps CollapseNeverEnablesStart green.
+            bool stoppable = on || WriterNow().Stoppable || HandoverRunning();
+            if (btnStop.Enabled != stoppable) btnStop.Enabled = stoppable;
         }
 
         // The keys RebindHotkeys registers, with its own defaults.
@@ -454,6 +461,9 @@ namespace PoeChatMacro
             // One reading of the sender, taken once: a snapshot with no side effects (5.11), so the three
             // things the rail asks it can never disagree with each other.
             WriterView writer = WriterNow();
+            // One reading of the handover, for the same reason: the word and the mm:ss beside it must come
+            // from one view, or the rail can say "следующий набор" with no number under it.
+            HandoverView handoverView = HandoverNow();
             m.StartKey = KeyLabel(StartKey());
             m.StopKey = KeyLabel(StopKey());
             m.ChStart = numTradeStart != null ? numTradeStart.Value : 1;
@@ -527,6 +537,28 @@ namespace PoeChatMacro
                 m.FaultText = fault;
                 m.Word = fault;
             }
+            // The handover (design v5, 7.7). It goes above "Пати полная" because during a commit the party
+            // IS full and `running` is false - the handover took the run away itself - so the full-party word
+            // would hide the thing that is actually happening.
+            else if (HandoverActive())
+            {
+                m.Run = RailRun.Handover;
+                m.Word = "Передаёт пати";
+            }
+            else if (handoverView.Step == HandoverStep.NextRoundWaiting && handoverView.NextRoundIn >= 0)
+            {
+                m.Run = RailRun.NextRound;
+                m.Word = "Следующий набор";
+                m.ClockWord = "через";
+                m.ClockDigits = RailClock(handoverView.NextRoundIn);
+            }
+            // The spam is stopped and the sender still has lines it may type: an answer or an /invite behind
+            // the owner's own box. "Отвечает", and not a live pixel - nothing is going round.
+            else if (writer.Stoppable)
+            {
+                m.Run = RailRun.Answering;
+                m.Word = "Отвечает";
+            }
             else if (partyFull)
             {
                 m.Run = RailRun.PartyFull;
@@ -543,6 +575,16 @@ namespace PoeChatMacro
                 m.Word = "Ожидание";
             }
             return m;
+        }
+
+        // m:ss, for the countdown to the next round. Whole seconds in, so what the rail paints and what the
+        // overlay's strip says are the same number (HandoverView.NextRoundIn).
+        private static string RailClock(int seconds)
+        {
+            if (seconds < 0) seconds = 0;
+            int m = seconds / 60, s = seconds % 60;
+            return m.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":"
+                + s.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // A Start or Stop key that RebindHotkeys could not register, in RebindHotkeys' own words - the one

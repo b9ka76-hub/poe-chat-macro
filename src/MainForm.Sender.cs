@@ -116,13 +116,23 @@ namespace PoeChatMacro
             return ok;
         }
 
+        /// <summary>Test seam, null in the shipped program: what "the game is in front" answers. The offline
+        /// suites run on a window station that has NO foreground window at all - the quiet runner measures
+        /// exactly that and reports it ("foreground window there 0x0") - so no title can make either window
+        /// test true there. The handover types only lines with no job behind them, every one of which is
+        /// refused unless the strict test passes, so without this seam its round cannot be driven end to
+        /// end at all. Read by both window tests and by nothing else.</summary>
+        private volatile Func<bool> gameProbe;
+
         // 5.10, as far as this commit can honestly go: identity by window handle is W5, and until the
         // program has learnt the game's window the title is all it has. So the STRICT test is the loose one
         // with the owner's "only while the game is in front" box taken out of it - a line with no job
         // behind it (the phone's answer after Stop, an overlay line) is never typed into whatever happens
         // to have the keyboard, box or no box, and with no title to recognise the game by it waits.
-        private static bool StrictlyTheGame(RunCfg c)
+        private bool StrictlyTheGame(RunCfg c)
         {
+            Func<bool> probe = gameProbe;
+            if (probe != null) return probe();
             if (c.WindowTitle.Length == 0) return false;
             return PoeInput.ActiveWindowTitle().IndexOf(c.WindowTitle, StringComparison.OrdinalIgnoreCase) >= 0;
         }

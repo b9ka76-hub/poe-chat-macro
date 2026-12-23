@@ -426,6 +426,10 @@ namespace PoeChatMacro
     //   gateway <what>                 the paid gateway, answered on 127.0.0.1: its own forms and its own
     //                                  reasons are documented in tests\E2EGatewayScenarios.cs, which no
     //                                  other area needs
+    //   handover <what> ...            the automatic handover's own steps - the scripted reader it reads
+    //                                  with, the rows and notices it answers, and what is true of it now
+    //                                  (tests\E2EHandoverScenarios.cs lists the sub-words)
+    //   handover-wait <what> within <ms>   waits for the handover to reach a step (same file)
     //   tab <field> <n>                click item n of the selector in that field (E2ESenderScenarios.cs)
     //   click <caption>                click the one visible, enabled control with that caption
     //   hotkey start|stop|macro <n>    post WM_HOTKEY to the window, as Windows would
@@ -450,12 +454,12 @@ namespace PoeChatMacro
         private static readonly Regex Limit = new Regex(@"\s+(within|for)\s+(\d+)\s*$");
         private static readonly string[] Timed = {
             "typed", "next", "settle", "quiet", "stopped", "inflight", "queued", "journal", "status",
-            "grabbed", "tg", "says", "grabs", "bot" };
+            "grabbed", "tg", "says", "grabs", "bot", "handover-wait" };
         private static readonly string[] Untimed = {
             "log", "press", "hold", "release", "mark", "game-in-front", "count", "last", "nojournal",
             "field", "check", "frame", "panel", "seen", "phone", "tab", "press-text",
             "frame-read", "set", "click", "aged", "logsplit", "replace", "refuse", "gateway",
-            "hotkey", "clipboard", "rail-tab", "rail-click" };
+            "hotkey", "clipboard", "rail-tab", "rail-click", "handover" };
 
         public bool Expects
         {
@@ -792,6 +796,8 @@ namespace PoeChatMacro
                 case "gateway":
                     return E2EGatewayScenarios.GatewayStep(h, st.Arg, out detail);
                 // The sender area's own steps, bodies in tests\E2ESenderScenarios.cs.
+                case "handover": detail = E2EHandoverSteps.Act(h, st.Arg); return detail.Length == 0;
+                case "handover-wait": return E2EHandoverSteps.Wait(h, st.Arg, st.Ms, out detail);
                 case "rail-tab": detail = E2ESenderSteps.Tab(h, st.Arg); return detail.Length == 0;
                 case "rail-click": detail = E2ESenderSteps.Click(h, st.Arg); return detail.Length == 0;
                 case "hotkey": detail = E2ESenderSteps.Hotkey(h, st.Arg); return detail.Length == 0;

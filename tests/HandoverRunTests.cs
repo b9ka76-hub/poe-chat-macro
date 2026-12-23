@@ -71,7 +71,11 @@ namespace PoeChatMacro
             s.Notices.Add(N(NoticeKind.BecameLeader, Runner));      // the game answers the promote
 
             Until(s, delegate { return Said(s, "say:%"); }, 400);
-            s.W.Heard.Add(PartyLine("Owner1", s.Say));             // the echo of the party line
+            // The echo of the party line, as ChatLog really hands one over: the leading "%" is the channel
+            // prefix we TYPE, and the reader consumes it as the channel ("%Name: text" -> Party / "text").
+            // Fed whole, this step was green on a line the game can never write, and the e2e round that goes
+            // through the real reader stopped at NotAnnounced.
+            s.W.Heard.Add(PartyLine("Owner1", EchoOf(s.Say)));
 
             Until(s, delegate { return Said(s, "say:/leave"); }, 400);
             Tick(s, 2);                                             // the leave is typed, then confirmed
@@ -142,7 +146,7 @@ namespace PoeChatMacro
             s = AfterTheClick(Cfg());
             s.Notices.Add(N(NoticeKind.BecameLeader, Runner));
             Until(s, delegate { return Said(s, "say:%"); }, 400);
-            s.W.Heard.Add(PartyLine("Owner1", s.Say));
+            s.W.Heard.Add(PartyLine("Owner1", EchoOf(s.Say)));
             Until(s, delegate { return Said(s, "say:/leave"); }, 400);
             Drive(s, 400);
             TestKit.Eq(s.W.End.Why, HandoverWhy.DidNotLeave, "выход не подтверждён - DidNotLeave");
@@ -1140,7 +1144,7 @@ namespace PoeChatMacro
             Scene s = AfterTheClick(cfg);
             s.Notices.Add(N(NoticeKind.BecameLeader, Runner));
             Until(s, delegate { return Said(s, "say:%"); }, 400);
-            s.W.Heard.Add(PartyLine("Owner1", s.Say));
+            s.W.Heard.Add(PartyLine("Owner1", EchoOf(s.Say)));
             Until(s, delegate { return Said(s, "say:/leave"); }, 400);
             Tick(s, 1);
             s.Notices.Add(N(NoticeKind.YouLeft, ""));
@@ -1331,6 +1335,12 @@ namespace PoeChatMacro
             f.Tag = "";
             f.Text = text;
             return f;
+        }
+
+        // A typed party line as the log echoes it back: without the channel marker.
+        private static string EchoOf(string said)
+        {
+            return said != null && said.Length > 0 && said[0] == '%' ? said.Substring(1) : said;
         }
 
         private static FeedParse PartyLine(string name, string text)

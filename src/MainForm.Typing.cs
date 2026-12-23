@@ -591,9 +591,18 @@ namespace PoeChatMacro
         // being typed (e2e 5c), and it is gone with the second thread.
         private void LaunchWorker(bool once)
         {
+            LaunchWorker(once, false);
+        }
+
+        // auto = the handover's next round (design v5, 5.3 and 7.5): the same call, with the one difference
+        // that makes "a stop means stop" true - an auto start is REFUSED while the panic key has silenced
+        // the typing, where the owner's own start clears it. One senderLock section inside the core, so a
+        // panic cannot be raced across a UI check.
+        private void LaunchWorker(bool once, bool auto)
+        {
             StashClipboard();          // borrowed for the whole run, given back on stop
             SenderCursor at = new SenderCursor(stepIndex, tradeNum, counter);
-            bool ok = once ? Sender.StartLap(at) : Sender.StartCycle(at);
+            bool ok = once ? Sender.StartLap(at) : (auto ? Sender.StartCycle(at, true) : Sender.StartCycle(at));
             MirrorRun();
             if (!ok)
             {
@@ -604,8 +613,15 @@ namespace PoeChatMacro
             btnStop.Enabled = true;
         }
 
-        private void StartMacro()
+        // The whole round-opening path, for the owner's Start and for the handover's next round alike -
+        // ONE path, so what his Start does and what the timer does can never drift apart. The overload
+        // below it is the owner's.
+        private void StartMacro(bool auto)
         {
+            // Every owner start cancels a handover first, while HandoverRunning() - the countdown
+            // included (7.4), so a late Ended(Done) of the old run cannot close the round he just opened
+            // (V8). The next round is not an owner start and must NOT cancel the run that asked for it.
+            if (!auto && HandoverRunning()) CancelHandover("owner start");
             if (!InitRun()) return;
             stepIndex = 0;
             tradeNum = numTradeStart.Value;
@@ -645,8 +661,33 @@ namespace PoeChatMacro
             // this round's.
             RefreshInvitePanes();
 
-            LaunchWorker(false);
+            LaunchWorker(false, auto);
+            if (auto && !running)
+            {
+                // The core refused the AUTO start: the panic key has silenced the typing, or a macro of his
+                // own is running (V2, D1). Nothing is opened and the refusal is said, not swallowed (F#12).
+                // The owner's own start keeps the path it always had.
+                roundOpen = false;
+                runOn = false;
+                RestoreClipboard();
+                string refused = RefusedWhy();
+                J(Journal.Party, "next round refused by the sender: " + refused);
+                UpdateStatus("Следующий набор не запустился: " + refused);
+                return;
+            }
             UpdateStatus("Работает");
+            ArmHandover(auto ? "next round" : "start", false);
+        }
+
+        private string RefusedWhy()
+        {
+            WriterView w = WriterNow();
+            return w.Suspended ? (string.IsNullOrEmpty(w.SuspendedWhy) ? "panic" : w.SuspendedWhy) : "busy";
+        }
+
+        private void StartMacro()
+        {
+            StartMacro(false);
         }
 
         private void StopMacro()
@@ -667,6 +708,10 @@ namespace PoeChatMacro
         // to be typed by the new round, which is the bug that note hid.
         private void StopAll()
         {
+            // A stop means stop, the countdown to the next round included: keyed on HandoverRunning(), which
+            // is the one predicate that is still true after Ended(Done) (7.4, B-2). FIRST in the handler,
+            // before anything else of it, so the run's lines are withdrawn before the queue is touched.
+            if (HandoverRunning()) CancelHandover("stop");
             // Only the button closes the round. StopMacro alone must not:
             // the cycle stops by itself at the fifth invite, and that is the
             // moment the party is still filling and most needs watching.
@@ -699,6 +744,12 @@ namespace PoeChatMacro
             if (btnStart != null) btnStart.Enabled = true;
             if (btnStop != null) btnStop.Enabled = false;
             UpdateStatus(string.IsNullOrEmpty(reason) ? "Stopped." : reason);
+            // An OWNER stop ends a watch: the mark is `runOn` already cleared, not this call being made.
+            // The engine's own stop at the fifth invite leaves runOn alone - and that is the very moment
+            // the party is full and the watch matters most - so it must NOT reach here. A run that has
+            // committed anything is not touched either: Stop/F9 (StopAll) and F8 cancel those unconditionally,
+            // and the commit itself calls this method to stop the spam it has just taken over.
+            if (!runOn && HandoverRunning() && HandoverOnlyWatching()) CancelHandover("owner stop");
         }
 
         // One hotkey press = one full cycle (join channel + post), then advance.
@@ -715,6 +766,8 @@ namespace PoeChatMacro
         private void ManualCycle()
         {
             if (running || (worker != null && worker.IsAlive)) return;
+            // A lap is an owner start too: it cancels a handover first, the countdown included (7.4).
+            if (HandoverRunning()) CancelHandover("manual lap");
             if (!InitRun()) return;
             stepIndex = 0;
             LaunchWorker(true);

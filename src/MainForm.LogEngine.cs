@@ -338,6 +338,9 @@ namespace PoeChatMacro
         // hears. Parse is still asked, but only to notice when the two differ.
         internal void HearLine(string raw, DateTime now)
         {
+            // A live handover hears every line the watcher does: the game's own replies to its /invite and
+            // the echo of its party line are in Client.txt and nowhere else (7.3). It only files them.
+            HandoverHears(raw);
             ChatLine heard = ChatLog.Parse(raw);
             ChatLine parsed = ChatLog.Trusted(raw);
             if (heard.Kind != ChatKind.None && parsed.Kind != heard.Kind)
@@ -1067,6 +1070,10 @@ namespace PoeChatMacro
             // a CHANGED count - a line every two seconds would bury the rest.
             bool same = count == screenSeen;
             screenSeen = count;
+            // K#9: a handover he cancelled may only arm again after a fill this program WATCHED. This is the
+            // reading that says the party is short again - without it a Start over a party that is still
+            // full would re-arm and hand over at once, which is not what cancelling meant.
+            if (!handoverRearmOk && count < inviteSlots) handoverRearmOk = true;
 
             List<InviteAction> acts;
             int arrived;
