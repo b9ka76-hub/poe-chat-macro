@@ -498,12 +498,11 @@ namespace PoeChatMacro
             if (sink != null) sink(text);
             else SendChatLine(text, c);
             sentTotal++;
-            // Only while the run is still wanted. A line already in flight is allowed to finish
-            // after a stop (e2e 5a), but its echo used to be marshalled to the UI thread AFTER
-            // StopMacro had written WHY the round stopped - and overwrote it, so the owner was
-            // left looking at the advert and never learned the party was full. Nothing writes the
-            // status again, so the reason was lost for good, not merely late.
-            if (running) Post(text);
+            // PostEcho, not Post: the line is shown only while nothing more important stands in the
+            // status. A line already in flight is allowed to finish after a stop (e2e 5a), and its
+            // echo may be marshalled while the run is still wanted and land after StopMacro has
+            // written WHY the round stopped - so a `running` check here decides nothing.
+            PostEcho(text);
         }
 
         // Called from the watcher thread (Task 6). It only enqueues: the
@@ -851,6 +850,10 @@ namespace PoeChatMacro
             // committed anything is not touched either: Stop/F9 (StopAll) and F8 cancel those unconditionally,
             // and the commit itself calls this method to stop the spam it has just taken over.
             if (!runOn && HandoverRunning() && HandoverOnlyWatching()) CancelHandover("owner stop");
+            // LAST, so it pins whatever this stop finally concluded with (CancelHandover above can
+            // have its own say). From here a line echo cannot overwrite it; the next Start, or any
+            // other message the owner asked for, clears the pin by writing through UpdateStatus.
+            statusPinned = true;
         }
 
         // One hotkey press = one full cycle (join channel + post), then advance.

@@ -906,6 +906,10 @@ namespace PoeChatMacro
         private int sentTotal;
         private readonly bool isAdmin;
         private string pendingStatus = "";
+        // Set once a stop has written WHY the round stopped, cleared by the next message the owner
+        // asked for (a Start, a watcher state, a preset copy - anything that comes through
+        // UpdateStatus with text). While it stands, a line echo cannot displace the reason.
+        private bool statusPinned;
 
         public MainForm()
         {
@@ -2137,7 +2141,13 @@ namespace PoeChatMacro
 
         private void UpdateStatus(string extra)
         {
-            if (extra != null && extra.Length > 0) pendingStatus = extra;
+            if (extra != null && extra.Length > 0)
+            {
+                pendingStatus = extra;
+                // A deliberate message, so it replaces whatever stood there - a stop reason
+                // included - and the pin goes with it. A repaint (extra empty) changes nothing.
+                statusPinned = false;
+            }
             if (lblState == null) return;
 
             // A state, not a sentence, and the fields read the way he says
@@ -2162,6 +2172,26 @@ namespace PoeChatMacro
             try { BeginInvoke(new Action<string>(UpdateStatus), text); }
             catch (ObjectDisposedException) { }
             catch (InvalidOperationException) { }
+        }
+
+        // The status as a LINE ECHO - what the sender just typed - as against Post, which carries a
+        // message the owner is meant to read. An echo must never displace a stop reason: nothing
+        // writes the status again after a stop, so the owner would be left reading an advert and
+        // would never learn his round stopped because the party filled up (E2E 2). Refusing to
+        // SEND the echo cannot do this - by the time the stop lands the echo is already marshalled
+        // and in flight - so the refusal has to be here, where it is applied.
+        private void PostEcho(string text)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action<string>(EchoStatus), text); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void EchoStatus(string text)
+        {
+            if (statusPinned) return;
+            UpdateStatus(text);
         }
 
         // The party is full. Says so in the decision feed, and - if he set it
