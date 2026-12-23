@@ -138,6 +138,10 @@ namespace PoeChatMacro
             "click     Show the overlay over the game chat",
             "field     overlayOn = True",
             "field     overlay.Open = True",
+            // The switch lives in "Оверлей"; the four boxes live in "Лента". Open that section the way
+            // he would - the same step the Settings scenarios use on settingsNav - or the clicks below
+            // land on a panel that is not shown and find nothing.
+            "set       widgetsNav.SelectedIndex = 1",
             "",
             "log       @From Buyer1: wts your mirror?",
             "log       @To Seller1: 1 div and it is yours",
@@ -205,6 +209,8 @@ namespace PoeChatMacro
         {
             "set       shellTabs.SelectedIndex = 3",
             "click     Show the overlay over the game chat",
+            // "All off" / "All on" and the channel are in "Лента", not on the section the page opens on.
+            "set       widgetsNav.SelectedIndex = 1",
             "log       @From Buyer1: wts your mirror?",
             "log       @To Seller1: 1 div and it is yours",
             "log       $Trader1: WTS a shiny invented thing",
@@ -254,6 +260,8 @@ namespace PoeChatMacro
         {
             "set       shellTabs.SelectedIndex = 3",
             "click     Show the overlay over the game chat",
+            // the box he unticks is in "Лента"
+            "set       widgetsNav.SelectedIndex = 1",
             "click     Whispers to me (@From)",
             "field     chkFeedIn.Checked = False",
             "mark",
@@ -277,13 +285,17 @@ namespace PoeChatMacro
         private static readonly string[] RoundTrip =
         {
             "set       shellTabs.SelectedIndex = 3",
+            // the filter and the channel are in "Лента", the glass and the text size in "Окно"
+            "set       widgetsNav.SelectedIndex = 1",
             "click     My own lines, any channel",
             "click     Whispers to me (@From)",
             "set       selFeedChannel.SelectedItem = Global",
+            "set       widgetsNav.SelectedIndex = 2",
             "set       numGlass.Value = 60",
-            "set       numScale.Value = 150",
+            // The free percent is gone (O7): three named steps. Large is the third one, 117 %.
+            "set       segFeedSize.SelectedIndex = 2",
             "field     overlayGlass = 60",
-            "field     overlayScale = 150",
+            "field     overlayScale = 117",
             "",
             "set       shellTabs.SelectedIndex = 2",
             "set       settingsNav.SelectedIndex = 0",
@@ -310,9 +322,9 @@ namespace PoeChatMacro
             "field     chkFeedOthers.Checked = True",
             "field     selFeedChannel.SelectedItem = Global",
             "field     overlayGlass = 60",
-            "field     overlayScale = 150",
+            "field     overlayScale = 117",
             "field     numGlass.Value = 60",
-            "field     numScale.Value = 150",
+            "field     segFeedSize.SelectedIndex = 2",
             "",
             "// the window itself is told, the moment it opens - not only when he turns a spinner.",
             "// (a profile load rebuilt the pages, so the tab is back on Session: open Widgets again,",
@@ -320,7 +332,7 @@ namespace PoeChatMacro
             "set       shellTabs.SelectedIndex = 3",
             "click     Show the overlay over the game chat",
             "field     overlay.Window.Glass = 60",
-            "field     overlay.Window.ContentScale = 150",
+            "field     overlay.Window.ContentScale = 117",
             "quiet                                      for 300",
             "count     * = 0"
         };
@@ -347,7 +359,9 @@ namespace PoeChatMacro
             "field     overlayGlass = 100",
             "field     overlayScale = 100",
             "field     numGlass.Value = 100",
-            "field     numScale.Value = 100"
+            // The scale box is three named steps now, not a percent: an old profile has to come up on the
+            // NORMAL step (Medium = 100 %), which is the same thing the old "numScale.Value = 100" asserted.
+            "field     segFeedSize.SelectedIndex = 1"
         };
 
         // ------------------------------------------------------------------ this area's own step
