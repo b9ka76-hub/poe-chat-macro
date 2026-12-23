@@ -54,6 +54,14 @@ namespace PoeChatMacro
     {
         public const int DefaultCapacity = 500;
 
+        // Global is a fire hose: ~15 lines a minute of strangers shouting, against
+        // a handful of whispers an hour that are actually worth money. Left alone
+        // it fills the whole ring in half an hour and pushes every whisper out of
+        // the overlay. So global has its own ceiling inside the ring: past it the
+        // OLDEST GLOBAL line goes, not the oldest line, and the whispers stay.
+        // A ceiling of 0 or less means "no ceiling".
+        public const int DefaultGlobalCap = 120;
+
         // What an unjudged line carries in Label. Label means nothing until
         // State is Decided, but the enum's zero is Buy: a reader that forgot
         // to look at State would find a buyer in every line.
@@ -62,6 +70,7 @@ namespace PoeChatMacro
         private readonly object _gate = new object();
         private readonly FeedLine[] _ring;
         private readonly Action<Action> _post;
+        private readonly int _globalCap;
         private int _first;         // where the oldest line sits
         private int _count;
         private long _lastId;
@@ -70,10 +79,16 @@ namespace PoeChatMacro
         // post carries a change over to the listeners' thread: a form passes
         // its BeginInvoke. null means "call them right here".
         public ChatFeed(int capacity, Action<Action> post)
+            : this(capacity, DefaultGlobalCap, post)
+        {
+        }
+
+        public ChatFeed(int capacity, int globalCap, Action<Action> post)
         {
             if (capacity < 1)
                 throw new ArgumentOutOfRangeException("capacity", "a feed holds at least one line");
             _ring = new FeedLine[capacity];
+            _globalCap = globalCap;
             _post = post;
         }
 
@@ -122,6 +137,7 @@ namespace PoeChatMacro
                     _ring[_first] = line;
                     _first = Slot(1);
                 }
+                if (channel == FeedChannel.Global) TrimGlobal();
             }
             Raise(line, true);
             return line;
@@ -180,6 +196,34 @@ namespace PoeChatMacro
         private int Slot(int n)
         {
             return (_first + n) % _ring.Length;
+        }
+
+        // The global ceiling, under the lock, right after a global line went in:
+        // at most one line can be over it, so at most one goes. Counting costs a
+        // walk of the ring, and only on a global line - the one channel that is
+        // loud enough to need it.
+        private void TrimGlobal()
+        {
+            if (_globalCap < 1) return;
+            int global = 0;
+            int oldest = -1;
+            for (int n = 0; n < _count; n++)
+            {
+                if (_ring[Slot(n)].Channel != FeedChannel.Global) continue;
+                global++;
+                if (oldest < 0) oldest = n;
+            }
+            if (global <= _globalCap || oldest < 0) return;
+            RemoveAt(oldest);
+        }
+
+        // Takes the n-th oldest line out and closes the gap. The ring keeps its
+        // order, so Snapshot and IndexOf need to know nothing about this.
+        private void RemoveAt(int n)
+        {
+            for (int k = n; k < _count - 1; k++) _ring[Slot(k)] = _ring[Slot(k + 1)];
+            _ring[Slot(_count - 1)] = null;
+            _count--;
         }
 
         // Newest first: a verdict nearly always lands on one of the last few lines.

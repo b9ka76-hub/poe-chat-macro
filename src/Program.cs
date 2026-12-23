@@ -311,6 +311,18 @@ namespace PoeChatMacro
         [DataMember] public int OverlayW;
         [DataMember] public int OverlayH;
 
+        // The Widgets page (overlay brief section 1 point 6). Every field here reads out of a profile that
+        // predates it as "exactly what the overlay does today": the four filters are stored INVERTED, so
+        // false = the line is SHOWN, FeedOthersGlobal false = Trade, and a glass or a scale of 0 means
+        // "never set" - NormaliseInvite puts 100 (solid, normal size) back.
+        [DataMember] public bool FeedHideMine;
+        [DataMember] public bool FeedHideWhispersOut;
+        [DataMember] public bool FeedHideWhispersIn;
+        [DataMember] public bool FeedHideOthers;
+        [DataMember] public bool FeedOthersGlobal;
+        [DataMember] public int OverlayGlass;          // percent, 100 = solid
+        [DataMember] public int OverlayScale;          // percent of the feed's normal text size
+
         // How far he has dragged the overlay's player list from its anchor beside the game's party
         // panel. Zero is the anchor itself, which is also what an old profile deserialises to - and
         // the anchor is the right place to start, so nothing has to repair it.
@@ -349,9 +361,20 @@ namespace PoeChatMacro
                 OverlayW = OverlayChatWindow.DefaultW;
                 OverlayH = OverlayChatWindow.DefaultH;
             }
+            OverlayGlass = Clamp(OverlayGlass, MainForm.GlassMin, MainForm.GlassMax, 80);
+            OverlayScale = Clamp(OverlayScale, MainForm.ScaleMin, MainForm.ScaleMax, 100);
             Words = MigrateWords();
             AnswerRu = null;
             AnswerEn = null;
+        }
+
+        /// <summary>A percent out of a profile: 0 (or anything impossible) is "never set" and becomes
+        /// fallback; everything else is kept inside its range.</summary>
+        public static int Clamp(int value, int min, int max, int fallback)
+        {
+            if (value <= 0) return fallback;
+            if (value < min) return min;
+            return value > max ? max : value;
         }
 
         // The six answers of an older profile, in the old enum's order:

@@ -508,15 +508,20 @@ namespace PoeChatMacro
             Close();
         }
 
-        private static string[] Lines(string text)
+        // The line is handed on AS TYPED, padding and all: Vocabulary.Clean is
+        // what decides whether a space at the edge is meaningful, and it keeps
+        // it only on a short fragment. Trimming here first destroyed that
+        // decision - " ур" came back as "ур" and answered "да, с любого
+        // уровня" to "ты дурак?", and "'s " came back as "'s" and read
+        // "let's" as somebody selling to him. Only blank lines are dropped.
+        internal static string[] Lines(string text)
         {
             List<string> xs = new List<string>();
             if (string.IsNullOrEmpty(text)) return xs.ToArray();
             string[] raw = text.Replace("\r\n", "\n").Split('\n');
             for (int i = 0; i < raw.Length; i++)
             {
-                string t = raw[i].Trim();
-                if (t.Length > 0) xs.Add(t);
+                if (raw[i].Trim().Length > 0) xs.Add(raw[i]);
             }
             return xs.ToArray();
         }

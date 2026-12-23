@@ -665,12 +665,11 @@ namespace PoeChatMacro
                 List<string> lines = TextLines(host.Window);
                 TestKit.Ok(lines.Contains("Question: QUESTION:PRICE gw нужен ответ"),
                     "a question he must answer is drawn as a question line");
-                TestKit.Ok(lines.Contains("Verdict: " + OverlayChatWindow.ButtonsNote),
-                    "with the line that says the buttons are not wired yet");
                 TestKit.Eq(OverlayChatWindow.Buttons.Length, 4,
-                    "four buttons: Reply, Invite, Reply and invite, Skip");
-                TestKit.Eq(OverlayChatWindow.Buttons[0], "Reply", "his own Reply comes first");
-                TestKit.Eq(OverlayChatWindow.Buttons[3], "Skip", "and Skip closes the question");
+                    "four glyphs: [+], [↩], [↩+], [x]");
+                TestKit.Eq(OverlayChatWindow.Buttons[0], "[+]", "позвать comes first (§1 п.3)");
+                TestKit.Eq(OverlayChatWindow.Actions[0], "invite", "and it means an invite");
+                TestKit.Eq(OverlayChatWindow.Actions[3], "skip", "the last one puts the note away");
                 TestKit.Ok(OverlayChatWindow.ButtonsW() > 0, "they take room on the line");
             }
             finally { host.Dispose(); }

@@ -16,8 +16,13 @@
 //                      window with the shield and tears everything down again,
 //   MainForm's wiring  the switch, the settings mirror and the half-second refresh.
 //
-// Nothing here types, clicks or presses a key. The buttons on a question line are DRAWN DISABLED:
-// their actions need the sender another wave is rewriting, and a line under them says so.
+// Nothing here types a key of its own: every line this window causes goes through MainForm's
+// PostChatLine, which is the ONE sender's inbox (§2.5 of the brief) - the sender thread is still
+// the only code that synthesizes input, and the handover's and the collector's own lease is
+// therefore never fought. The buttons on a whisper-to-me line are LIVE since this wave (Ф3):
+// [+] invites by hand, [↩] opens the one field that takes the focus and gives it straight back to
+// the game, [↩+] does both in the proven order (the answer, then the invite), [x] drops the row's
+// own note. What came of a click is written on the row itself ("позван 3/5", "пати полная").
 //
 // There are no child controls on purpose. OverlayForm answers WM_NCHITTEST itself (the body drags,
 // the edges resize), and a child window would take that hit test away from it - so the window paints
@@ -51,6 +56,25 @@ namespace PoeChatMacro
         public OverlayLineKind Kind;
         public string Text;             // Message / Verdict / Question: already wrapped
         public List<StripItem> Items;   // Strip only
+        public long Id;                 // Question: the feed line the buttons act on; 0 = none
+        public string Who;              // Question: the nick the buttons act on
+    }
+
+    /// <summary>What a painted row needs that RowView does not carry: which feed line it is, whose
+    /// it is, and whether it is a whisper TO ME - the only kind of row that gets buttons (§1 п.3).
+    /// </summary>
+    internal struct RowKey
+    {
+        public readonly long Id;
+        public readonly string Who;
+        public readonly bool Mine;      // a whisper to me: buttons belong on it
+
+        public RowKey(long id, string who, bool mine) { Id = id; Who = who ?? ""; Mine = mine; }
+
+        public static RowKey Of(FeedLine line)
+        {
+            return new RowKey(line.Id, line.Name, line.Channel == FeedChannel.WhisperIn);
+        }
     }
 
     internal sealed class OverlayChatWindow : OverlayForm
@@ -71,12 +95,19 @@ namespace PoeChatMacro
         public const int BarW = 8;           // the scrollbar column, always reserved (D9)
         public const int BarInset = 2;
         public const int WheelPx = 3 * Kit.LineH;
-        public const string ButtonsNote = "кнопки заработают в следующем обновлении";
+        public const int ClickH = 24;        // FRONTEND rule 11: the click zone, not the glyph
 
-        // The question line's buttons, in the Telegram card's order with the owner's own Reply first.
-        public static readonly string[] Buttons = { "Reply", "Invite", "Reply and invite", "Skip" };
+        // The glyphs the owner asked for, in his own order (§1 п.3): позвать, ответить, ответить и
+        // позвать - and one more to put the row's note away once he has read it. The caption is the
+        // glyph; the English word is the tooltip G3 asked for, and Actions is what the click means
+        // to the host, which is the only vocabulary OverlayHost.RowAction knows.
+        public static readonly string[] Buttons = { "[+]", "[↩]", "[↩+]", "[x]" };
+        public static readonly string[] Actions = { "invite", "reply", "replyinvite", "skip" };
+        public static readonly string[] Tips = { "Invite", "Reply", "Reply and invite", "Skip" };
 
         private readonly List<RowView> rows = new List<RowView>();
+        private readonly List<RowKey> keys = new List<RowKey>();                   // parallel to rows
+        private readonly Dictionary<long, string> notes = new Dictionary<long, string>();
         private readonly List<OverlayLine> lines = new List<OverlayLine>();        // the feed: scrolls
         private readonly List<OverlayLine> stripLines = new List<OverlayLine>();   // the strip: pinned
         private readonly List<PayBlockLine> noteLines = new List<PayBlockLine>();  // the list's notice
@@ -110,6 +141,10 @@ namespace PoeChatMacro
         // anchored to the game's panel, so a drag moves the OFFSET and never the spacing.
         public Action<int, int> BlockDragged;
         public Action BlockDropped;
+
+        /// <summary>A button on a row was clicked: (the feed line's id, one word of Actions). The
+        /// host does the deed; the window only says which row and which glyph.</summary>
+        public Action<long, string> Clicked;
 
         public OverlayChatWindow()
         {
@@ -149,6 +184,8 @@ namespace PoeChatMacro
         public int StripLineCount { get { return stripLines.Count; } }
 
         public OverlayLine StripLineAt(int i) { return stripLines[i]; }
+
+        protected override void OnScaleChanged() { Relayout(); }
 
         public int StripHeight { get { return (noteLines.Count + stripLines.Count) * Kit.LineH; } }
 
@@ -236,9 +273,35 @@ namespace PoeChatMacro
         // Oldest first, as the feed hands them over.
         public void SetRows(IList<RowView> next)
         {
+            SetRows(next, null);
+        }
+
+        /// <summary>The rows and, line for line, what the buttons need to know about them. A null
+        /// list of keys is a feed with no buttons at all, which is what every caller that does not
+        /// care (and every old suite) still gets.</summary>
+        public void SetRows(IList<RowView> next, IList<RowKey> rowKeys)
+        {
             rows.Clear();
+            keys.Clear();
             if (next != null) foreach (RowView r in next) rows.Add(r);
+            if (rowKeys != null) foreach (RowKey k in rowKeys) keys.Add(k);
             Relayout();
+        }
+
+        /// <summary>What came of a click on that row, in his words: "позван 3/5", "пати полная".
+        /// An empty note takes the line away again.</summary>
+        public void SetNote(long id, string text)
+        {
+            if (id <= 0) return;
+            if (string.IsNullOrEmpty(text)) notes.Remove(id);
+            else notes[id] = text;
+            Relayout();
+        }
+
+        public string NoteOf(long id)
+        {
+            string s;
+            return notes.TryGetValue(id, out s) ? s : "";
         }
 
         public void SetStrip(List<StripItem> items)
@@ -287,24 +350,56 @@ namespace PoeChatMacro
             foreach (List<StripItem> one in OverlayModel.Wrap(strip, Measure, w, Kit.Gap12))
                 stripLines.Add(new OverlayLine { Kind = OverlayLineKind.Strip, Items = one });
 
-            foreach (RowView row in rows)
+            for (int r = 0; r < rows.Count; r++)
             {
+                RowView row = rows[r];
+                RowKey key = r < keys.Count ? keys[r] : new RowKey(0, row.Name, false);
+                // The buttons belong on EVERY whisper to me, not only on a question the bot would
+                // not answer (§1 п.3): the owner's own click is the thing that must always be one
+                // click away, and a line the bot answered by itself is exactly where he reaches for
+                // [↩] to say something else.
+                bool acts = key.Mine && key.Id > 0;
+
                 string head = Head(row);
                 foreach (string piece in Wrap(head + row.Text, w, Theme.FontBody))
                     lines.Add(new OverlayLine { Kind = OverlayLineKind.Message, Text = piece });
 
                 string verdict = Verdict(row);
-                if (verdict.Length == 0) continue;
-                bool question = IsQuestion(row);
-                int room = question ? w - ButtonsW() - Kit.Gap8 : w;
-                foreach (string piece in Wrap(verdict, Math.Max(40, room), Theme.FontBodyMedium))
+                if (verdict.Length > 0)
+                {
+                    int room = acts ? w - ButtonsW() - Kit.Gap8 : w;
+                    List<string> pieces = Wrap(verdict, Math.Max(40, room), Theme.FontBodyMedium);
+                    for (int i = 0; i < pieces.Count; i++)
+                    {
+                        // The buttons go on the LAST piece of the verdict, so a verdict that wraps
+                        // does not push them off their own row.
+                        bool last = i == pieces.Count - 1;
+                        lines.Add(new OverlayLine
+                        {
+                            Kind = acts && last ? OverlayLineKind.Question : OverlayLineKind.Verdict,
+                            Text = pieces[i],
+                            Id = acts && last ? key.Id : 0,
+                            Who = key.Who
+                        });
+                    }
+                }
+                else if (acts)
+                {
+                    // Nothing decided yet - the buttons still get a row of their own, because he can
+                    // answer a man before the gateway has said anything about him.
                     lines.Add(new OverlayLine
                     {
-                        Kind = question ? OverlayLineKind.Question : OverlayLineKind.Verdict,
-                        Text = piece
+                        Kind = OverlayLineKind.Question,
+                        Text = "",
+                        Id = key.Id,
+                        Who = key.Who
                     });
-                if (question)
-                    lines.Add(new OverlayLine { Kind = OverlayLineKind.Verdict, Text = ButtonsNote });
+                }
+
+                string note = NoteOf(key.Id);
+                if (note.Length > 0)
+                    foreach (string piece in Wrap("→ " + note, w, Theme.FontBodyMedium))
+                        lines.Add(new OverlayLine { Kind = OverlayLineKind.Verdict, Text = piece });
             }
 
             if (follow) scroll = MaxScroll;
@@ -348,6 +443,58 @@ namespace PoeChatMacro
             for (int i = 0; i < Buttons.Length; i++)
                 w += Kit.TextW(Buttons[i], Theme.FontSmall) + 16 + (i > 0 ? Kit.Gap4 : 0);
             return w;
+        }
+
+        /// <summary>Where the buttons are drawn on a row, counted from the feed's right edge in
+        /// exactly the order ButtonsW() measures them, so the paint and the hit test can never
+        /// disagree about which glyph the cursor is on.</summary>
+        public static Rectangle ButtonBox(int index, int right, int y)
+        {
+            int x = right - ButtonsW();
+            for (int i = 0; i < index && i < Buttons.Length; i++)
+                x += Kit.TextW(Buttons[i], Theme.FontSmall) + 16 + Kit.Gap4;
+            int bw = Kit.TextW(Buttons[index], Theme.FontSmall) + 16;
+            return new Rectangle(x, y + 1, bw, Kit.LineH - 2);
+        }
+
+        private int ButtonsRight()
+        {
+            return feedBox.Right - Pad - BarW;
+        }
+
+        // The top of painted line i, the same arithmetic OnPaint walks.
+        private int LineTopAt(int i)
+        {
+            return ViewTop + Pad - scroll + i * Kit.LineH;
+        }
+
+        /// <summary>The glyph under the cursor, if any. The click ZONE is ClickH tall even where the
+        /// glyph's own row is shorter (FRONTEND rule 11): a 9 px glyph he cannot hit is not a button.
+        /// </summary>
+        internal bool HitsButton(Point p, out long id, out string action)
+        {
+            id = 0;
+            action = null;
+            if (lines.Count == 0) return false;
+            int right = ButtonsRight();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                OverlayLine line = lines[i];
+                if (line.Kind != OverlayLineKind.Question || line.Id <= 0) continue;
+                int y = LineTopAt(i);
+                if (y + Kit.LineH < ViewTop || y > feedBox.Bottom) continue;
+                int zoneTop = y + (Kit.LineH - ClickH) / 2;
+                for (int b = 0; b < Buttons.Length; b++)
+                {
+                    Rectangle box = ButtonBox(b, right, y);
+                    Rectangle zone = Rectangle.FromLTRB(box.Left, zoneTop, box.Right, zoneTop + ClickH);
+                    if (!zone.Contains(p)) continue;
+                    id = line.Id;
+                    action = Actions[b];
+                    return true;
+                }
+            }
+            return false;
         }
 
         private int TextWidth()
@@ -412,7 +559,10 @@ namespace PoeChatMacro
         // the whole window, because it is anchored to the game's party panel.
         private bool HitsControl(Point p)
         {
-            return HitsBar(p) || (!blockBox.IsEmpty && blockBox.Contains(p));
+            long id;
+            string action;
+            return HitsBar(p) || HitsButton(p, out id, out action)
+                || (!blockBox.IsEmpty && blockBox.Contains(p));
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -442,6 +592,16 @@ namespace PoeChatMacro
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            // A glyph first: it sits inside the list's own box on a narrow window, and a button that
+            // dragged the list instead of inviting would be the worst of both.
+            long hitId;
+            string hitAction;
+            if (HitsButton(e.Location, out hitId, out hitAction))
+            {
+                Action<long, string> told = Clicked;
+                if (told != null) told(hitId, hitAction);
+                return;
+            }
             if (!blockBox.IsEmpty && blockBox.Contains(e.Location) && !HitsBar(e.Location))
             {
                 blockDrag = true;
@@ -624,18 +784,19 @@ namespace PoeChatMacro
                 return;
             }
 
-            // The verdict, and on a question line the buttons that are not wired yet.
-            Kit.DrawAt(g, line.Text, Theme.FontBodyMedium, Theme.P.Dim, feedBox.X + Pad, baseline);
-            if (line.Kind != OverlayLineKind.Question) return;
+            // The verdict, and on a whisper-to-me row the live buttons beside it.
+            if (line.Text.Length > 0)
+                Kit.DrawAt(g, line.Text, Theme.FontBodyMedium, Theme.P.Dim, feedBox.X + Pad, baseline);
+            if (line.Kind != OverlayLineKind.Question || line.Id <= 0) return;
 
-            int x = feedBox.Right - Pad - BarW - ButtonsW();
-            foreach (string caption in Buttons)
+            int right = ButtonsRight();
+            for (int b = 0; b < Buttons.Length; b++)
             {
-                int bw = Kit.TextW(caption, Theme.FontSmall) + 16;
-                Kit.StrokeRound(g, new Rectangle(x, y + 1, bw, Kit.LineH - 2), Kit.Radius, Theme.P.Line);
-                Kit.DrawAt(g, caption, Theme.FontSmall, Theme.P.Faint, x + 8,
+                Rectangle box = ButtonBox(b, right, y);
+                Kit.StrokeRound(g, box, Kit.Radius, Theme.P.Line);
+                // Live, so they are inked in the body colour: Faint was the colour of a dead button.
+                Kit.DrawAt(g, Buttons[b], Theme.FontSmall, Theme.P.Ink, box.Left + 8,
                            Kit.Baseline(y, Kit.LineH, Theme.FontSmall));
-                x += bw + Kit.Gap4;
             }
         }
 
@@ -684,9 +845,96 @@ namespace PoeChatMacro
         // the cursor is on it - the owner's own rule.
         private void PaintBar(Graphics g)
         {
-            if (!barHot || MaxScroll <= 0) return;
+            if (!Hovered || MaxScroll <= 0) return;
             Rectangle thumb = ThumbRect();
             Kit.FillRound(g, thumb, Kit.Radius, Theme.P.LineHi);
+        }
+    }
+
+    // The one thing in the whole overlay that takes the focus (G4, and priority 3 allows exactly
+    // this one): a small field tied to a nick. It remembers who was in front when it opened - the
+    // game, because the overlay itself never activates - and hands the focus straight back when it
+    // closes, by Enter, by Escape or by a click anywhere else. Nothing is typed from here: Enter
+    // hands the text to the host, which puts it in the ONE sender's inbox.
+    internal sealed class OverlayReplyBox : Form
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        public const int BoxW = 420, BoxH = 26;
+
+        // The suite swaps it, so a reply can be proven without a field appearing over his game.
+        internal static Action<Form> Shower = delegate(Form w) { w.Show(); };
+
+        private readonly TextBox input = new TextBox();
+        private readonly IntPtr giveBackTo;
+        private readonly Action<string> send;
+        private bool done;
+
+        private OverlayReplyBox(Point at, string nick, string prefill, Action<string> send)
+        {
+            this.send = send;
+            giveBackTo = GetForegroundWindow();
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Theme.P.Line;
+            Bounds = new Rectangle(at.X, at.Y, BoxW, BoxH);
+            input.BorderStyle = BorderStyle.None;
+            input.Font = Theme.FontBody;
+            input.BackColor = Theme.P.Well;
+            input.ForeColor = Theme.P.Ink;
+            input.Text = prefill ?? "";
+            input.SelectionStart = input.Text.Length;
+            input.Bounds = new Rectangle(1, 5, BoxW - 2, BoxH - 6);
+            // The nick is not editable and not part of the text: the host knows whose row it is.
+            input.KeyDown += OnKey;
+            Controls.Add(input);
+            Text = nick ?? "";
+        }
+
+        /// <summary>Opens the field at a point on the screen. Null reply = he closed it.</summary>
+        public static OverlayReplyBox Open(Point at, string nick, string prefill, Action<string> send)
+        {
+            OverlayReplyBox box = new OverlayReplyBox(at, nick, prefill, send);
+            Shower(box);
+            box.Focus();
+            box.input.Focus();
+            return box;
+        }
+
+        private void OnKey(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape) { e.Handled = true; Finish(false); return; }
+            if (e.KeyCode != Keys.Enter) return;
+            e.Handled = true;
+            e.SuppressKeyPress = true;          // no ding, and no newline in a one-line field
+            Finish(true);
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            // He clicked back into the game: the field goes, and nothing is sent he did not confirm.
+            if (!done) Finish(false);
+        }
+
+        private void Finish(bool ok)
+        {
+            if (done) return;
+            done = true;
+            string text = (input.Text ?? "").Trim();
+            Action<string> tell = send;
+            // The focus goes back to the game BEFORE the line is handed over, so the sender's own
+            // "is the game in front" gate is already true by the time it looks.
+            if (giveBackTo != IntPtr.Zero) SetForegroundWindow(giveBackTo);
+            if (ok && tell != null && text.Length > 0) tell(text);
+            try { Close(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -776,6 +1024,7 @@ namespace PoeChatMacro
             // A drag of the list moves its OFFSET from the anchor, never the window: the rows have
             // to stay beside their members, which is the whole point of anchoring them.
             window.BlockDragged = delegate(int dx, int dy) { DragBlock(dx, dy); };
+            window.Clicked = delegate(long id, string what) { RowAction(id, what); };
             window.BlockDropped = delegate
             {
                 Action<Point> saved = PayOffsetChanged;
@@ -793,6 +1042,11 @@ namespace PoeChatMacro
             if (window == null) return;
             OverlayChatWindow w = window;
             window = null;                      // before Close(): FormClosed comes back here
+            if (reply != null)
+            {
+                try { reply.Close(); } catch (ObjectDisposedException) { }
+                reply = null;
+            }
             bounds = w.FeedScreen;
             feed.Changed -= onChanged;
             OverlayShield live = Shield;
@@ -890,9 +1144,94 @@ namespace PoeChatMacro
             FeedFilter f = s.Filter ?? FeedFilter.AllOn();
             FeedLine[] snapshot = feed.Snapshot();
             var views = new List<RowView>(snapshot.Length);
+            var rowKeys = new List<RowKey>(snapshot.Length);
             foreach (FeedLine line in snapshot)
-                if (OverlayModel.Shows(f, line, s.MyName)) views.Add(RowView.Of(line));
-            window.SetRows(views);
+                if (OverlayModel.Shows(f, line, s.MyName))
+                {
+                    views.Add(RowView.Of(line));
+                    rowKeys.Add(RowKey.Of(line));
+                }
+            window.SetRows(views, rowKeys);
+        }
+
+        // ---- the buttons (Ф3) -------------------------------------------------------------------
+        //
+        // What a click DOES is MainForm's: the engine's gates, the inbox, the journal. The host only
+        // finds out whose row was clicked, opens the reply field when the glyph asks for one, and
+        // writes the answer back onto that row.
+
+        /// <summary>The deed: (nick, one word of OverlayChatWindow.Actions, the reply text or null)
+        /// answered with the note to put on the row, in his words. Null = nobody is listening, which
+        /// is what a suite with no form gets.</summary>
+        public Func<string, string, string, string> Did;
+
+        /// <summary>For QUESTION:&lt;topic&gt; the program already knows what it would have said, so
+        /// the field opens with that text and Enter is the whole gesture (G6 п.2).</summary>
+        public Func<FeedLine, string> Suggest;
+
+        /// <summary>Where the reply field opens. A seam, so a suite never puts one on his screen at
+        /// the cursor's real place.</summary>
+        internal static Func<Point> CursorNow = delegate { return Cursor.Position; };
+
+        private OverlayReplyBox reply;
+
+        /// <summary>A click on one row's glyph. The contract the form routes through.</summary>
+        public void RowAction(long lineId, string action)
+        {
+            if (window == null || string.IsNullOrEmpty(action)) return;
+            FeedLine line = LineById(lineId);
+            if (line == null) { Note(lineId, "строка уже ушла из ленты"); return; }
+
+            if (action == "skip") { Note(lineId, ""); Tell(line.Name, "skip", null); return; }
+            if (action == "invite") { Note(lineId, Tell(line.Name, "invite", null)); return; }
+
+            // [↩] and [↩+]: the field first, the deed when he presses Enter. One field at a time.
+            if (reply != null) { try { reply.Close(); } catch (ObjectDisposedException) { } reply = null; }
+            string prefill = Suggested(line);
+            long id = lineId;
+            string name = line.Name;
+            string what = action;
+            Point at = CursorNow();
+            reply = OverlayReplyBox.Open(new Point(at.X, at.Y + Kit.LineH), name, prefill,
+                delegate(string text) { Note(id, Tell(name, what, text)); });
+        }
+
+        private string Suggested(FeedLine line)
+        {
+            Func<FeedLine, string> ask = Suggest;
+            if (ask == null) return "";
+            try { return ask(line) ?? ""; }
+            catch (Exception ex)
+            {
+                Say("overlay suggest: " + ex.GetType().Name + ": " + ex.Message);
+                return "";
+            }
+        }
+
+        // A deed that throws must not take the window with it: he is mid-sale.
+        private string Tell(string name, string action, string text)
+        {
+            Func<string, string, string, string> ask = Did;
+            if (ask == null) return "";
+            try { return ask(name, action, text) ?? ""; }
+            catch (Exception ex)
+            {
+                Say("overlay action: " + ex.GetType().Name + ": " + ex.Message);
+                return "не вышло: " + ex.Message;
+            }
+        }
+
+        private void Note(long id, string text)
+        {
+            if (window != null) window.SetNote(id, text);
+        }
+
+        private FeedLine LineById(long id)
+        {
+            if (id <= 0) return null;
+            FeedLine[] snapshot = feed.Snapshot();
+            foreach (FeedLine line in snapshot) if (line.Id == id) return line;
+            return null;
         }
 
         private void Register()
@@ -969,6 +1308,8 @@ namespace PoeChatMacro
                 overlay = new OverlayHost(feed, delegate() { return overlayShield; }, ReadOverlay,
                                           delegate(string s) { J(Journal.Error, s); });
                 overlay.Allowed = OverlayPlaceAllowed;
+                overlay.Did = OverlayDid;
+                overlay.Suggest = OverlaySuggest;
                 overlay.PayOffsetChanged = delegate(Point at) { payOffset = at; SaveQuietly(); };
             }
             overlay.PayOffset = payOffset;
@@ -998,6 +1339,72 @@ namespace PoeChatMacro
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             banned.Add(Placement.NoticeStack(screen.Width, screen.Height));
             return Placement.Allowed(r, banned);
+        }
+
+        // ---- what a glyph on a row does (Ф3) ----------------------------------------------------
+        //
+        // The one place the overlay's buttons turn into deeds. Three rules hold here and are the
+        // reason this is in MainForm and not in the window:
+        //   * the engine's own gates decide an invite - ignore list, Slots, dedup, the re-invite cap
+        //     - through InviteEngine.InviteByHand, which is the click's own path: no synthetic "+"
+        //     lands in the man's context and no Pending entry pretends he was handled (§7, Ф3);
+        //   * nothing is typed here. Every line goes to PostChatLine, which is the ONE sender's
+        //     inbox, so the sender thread stays the only writer and the handover's and the
+        //     collector's lease is never fought (§2.5, G6 п.1 - the spam is not stopped for this);
+        //   * the answer goes BEFORE the invite, the order the suite already proves.
+        // The string it answers with is what the owner reads on that row.
+        private string OverlayDid(string name, string action, string text)
+        {
+            if (string.IsNullOrEmpty(name)) return "нет ника";
+
+            if (action == "skip")
+            {
+                J(Journal.App, "overlay: пропущено " + name);
+                return "";
+            }
+
+            bool wantsReply = action == "reply" || action == "replyinvite";
+            bool wantsInvite = action == "invite" || action == "replyinvite";
+            string said = "";
+
+            if (wantsReply)
+            {
+                if (string.IsNullOrEmpty(text)) return "пустой ответ";
+                J(Journal.Say, name + ": " + text);
+                PostChatLine("@" + name + " " + text);
+                said = "ответ отправлен";
+            }
+
+            if (!wantsInvite) return said;
+
+            var acts = new List<InviteAction>();
+            InviteEngine.HandOutcome outcome;
+            int sent = 0, slots = Settings.DefaultSlots;
+            lock (engineLock)
+            {
+                if (engine == null) return said.Length > 0 ? said + "; движок не готов" : "движок не готов";
+                outcome = engine.InviteByHand(name, DateTime.UtcNow, acts);
+                sent = engine.InvitesSent;
+                slots = engine.Config.Slots;
+            }
+            // Outside the lock: ApplyInviteAction journals, posts and touches the UI's own state.
+            for (int i = 0; i < acts.Count; i++) ApplyInviteAction(acts[i]);
+            J(Journal.Invite, "overlay [+] " + name + ": " + outcome);
+            string note = InviteEngine.HandText(outcome, sent, slots);
+            return said.Length > 0 ? said + "; " + note : note;
+        }
+
+        // What the program would have answered itself: the topic's own answer, the same one the auto
+        // reply and the Telegram card send (G6 п.2). Empty when the verdict is not an answerable
+        // question - then the field opens blank and the words are his.
+        private string OverlaySuggest(FeedLine line)
+        {
+            if (line == null || string.IsNullOrEmpty(line.Topic)) return "";
+            lock (engineLock)
+            {
+                if (engine == null) return "";
+                return engine.Config.Answer(line.Topic, Classifier.IsCyrillic(line.Text)) ?? "";
+            }
         }
 
         // ---- the ledger the player list shows ---------------------------------------------------

@@ -9,51 +9,8 @@ namespace PoeChatMacro
     // painter reads them later; nothing here knows a font, a colour or a form,
     // so every rule is testable without a window.
 
-    // ---------------------------------------------------------- the feed filter
-
-    // The owner's four checkboxes over the feed. A change makes a new filter:
-    // the paint that is halfway through a list keeps the one it started with.
-    internal sealed class FeedFilter
-    {
-        public readonly bool Mine;              // (a) my lines, any channel
-        public readonly bool WhispersOut;       // (b) my whispers out, @To
-        public readonly bool WhispersIn;        // (c) whispers to me, @From
-        public readonly bool Others;            // (d) everybody else in OthersChannel
-        public readonly FeedChannel OthersChannel;
-
-        public FeedFilter(bool mine, bool whispersOut, bool whispersIn, bool others, FeedChannel othersChannel)
-        {
-            // Only the two market channels are offered: anything else is a
-            // wiring mistake that would quietly hide the whole of (d).
-            if (othersChannel != FeedChannel.Trade && othersChannel != FeedChannel.Global)
-                throw new ArgumentOutOfRangeException("othersChannel", "the others channel is Trade or Global");
-            Mine = mine;
-            WhispersOut = whispersOut;
-            WhispersIn = whispersIn;
-            Others = others;
-            OthersChannel = othersChannel;
-        }
-
-        public static FeedFilter AllOn(FeedChannel othersChannel = FeedChannel.Trade)
-        {
-            return new FeedFilter(true, true, true, true, othersChannel);
-        }
-
-        public static FeedFilter AllOff(FeedChannel othersChannel = FeedChannel.Trade)
-        {
-            return new FeedFilter(false, false, false, false, othersChannel);
-        }
-
-        public FeedFilter WithMine(bool on) { return new FeedFilter(on, WhispersOut, WhispersIn, Others, OthersChannel); }
-        public FeedFilter WithWhispersOut(bool on) { return new FeedFilter(Mine, on, WhispersIn, Others, OthersChannel); }
-        public FeedFilter WithWhispersIn(bool on) { return new FeedFilter(Mine, WhispersOut, on, Others, OthersChannel); }
-        public FeedFilter WithOthers(bool on) { return new FeedFilter(Mine, WhispersOut, WhispersIn, on, OthersChannel); }
-
-        public FeedFilter WithOthersChannel(FeedChannel channel)
-        {
-            return new FeedFilter(Mine, WhispersOut, WhispersIn, Others, channel);
-        }
-    }
+    // The feed filter lives in src/FeedFilter.cs: it is the one decision point
+    // for what gets DRAWN, and the overlay's painter is not the only caller.
 
     // ---------------------------------------------------------- a feed row
 
@@ -310,16 +267,11 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------ the filter
 
+        // One decision point, and it is FeedFilter.Show. This stays only so the
+        // painter and its tests keep their old call; no rule is repeated here.
         public static bool Shows(FeedFilter f, FeedLine line, string myName)
         {
-            if (f == null || line == null) return false;
-            if (line.Channel == FeedChannel.WhisperIn) return f.WhispersIn;
-            // An @To is mine by definition, even before the program knows my name.
-            if (line.Channel == FeedChannel.WhisperOut) return f.WhispersOut || f.Mine;
-            if (!string.IsNullOrEmpty(myName) && string.Equals(line.Name, myName, StringComparison.Ordinal))
-                return f.Mine;
-            if (line.Channel == f.OthersChannel) return f.Others;
-            return false;
+            return f != null && f.Show(line, myName);
         }
 
         // ------------------------------------------------------ the strip

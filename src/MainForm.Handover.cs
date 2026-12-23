@@ -414,8 +414,27 @@ namespace PoeChatMacro
             try
             {
                 int ms;
-                while ((ms = run.Tick()) >= 0)
+                bool boxTold = false;
+                while (true)
+                {
+                    // The box is read HERE, on this thread, before every tick - not only at the arm. He
+                    // clears «Передать пати» while a run is walking and the run went on: measured, the
+                    // very next tick typed `/invite <бегун>` 24 ms after the untick, because the only
+                    // reader of `promoteOn` was HandoverReady at the arm. Cancelling on this thread (and
+                    // not only through BeginInvoke) is the point: Walk takes the cancel before anything
+                    // else of a tick, so after the untick NOTHING is typed and nothing is clicked. The
+                    // window's own half of the cancel - the withdraw of the queued lines, the rail, the
+                    // strip - is posted to the UI thread, where every other cancel of it runs.
+                    if (!promoteOn && !boxTold)
+                    {
+                        boxTold = true;
+                        run.Cancel(HandoverWhy.StoppedByOwner, HandoverBoxCleared);
+                        PostHandoverBoxCleared(run);
+                    }
+                    ms = run.Tick();
+                    if (ms < 0) break;
                     if (ms > 0) Thread.Sleep(ms);
+                }
             }
             catch (Exception ex)
             {
@@ -423,6 +442,30 @@ namespace PoeChatMacro
                 catch (Exception) { }
             }
             finally { PostHandoverEnd(run); }
+        }
+
+        /// <summary>What the journal, the rail and his phone call the untick. One string, so the run's own
+        /// detail and the window's cancel line cannot drift apart.</summary>
+        internal const string HandoverBoxCleared = "галочка «Передать пати» снята";
+
+        // The UI half of the untick: the same CancelHandover every Stop uses, so the queued lines come back
+        // by the one rule (HandoverWithdraws) and the strip is built by the one builder. Guarded on the run
+        // still being ours, because by the time this lands his Start may already have armed another.
+        private void PostHandoverBoxCleared(HandoverRun run)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                BeginInvoke(new Action<HandoverRun>(delegate(HandoverRun r)
+                {
+                    if (IsDisposed || !ReferenceEquals(handoverRun, r)) return;
+                    // Guard and call on one line, the way every other cancel site of this program is
+                    // written: the suite sweeps them line by line.
+                    if (HandoverRunning()) CancelHandover(HandoverBoxCleared);
+                }), run);
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         }
 
         private void PostHandoverEnd(HandoverRun run)
@@ -555,7 +598,21 @@ namespace PoeChatMacro
                 return;
             }
             if (!beforeClick)
+            {
+                // I7, the half that was only ever a journal word. The run appends " · silence typing until
+                // Start" to its line on LeaderNotConfirmed, WrongLeader and DidNotLeave - the three cases
+                // where PoE2's "Promote {0} to Party Leader?" dialog may be sitting over the chat box - and
+                // nothing silenced anything: ChatSender.Silence had no caller in the whole of src\. So he
+                // read, in tomorrow's journal, that typing had stopped while a queued Direct line (the
+                // overlay's field, the phone's answer) went into whatever the dialog left of the chat box.
+                // The list of reasons stays the run's own, so the word and the act cannot drift apart.
+                if (HandoverRun.Silences(why) && sender != null)
+                {
+                    sender.Silence("передача пати не подтвердилась (" + why + ")");
+                    J(Journal.Party, "handover silenced the typing until his Start (" + why + ")");
+                }
                 SayPromote("бегун уже лидер (или может быть) - ты ещё в пати, напиши и выйди сам");
+            }
             else
                 SayPromote("передача не вышла: " + (end == null ? why.ToString() : end.Detail));
             RailChanged();
@@ -566,11 +623,16 @@ namespace PoeChatMacro
         // swallowed the short count with PartyFull still latched and `Seen` already equal to it - so after
         // runOn comes back the engine emits neither a ResumeCycle on the short count nor a StopCycle when
         // the party fills again, and the round would advertise a full party for the rest of its life.
-        // engine.NewRound(now) is the only call that clears both (Seen = -1, PartyFull = false).
+        //
+        // ForgetPartyReading clears exactly those two (and WasFull with them) and nothing else. It used to
+        // be NewRound, which clears them as part of rebasing the WHOLE round - and the party is still full
+        // here, in the same round, which filled once and was already announced. The cost of the rebase, on
+        // the next readable frame, every time: the fill re-announced with a span measured from the give-up,
+        // his run clock back at 0:00, and a second «Пати собрана за 0:02» on his phone.
         private void HandoverGiveTheRoundBack(HandoverWhy why)
         {
             runOn = handoverRunOnBefore;
-            lock (engineLock) { if (engine != null) engine.NewRound(DateTime.UtcNow); }
+            lock (engineLock) { if (engine != null) engine.ForgetPartyReading(); }
             screenSeen = -1;
             if (handoverSpamStopped && sender != null)
             {
@@ -714,11 +776,17 @@ namespace PoeChatMacro
             catch (Exception) { }
         }
 
-        LineTicket IHandoverWorld.Say(string line)
+        // By TOKEN, exactly as Withdraw below is, and its own comment is the reason: the window lets a
+        // cancelled run go at once (V8). Keyed on `handoverRun` this posted a line decided by a run the
+        // window had already let go under the NEW run's owner - typed in the round he had just opened, and
+        // out of reach of the old run's Withdraw(token). A token that is not the run we hold gets null,
+        // which the controller reads as Refused and gives up on cleanly.
+        LineTicket IHandoverWorld.Say(object token, string line)
         {
             HandoverRun r = handoverRun;
             if (sender == null || r == null) return null;
-            return sender.Post(line, LineSource.Handover, r.Token);
+            if (!ReferenceEquals(r.Token, token)) return null;
+            return sender.Post(line, LineSource.Handover, token);
         }
 
         // The run's own token, never `handoverRun`: a give-up that follows a cancel runs when the window has

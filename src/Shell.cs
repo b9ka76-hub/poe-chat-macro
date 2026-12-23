@@ -26,6 +26,7 @@ namespace PoeChatMacro
             AddPage("Session", BuildSessionPage);
             AddPage("Messages", BuildMessagesPage);
             AddPage("Settings", BuildSettingsPage);
+            AddPage("Widgets", BuildWidgetsPage);
         }
 
         private sealed class ShellPage

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -42,8 +43,26 @@ namespace PoeChatMacro
         internal const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13,
                            HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
 
+        internal const int WS_EX_LAYERED = 0x80000;
+        internal const int WS_THICKFRAME = 0x00040000;
+
+        internal const int WM_PAINT = 0x0F;
+        internal const int WM_ERASEBKGND = 0x14;
+        internal const int WM_NCCALCSIZE = 0x83;
+        internal const int WM_MOUSEMOVE = 0x200;
+        internal const int WM_NCMOUSEMOVE = 0xA0;
+        internal const int WM_MOUSELEAVE = 0x2A3;
+        internal const int WM_NCMOUSELEAVE = 0x2A2;
+
         public const int Grip = 6;
         public const string DefaultTitle = "Overlay";
+
+        // How see-through the window's BACKGROUNDS are. 100 = solid, as it was before; lower, and
+        // the game shows through the fills while every pixel of text keeps full opacity (§2 below).
+        public const int GlassMin = 20, GlassMax = 100;
+
+        // How big the content is drawn. The feed's font and line height follow it.
+        public const int ScaleMin = 60, ScaleMax = 200;
 
         // Where a place is allowed; null allows everything.
         public Func<Rectangle, bool> Allowed;
@@ -55,6 +74,25 @@ namespace PoeChatMacro
 
         private bool banned;
         private Rectangle lastAllowed;
+
+        // Translucent out of the box. Before this the overlay was one solid dark rectangle over the
+        // game's chat and he could not see the game through it at all; 100 puts that back.
+        public const int GlassDefault = 80;
+
+        private int glass = GlassDefault;
+        private int scale = 100;
+        private bool hovered;
+        private bool tracking;
+        private Bitmap surface;                      // the layered window's own 32-bit surface
+        private readonly Dictionary<string, Font> faces = new Dictionary<string, Font>();
+
+        /// <summary>The cursor came onto the window, or left it. The scrollbar is lit by this and by
+        /// nothing else: the owner's rule is "visible only while the cursor is over the overlay".</summary>
+        public event EventHandler HoverChanged;
+
+        /// <summary>Which painted colours count as BACKGROUND and are therefore made see-through.
+        /// Read live on every redraw, so a theme change needs no re-registration.</summary>
+        public Func<Color[]> GlassColors;
 
         public OverlayForm()
         {
@@ -72,6 +110,7 @@ namespace PoeChatMacro
             MinimumSize = new Size(160, 60);
             Fault = "";
             lastAllowed = Bounds;
+            GlassColors = delegate { return new Color[] { Theme.P.Ground, Theme.P.Well, Theme.P.Raised }; };
         }
 
         // True while a drag or resize is over a banned place.
@@ -89,8 +128,106 @@ namespace PoeChatMacro
             {
                 CreateParams cp = base.CreateParams;
                 cp.ExStyle |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+                // WS_EX_TRANSPARENT is deliberately NOT here: he drags this window, and a
+                // click-through window cannot be dragged or have its scrollbar pulled.
+                if (Glassy) cp.ExStyle |= WS_EX_LAYERED;
+                // The frame is what makes a borderless window really resize. Reporting HTLEFT and
+                // friends from WM_NCHITTEST only changes the cursor: without WS_THICKFRAME the
+                // window manager has no sizing frame to start, so nothing moved. WM_NCCALCSIZE
+                // below gives the frame back zero width, so the client still starts where the
+                // window does - everything in this file and in OverlayHost measures that way.
+                cp.Style |= WS_THICKFRAME;
                 return cp;
             }
+        }
+
+        // ---------------------------------------------------------------- glass, scale, hover
+
+        /// <summary>How see-through the backgrounds are, 20..100. 100 = solid, as before.</summary>
+        public int Glass { get { return glass; } }
+
+        /// <summary>How big the content is drawn, in per cent.</summary>
+        public int ContentScale { get { return scale; } }
+
+        /// <summary>The cursor is over this window (client or frame).</summary>
+        public bool Hovered { get { return hovered; } }
+
+        private bool Glassy { get { return glass < GlassMax; } }
+
+        /// <summary>Make the window's backgrounds see-through; the text stays fully opaque.</summary>
+        public void SetGlass(int percent)
+        {
+            int want = percent < GlassMin ? GlassMin : (percent > GlassMax ? GlassMax : percent);
+            if (want == glass) return;
+            bool was = Glassy;
+            glass = want;
+            if (IsHandleCreated && was != Glassy) Layered(Glassy);
+            if (!Glassy) Drop();
+            Invalidate();
+            if (Glassy && IsHandleCreated) Redraw();
+        }
+
+        /// <summary>Scale the content: the feed's font size and line height follow this.</summary>
+        public void SetScale(int percent)
+        {
+            int want = percent < ScaleMin ? ScaleMin : (percent > ScaleMax ? ScaleMax : percent);
+            if (want == scale) return;
+            scale = want;
+            OnScaleChanged();
+            Invalidate();
+        }
+
+        /// <summary>The painter rebuilds its layout here; the base only repaints.</summary>
+        protected virtual void OnScaleChanged() { }
+
+        /// <summary>One line of the feed at the current scale.</summary>
+        public int ScaledLineH
+        {
+            get
+            {
+                int h = Kit.LineH * scale / 100;
+                return h < 8 ? 8 : h;
+            }
+        }
+
+        /// <summary>The same face at the current scale. Cached: a new Font per painted line would
+        /// leak a GDI handle every half second.</summary>
+        public Font Scaled(Font f)
+        {
+            if (f == null) return null;
+            if (scale == 100) return f;
+            float size = f.SizeInPoints * scale / 100f;
+            if (size < 5f) size = 5f;
+            string key = f.Name + "|" + (int)f.Style + "|" + ((int)(size * 100));
+            Font made;
+            if (faces.TryGetValue(key, out made)) return made;
+            try { made = new Font(f.FontFamily, size, f.Style); }
+            catch (Exception) { return f; }
+            faces[key] = made;
+            return made;
+        }
+
+        private void SetHover(bool now)
+        {
+            if (now == hovered) return;
+            hovered = now;
+            EventHandler h = HoverChanged;
+            if (h != null) h(this, EventArgs.Empty);
+            Invalidate();
+        }
+
+        // The window never takes the focus, so the usual mouse-leave never arrives on its own:
+        // it has to be asked for, and for the frame as well as the client, because the body of
+        // this window answers the hit test as a caption and so sends NC messages.
+        private void Track()
+        {
+            if (tracking || !IsHandleCreated) return;
+            TRACKMOUSEEVENT t = new TRACKMOUSEEVENT();
+            t.cbSize = Marshal.SizeOf(typeof(TRACKMOUSEEVENT));
+            t.dwFlags = TME_LEAVE | TME_NONCLIENT;
+            t.hwndTrack = Handle;
+            t.dwHoverTime = 0;
+            tracking = TrackMouseEvent(ref t);
         }
 
         // Edges and corners resize, a control is clicked, the rest drags.
@@ -119,6 +256,34 @@ namespace PoeChatMacro
         {
             switch (m.Msg)
             {
+                case WM_NCCALCSIZE:
+                    // The sizing frame takes no room: the whole window rectangle stays client, so
+                    // the client's origin is the window's origin, which is what every measurement
+                    // here and in OverlayHost assumes.
+                    if (m.WParam != IntPtr.Zero) { m.Result = IntPtr.Zero; return; }
+                    break;
+                case WM_MOUSEMOVE:
+                case WM_NCMOUSEMOVE:
+                    Track();
+                    SetHover(true);
+                    break;
+                case WM_MOUSELEAVE:
+                case WM_NCMOUSELEAVE:
+                    tracking = false;
+                    SetHover(false);
+                    break;
+                case WM_ERASEBKGND:
+                    if (Glassy) { m.Result = (IntPtr)1; return; }
+                    break;
+                case WM_PAINT:
+                    if (Glassy)
+                    {
+                        Redraw();
+                        ValidateRect(m.HWnd, IntPtr.Zero);
+                        m.Result = IntPtr.Zero;
+                        return;
+                    }
+                    break;
                 case WM_MOUSEACTIVATE:
                     m.Result = (IntPtr)MA_NOACTIVATE;
                     return;
@@ -205,6 +370,223 @@ namespace PoeChatMacro
             EventHandler h = BannedChanged;
             if (h != null) h(this, EventArgs.Empty);
         }
+
+        // ---------------------------------------------------------------- the layered surface
+        //
+        // The window used to paint one solid dark rectangle over the game's chat, and he could not
+        // see anything through it. A form cannot be part see-through: Form.Opacity fades the TEXT
+        // with the fill, and a colour key makes holes with hard edges. So when glass is asked for,
+        // the content is drawn into a 32-bit bitmap and handed to the window manager per pixel
+        // (UpdateLayeredWindow): every pixel that came out one of the BACKGROUND colours gets the
+        // glass alpha, every other pixel - all the text, the hairlines, the button outlines - keeps
+        // alpha 255. So the fills go see-through and the letters stay crisp and fully opaque.
+        //
+        // Alpha is decided AFTER the paint and from the colour alone, which is what makes this work
+        // with Kit.DrawAt: it puts text down with GDI (TextRenderer), and GDI writes nothing into
+        // the alpha channel at all.
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Drop();
+            Invalidate();
+        }
+
+        /// <summary>Paints the content into g. The base runs the ordinary paint chain, so a derived
+        /// window paints exactly the same whether it is layered or not.</summary>
+        protected virtual void PaintTo(Graphics g)
+        {
+            using (PaintEventArgs e = new PaintEventArgs(g, new Rectangle(Point.Empty, ClientSize)))
+            {
+                OnPaintBackground(e);
+                OnPaint(e);
+            }
+        }
+
+        private void Redraw()
+        {
+            if (!IsHandleCreated || !Glassy) return;
+            Size size = ClientSize;
+            if (size.Width <= 0 || size.Height <= 0) return;
+            try
+            {
+                if (surface == null || surface.Width != size.Width || surface.Height != size.Height)
+                {
+                    Drop();
+                    surface = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
+                }
+                using (Graphics g = Graphics.FromImage(surface))
+                {
+                    // Every pixel starts as a background pixel: the gap between the window's two
+                    // parts is never painted, and left at zero it would have come out opaque black.
+                    g.Clear(Ground());
+                    PaintTo(g);
+                }
+                Alpha(surface, glass, GroundColours());
+                Push(surface);
+            }
+            catch (Exception ex)
+            {
+                Fault = ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+
+        private Color[] GroundColours()
+        {
+            Func<Color[]> ask = GlassColors;
+            if (ask == null) return new Color[0];
+            try { Color[] got = ask(); return got ?? new Color[0]; }
+            catch (Exception ex) { Fault = ex.GetType().Name + ": " + ex.Message; return new Color[0]; }
+        }
+
+        private Color Ground()
+        {
+            Color[] all = GroundColours();
+            return all.Length > 0 ? all[0] : Color.Black;
+        }
+
+        // Per-pixel alpha, then premultiplied, which is what UpdateLayeredWindow wants.
+        internal static void Alpha(Bitmap bmp, int percent, Color[] grounds)
+        {
+            int a = 255 * percent / 100;
+            if (a < 0) a = 0; else if (a > 255) a = 255;
+            int[] keys = new int[grounds == null ? 0 : grounds.Length];
+            for (int i = 0; i < keys.Length; i++)
+                keys[i] = (grounds[i].R << 16) | (grounds[i].G << 8) | grounds[i].B;
+
+            Rectangle all = new Rectangle(0, 0, bmp.Width, bmp.Height);
+            BitmapData d = bmp.LockBits(all, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                int count = bmp.Width * bmp.Height;
+                int[] px = new int[count];
+                Marshal.Copy(d.Scan0, px, 0, count);
+                for (int i = 0; i < count; i++)
+                {
+                    int rgb = px[i] & 0xFFFFFF;
+                    bool ground = false;
+                    for (int k = 0; k < keys.Length; k++) if (keys[k] == rgb) { ground = true; break; }
+                    if (!ground) { px[i] = unchecked((int)0xFF000000) | rgb; continue; }
+                    int r = ((rgb >> 16) & 0xFF) * a / 255;
+                    int gg = ((rgb >> 8) & 0xFF) * a / 255;
+                    int b = (rgb & 0xFF) * a / 255;
+                    px[i] = (a << 24) | (r << 16) | (gg << 8) | b;
+                }
+                Marshal.Copy(px, 0, d.Scan0, count);
+            }
+            finally { bmp.UnlockBits(d); }
+        }
+
+        private void Push(Bitmap bmp)
+        {
+            IntPtr screen = GetDC(IntPtr.Zero);
+            IntPtr mem = CreateCompatibleDC(screen);
+            IntPtr hbm = IntPtr.Zero, old = IntPtr.Zero;
+            try
+            {
+                hbm = bmp.GetHbitmap(Color.FromArgb(0));
+                old = SelectObject(mem, hbm);
+                Point at = new Point(Bounds.X, Bounds.Y);
+                Size size = new Size(bmp.Width, bmp.Height);
+                Point src = Point.Empty;
+                BLENDFUNCTION blend = new BLENDFUNCTION();
+                blend.BlendOp = AC_SRC_OVER;
+                blend.BlendFlags = 0;
+                blend.SourceConstantAlpha = 255;         // per-pixel alpha, not one for the lot
+                blend.AlphaFormat = AC_SRC_ALPHA;
+                UpdateLayeredWindow(Handle, screen, ref at, ref size, mem, ref src, 0,
+                                    ref blend, ULW_ALPHA);
+            }
+            finally
+            {
+                if (old != IntPtr.Zero) SelectObject(mem, old);
+                if (hbm != IntPtr.Zero) DeleteObject(hbm);
+                DeleteDC(mem);
+                ReleaseDC(IntPtr.Zero, screen);
+            }
+        }
+
+        private void Layered(bool on)
+        {
+            int ex = (int)GetWindowLong(Handle, GWL_EXSTYLE);
+            int want = on ? (ex | WS_EX_LAYERED) : (ex & ~WS_EX_LAYERED);
+            if (want != ex) SetWindowLong(Handle, GWL_EXSTYLE, (IntPtr)want);
+        }
+
+        private void Drop()
+        {
+            if (surface == null) return;
+            Bitmap old = surface;
+            surface = null;
+            try { old.Dispose(); }
+            catch (Exception) { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Drop();
+                foreach (Font f in faces.Values) { try { f.Dispose(); } catch (Exception) { } }
+                faces.Clear();
+            }
+            base.Dispose(disposing);
+        }
+
+        // ---------------------------------------------------------------- interop
+
+        private const int GWL_EXSTYLE = -20;
+        private const int ULW_ALPHA = 2;
+        private const byte AC_SRC_OVER = 0, AC_SRC_ALPHA = 1;
+        private const int TME_LEAVE = 0x2, TME_NONCLIENT = 0x10;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BLENDFUNCTION
+        {
+            public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TRACKMOUSEEVENT
+        {
+            public int cbSize, dwFlags;
+            public IntPtr hwndTrack;
+            public int dwHoverTime;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref Point dst,
+            ref Size size, IntPtr hdcSrc, ref Point src, int key, ref BLENDFUNCTION blend, int flags);
+
+        [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+        [DllImport("user32.dll")] private static extern bool ValidateRect(IntPtr hwnd, IntPtr rect);
+        [DllImport("user32.dll")] private static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT t);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+        private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
+        private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+        private static extern IntPtr GetWindowLong32(IntPtr hwnd, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+        private static extern IntPtr SetWindowLong32(IntPtr hwnd, int index, IntPtr value);
+
+        // The build is x64, but 32-bit is one flag away and the two entry points are not the same
+        // symbol: GetWindowLongPtr does not exist in the 32-bit user32 at all.
+        private static IntPtr GetWindowLong(IntPtr hwnd, int index)
+        {
+            return IntPtr.Size == 8 ? GetWindowLongPtr(hwnd, index) : GetWindowLong32(hwnd, index);
+        }
+
+        private static IntPtr SetWindowLong(IntPtr hwnd, int index, IntPtr value)
+        {
+            return IntPtr.Size == 8 ? SetWindowLongPtr(hwnd, index, value) : SetWindowLong32(hwnd, index, value);
+        }
+
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
     }
 
     // The places an overlay window may not be put: what the program itself

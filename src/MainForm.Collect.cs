@@ -127,12 +127,47 @@ namespace PoeChatMacro
             return s;
         }
 
+        // ============================================================ the live seams
+
+        /// <summary>Plug the three cores into the real program, or unplug them. Called before every readiness
+        /// question and before every start, so the answer is about the world as it is NOW: the eyes are the
+        /// ones loaded once in MainForm.ScreenParty.cs, the item reader takes the ONE ChatSender lease, and
+        /// the plate reader re-reads the notice area (src\TradeLive.cs). Never while a run is alive - the
+        /// controller holds the references it was handed, and the plate reader is read live.
+        ///
+        /// "Off" is every way the program cannot read: no model.bin, eyes that failed to load, no sender.
+        /// Then all three go null and the bind refuses by name, which is the only answer that cannot press
+        /// ACCEPT blind.</summary>
+        private void CollectWire()
+        {
+            if (CollectRunning()) return;
+
+            ScreenEyes live = screenEyes;
+            bool on = sender != null && live != null && live.Model != null && live.Model.Available;
+            if (!on)
+            {
+                collectEyes = null;
+                collectReader = null;
+                collectPlates = null;
+                return;
+            }
+
+            // Built fresh, not patched: the screen size is part of the eyes, and a resolution the owner
+            // changed between two collections must not be carried over from the last one.
+            collectEyes = new TradeEyes(live, ScreenGrab.ScreenWidth, ScreenGrab.ScreenHeight);
+            collectReader = new ItemReader(new LiveItemWorld(sender, StillTheGame,
+                delegate(string line) { J(Journal.Screen, "collect item: " + line); }));
+            collectPlates = new LiveTradePlates(live,
+                delegate(string line) { J(Journal.Screen, line); });
+        }
+
         /// <summary>"" when the bind may start a run, else the FIRST thing missing, in his words. The two
         /// rows this core cannot see - the eyes of the trade window and the Ctrl+C reader - are named
         /// outright: a collection that cannot read cannot decide whether to press ACCEPT, and his rule is
         /// that it must never press it blind.</summary>
         internal string CollectReady(CollectSettings s)
         {
+            CollectWire();
             string why = CollectSettings.Ready(s);
             if (why.Length > 0) return why;
             if (sender == null) return "нет своей печати";
@@ -204,6 +239,12 @@ namespace PoeChatMacro
             Thread t = new Thread(delegate() { CollectLoop(run); });
             t.IsBackground = true;
             t.Name = "collect";
+            // STA, because this thread reads an item: ItemReader presses Ctrl+C and then reads the clipboard
+            // back through LiveItemWorld, and Clipboard refuses an MTA thread. On an MTA thread every read
+            // would come back empty, every cell would be Unread, and the loop would never see a divine - so
+            // it would never press ACCEPT and the whole feature would look dead instead of broken.
+            try { t.SetApartmentState(ApartmentState.STA); }
+            catch (Exception ex) { J(Journal.Error, "the collect thread would not go STA: " + ex.Message); }
             collectThread = t;
             J(Journal.Party, "collect started (" + why + "): rows " + rows.Length
                 + ", rounds " + s.Rounds);
