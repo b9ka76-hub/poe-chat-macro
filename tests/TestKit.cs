@@ -303,15 +303,25 @@ namespace PoeChatMacro
             foreach (KeyValuePair<string, Panel> kv in ShellPageTable(f))
             {
                 if (!IsDescendant(c, kv.Value)) continue;
-                string[] names = SettingsSectionNames(f);
-                Panel[] panels = FieldOf(f, "settingsPanels") as Panel[];
-                if (panels != null)
-                    for (int i = 0; i < panels.Length && i < names.Length; i++)
-                        if (IsDescendant(c, panels[i])) return kv.Key + " > " + names[i];
+                // Two pages are built as a section list plus one panel per section: Settings, and since
+                // 2026-12-23 Widgets. Name the section the control really sits in, for either of them.
+                string where = InSection(c, kv.Key, SettingsSectionNames(f), FieldOf(f, "settingsPanels") as Panel[]);
+                if (where != null) return where;
+                where = InSection(c, kv.Key, FieldOf(f, "WidgetSections") as string[], FieldOf(f, "widgetPanels") as Panel[]);
+                if (where != null) return where;
                 return kv.Key;
             }
             if (c.Parent == null) return "no parent at all";
             return "outside the shell's pages, in a " + c.Parent.GetType().Name;
+        }
+
+        /// <summary>"&lt;page&gt; &gt; &lt;section&gt;" when c sits in one of those section panels, else null.</summary>
+        private static string InSection(Control c, string page, string[] names, Panel[] panels)
+        {
+            if (names == null || panels == null) return null;
+            for (int i = 0; i < panels.Length && i < names.Length; i++)
+                if (IsDescendant(c, panels[i])) return page + " > " + names[i];
+            return null;
         }
     }
 }

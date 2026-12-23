@@ -9,6 +9,18 @@
 // Every value is read from shellCfg when the page is built - a profile load rebuilds the pages, so that is
 // also how a load reaches these controls - and is set BEFORE its handler is attached, so building the page
 // opens no window and writes no profile.
+//
+// LAYOUT. One long column ran off the bottom of the window: the transparency row was below the fold and the
+// scale, the character name and the reset-position row had nowhere to go (the owner, 2026-12-23). So the page
+// takes the shape the Settings page has had since the redesign (Page.Settings.cs:39-87): a NavList of named
+// sections on the left, one section panel shown at a time on the right, each with its own scroll bar. Three
+// sections - Оверлей / Лента / Окно. Nothing moved between controls: every handler, every field and every
+// read of shellCfg below is the one that was here, only its parent and its coordinates changed.
+//
+// Coordinates inside a section are relative to its panel, exactly as the Settings sections are: x runs
+// 0..Kit.SectionW and the first row starts at Kit.PadY. Controls whose right edge is the section's are
+// collected per section and stepped left of the scroll bar when one appears (SealWidgetSection, the same
+// arithmetic as PinPartyRight in Page.SettingsMore.cs:320).
 
 using System;
 using System.Drawing;
@@ -45,18 +57,98 @@ namespace PoeChatMacro
 
         private static readonly string[] FeedChannels = { "Trade", "Global" };
 
+        // Two fields that are wider than a numeric: the channel drop-down has to hold "Global" with its
+        // chevron, the name box a full character name.
+        private const int ChannelW = 140;
+        private const int CharNameW = 180;
+
+        // The section list, in the order the owner reads it: the switch first, then what the feed shows,
+        // then the window itself.
+        private static readonly string[] WidgetSections = { "Оверлей", "Лента", "Окно" };
+
+        private NavList widgetsNav;
+        private Panel[] widgetPanels;
+
         // ---------------------------------------------------------------- the page
 
         private void BuildWidgetsPage(Panel page)
         {
-            Settings cfg = shellCfg;
-            ReadWidgetSettings(cfg);
-            int x = Kit.PadX;
-            int fieldX = Kit.PadX + 300;
+            ReadWidgetSettings(shellCfg);
+
+            widgetsNav = Kit.Nav(page, WidgetSections, Kit.NavX, Kit.PadY, Kit.NavW);
+
+            // The 1 px rule between the list and the section, as tall as the list (Page.Settings.cs:44).
+            var rule = new Panel
+            {
+                Bounds = new Rectangle(Kit.SectionX - Kit.Gap16, Kit.PadY, 1, WidgetSections.Length * Kit.RowH),
+                BackColor = Theme.P.Line
+            };
+            page.Controls.Add(rule);
+
+            widgetPanels = new Panel[WidgetSections.Length];
+            for (int i = 0; i < WidgetSections.Length; i++)
+            {
+                var p = new Panel
+                {
+                    Bounds = new Rectangle(Kit.SectionX, 0, Kit.SectionW, Kit.PageH),
+                    BackColor = Color.Transparent,
+                    Visible = false
+                };
+                page.Controls.Add(p);
+                widgetPanels[i] = p;
+            }
+            BuildWidgetsOverlay(widgetPanels[0]);
+            BuildWidgetsFeed(widgetPanels[1]);
+            BuildWidgetsWindow(widgetPanels[2]);
+
+            widgetsNav.SelectedChanged += delegate { ShowWidgetSection(widgetsNav.SelectedIndex); };
+            int start = DebugStartWidgetSection();
+            if (start > 0 && start < WidgetSections.Length) widgetsNav.SelectedIndex = start;
+            ShowWidgetSection(widgetsNav.SelectedIndex);
+
+            // A profile load rebuilds the page, but the switch can also be flipped from elsewhere while
+            // the page is alive (OnShown, a hotkey, the host itself): re-read it then.
+            SettingsLoaded += delegate { ShowWidgets(); };
+        }
+
+        private void ShowWidgetSection(int idx)
+        {
+            for (int i = 0; i < widgetPanels.Length; i++) widgetPanels[i].Visible = i == idx;
+        }
+
+        // Dev aid for the screenshot harness, the twin of Page.Settings.cs' DebugStartSection:
+        // POE_WIDGETS_SECTION=<n> opens Widgets on section n. Harmless when unset - then the page opens
+        // on the switch, which is what a new owner needs first.
+        private static int DebugStartWidgetSection()
+        {
+            int n;
+            string v = Environment.GetEnvironmentVariable("POE_WIDGETS_SECTION");
+            return int.TryParse(v, out n) ? n : 0;
+        }
+
+        // A section is finished the way Party and screen is: its own themed bar, measured against its own
+        // children (never the page - docs/REDESIGN.md section 5), and the controls that end on the section's
+        // right edge stepped left of the bar's column if the bar is needed. All three sections fit their
+        // 398 px today, so the bar stays hidden and nothing moves; a row added later cannot push a control
+        // out of reach.
+        private static void SealWidgetSection(Panel s, Control[] pinned)
+        {
+            ShadScroll bar = Ui.Scroll(s);
+            bar.AfterLayoutMeasured(Kit.PadY);
+            int edge = ShadScroll.Needed(bar.ContentHeight, bar.ViewHeight) ? bar.Left - Kit.Gap4 : Kit.SectionW;
+            if (pinned == null) return;
+            foreach (Control c in pinned) c.Left = edge - c.Width;
+        }
+
+        // ------------------------------------------------------------------ Оверлей
+
+        private void BuildWidgetsOverlay(Panel s)
+        {
+            int x = 0;
             int y = Kit.PadY;
 
             // ---- the switch, and the one thing a new owner has to be told about his game's own settings.
-            chkOverlayWidgets = Kit.Check(page, "Show the overlay over the game chat", x, y);
+            chkOverlayWidgets = Kit.Check(s, "Show the overlay over the game chat", x, y);
             chkOverlayWidgets.Checked = overlayOn;
             // The ONE box for this switch now: SetOverlayOn syncs whatever `chkOverlay` points at,
             // and there is no second box on the settings page to disagree with it.
@@ -67,15 +159,17 @@ namespace PoeChatMacro
             };
             y += Kit.RowH + Kit.Gap4;
 
-            Kit.Note(page, "Чтобы оверлей лёг ровно на чат, в настройках интерфейса игры поставь "
-                         + "Chat Box Height в минимум и Chat Font Size = Small.",
-                     x, y, Kit.ClientW - 2 * Kit.PadX, 2 * Kit.LineH);
-            y += 2 * Kit.LineH + Kit.Gap12;
+            // The notes are narrower than they were (a section is 380 px, not the page's 528), so each one
+            // is given the height its own text needs at that width instead of a hand-counted line count.
+            const string chatSetup = "Чтобы оверлей лёг ровно на чат, в настройках интерфейса игры поставь "
+                                   + "Chat Box Height в минимум и Chat Font Size = Small.";
+            Kit.Note(s, chatSetup, x, y, Kit.SectionW, Kit.NoteHeight(chatSetup, Kit.SectionW));
+            y += Kit.NoteHeight(chatSetup, Kit.SectionW) + Kit.Gap12;
 
             // The party block cannot be seen without selling: it needs a round with somebody invited
             // and a calibrated panel. This puts a standing example on screen so he can place it,
             // judge the glass and check his calibration with nobody in the party.
-            var btnPayDemo = Kit.Button(page, PayDemoOn ? "Убрать пример" : "Показать пример", KitButton.Quiet, x, y, 0);
+            var btnPayDemo = Kit.Button(s, PayDemoOn ? "Убрать пример" : "Показать пример", KitButton.Quiet, x, y, 0);
             btnPayDemo.Click += delegate
             {
                 SetPayDemo(!PayDemoOn);
@@ -83,20 +177,30 @@ namespace PoeChatMacro
             };
             y += Kit.RowH + Kit.Gap4;
 
-            Kit.Note(page, "Пример строк оплаты напротив панели пати - выдуманные покупатели, "
-                         + "твоя цена. Ничего не записывается. Нужен оверлей включённым и "
-                         + "нажатая Calibrate, иначе строки не встанут напротив портретов.",
-                     x, y, Kit.ClientW - 2 * Kit.PadX, 3 * Kit.LineH);
-            y += 3 * Kit.LineH + Kit.Gap12;
+            const string demoNote = "Пример строк оплаты напротив панели пати - выдуманные покупатели, "
+                                  + "твоя цена. Ничего не записывается. Нужен оверлей включённым и "
+                                  + "нажатая Calibrate, иначе строки не встанут напротив портретов.";
+            Kit.Note(s, demoNote, x, y, Kit.SectionW, Kit.NoteHeight(demoNote, Kit.SectionW));
+
+            SealWidgetSection(s, null);
+        }
+
+        // ------------------------------------------------------------------ Лента
+
+        private void BuildWidgetsFeed(Panel s)
+        {
+            int x = 0;
+            int fieldX = Kit.SectionW - ChannelW;
+            int y = Kit.PadY;
 
             // ---- the four check boxes of the brief, in its own order, and the two bulk buttons.
-            Kit.Head(page, "What the feed shows", x, y);
+            Kit.Head(s, "What the feed shows", x, y);
             y += Kit.HeadH + Kit.Gap4;
 
-            chkFeedMine = FilterCheck(page, "My own lines, any channel", x, ref y, feedFilter.Mine);
-            chkFeedOut = FilterCheck(page, "My whispers out (@To)", x, ref y, feedFilter.WhispersOut);
-            chkFeedIn = FilterCheck(page, "Whispers to me (@From)", x, ref y, feedFilter.WhispersIn);
-            chkFeedOthers = FilterCheck(page, "Everybody else in the channel below", x, ref y, feedFilter.Others);
+            chkFeedMine = FilterCheck(s, "My own lines, any channel", x, ref y, feedFilter.Mine);
+            chkFeedOut = FilterCheck(s, "My whispers out (@To)", x, ref y, feedFilter.WhispersOut);
+            chkFeedIn = FilterCheck(s, "Whispers to me (@From)", x, ref y, feedFilter.WhispersIn);
+            chkFeedOthers = FilterCheck(s, "Everybody else in the channel below", x, ref y, feedFilter.Others);
 
             chkFeedMine.CheckedChanged += delegate { SetFilter(feedFilter.WithMine(chkFeedMine.Checked)); };
             chkFeedOut.CheckedChanged += delegate { SetFilter(feedFilter.WithWhispersOut(chkFeedOut.Checked)); };
@@ -104,15 +208,18 @@ namespace PoeChatMacro
             chkFeedOthers.CheckedChanged += delegate { SetFilter(feedFilter.WithOthers(chkFeedOthers.Checked)); };
 
             int allW = Kit.ButtonW("All on", KitButton.Quiet);
-            ShadButton allOn = Kit.Button(page, "All on", KitButton.Quiet, x, y, allW);
+            ShadButton allOn = Kit.Button(s, "All on", KitButton.Quiet, x, y, allW);
             allOn.Click += delegate { SetFilter(FeedFilter.AllOn(feedFilter.OthersChannel)); ShowFilter(); };
-            ShadButton allOff = Kit.Button(page, "All off", KitButton.Text, x + allW + Kit.Gap8, y,
+            ShadButton allOff = Kit.Button(s, "All off", KitButton.Text, x + allW + Kit.Gap8, y,
                                            Kit.ButtonW("All off", KitButton.Text));
             allOff.Click += delegate { SetFilter(FeedFilter.AllOff(feedFilter.OthersChannel)); ShowFilter(); };
             y += Kit.FormPitch;
 
-            Kit.Caption(page, "Channel for everybody else", x, y);
-            selFeedChannel = Kit.Select(page, fieldX, y, 140, null);
+            // The bubble hangs off the CAPTION, not the field: a field that ends on the section's right edge
+            // has no room after it for the badge, and Kit.Help would put it past the edge (the Settings page
+            // does the same with the steps pane, Page.Settings.cs:153).
+            Label chanCap = Kit.Caption(s, "Channel for everybody else", x, y);
+            selFeedChannel = Kit.Select(s, fieldX, y, ChannelW, null);
             selFeedChannel.SetItems(FeedChannels);
             selFeedChannel.SelectedItem = feedFilter.OthersChannel == FeedChannel.Global ? "Global" : "Trade";
             selFeedChannel.SelectedChanged += delegate
@@ -120,48 +227,57 @@ namespace PoeChatMacro
                 FeedChannel pick = selFeedChannel.SelectedItem == "Global" ? FeedChannel.Global : FeedChannel.Trade;
                 SetFilter(feedFilter.WithOthersChannel(pick));
             };
-            Kit.Help(page, selFeedChannel,
+            Kit.Help(s, chanCap,
                 "Глобал - пожарный шланг: порядка пятнадцати строк в минуту. "
                 + "Трейд спокойнее. Галочка выше включает эти чужие строки, "
                 + "этот выбор говорит, из какого они канала.", 440);
-            y += Kit.FormPitch + Kit.Gap8;
 
-            // ---- how the window itself looks.
-            Kit.Head(page, "The window", x, y);
-            y += Kit.HeadH + Kit.Gap4;
+            SealWidgetSection(s, new Control[] { selFeedChannel });
+        }
 
-            Kit.Caption(page, "Transparency (100 = solid)", x, y);
-            numGlass = Kit.Numeric(page, fieldX, y, Kit.FieldW, GlassMin, GlassMax, 5);
+        // ------------------------------------------------------------------ Окно
+
+        // Transparency, the feed's text size, the character name and "сброс позиции" - the four rows the one
+        // long column had pushed off the bottom of the window. The name belongs here and not with the filters:
+        // it is what tells the overlay which lines in the chat are his.
+        private void BuildWidgetsWindow(Panel s)
+        {
+            Settings cfg = shellCfg;
+            int x = 0;
+            int fieldX = Kit.SectionW - Kit.FieldW;
+            int y = Kit.PadY;
+
+            Kit.Caption(s, "Transparency (100 = solid)", x, y);
+            numGlass = Kit.Numeric(s, fieldX, y, Kit.FieldW, GlassMin, GlassMax, 5);
             numGlass.Value = overlayGlass;
             numGlass.ValueChanged += delegate { overlayGlass = numGlass.Value; PushGlassAndScale(); };
             y += Kit.FormPitch;
 
-            Kit.Caption(page, "Feed text size (%)", x, y);
-            numScale = Kit.Numeric(page, fieldX, y, Kit.FieldW, ScaleMin, ScaleMax, 10);
+            Kit.Caption(s, "Feed text size (%)", x, y);
+            numScale = Kit.Numeric(s, fieldX, y, Kit.FieldW, ScaleMin, ScaleMax, 10);
             numScale.Value = overlayScale;
             numScale.ValueChanged += delegate { overlayScale = numScale.Value; PushGlassAndScale(); };
             y += Kit.FormPitch;
 
-            Kit.Caption(page, "Character name", x, y);
-            inpCharName = Kit.Input(page, fieldX, y, 180, "as the game spells it");
+            // The bubble on the caption, for the reason given in BuildWidgetsFeed.
+            Label nameCap = Kit.Caption(s, "Character name", x, y);
+            inpCharName = Kit.Input(s, Kit.SectionW - CharNameW, y, CharNameW, "as the game spells it");
             inpCharName.Text = cfg != null && cfg.CharacterName != null ? cfg.CharacterName : characterName;
             inpCharName.Inner.TextChanged += delegate { characterName = inpCharName.Text.Trim(); RefreshOverlay(); };
-            Kit.Help(page, inpCharName,
+            Kit.Help(s, nameCap,
                 "Оверлею это нужно, чтобы отличить твои собственные строки от "
                 + "чужих. Программа дозаполняет имя сама, когда узнаёт в чате "
                 + "строку, которую только что напечатала.", 440);
             y += Kit.FormPitch;
 
             int resetW = Kit.ButtonW("Reset position", KitButton.Quiet);
-            ShadButton reset = Kit.Button(page, "Reset position", KitButton.Quiet, x, y, resetW);
+            ShadButton reset = Kit.Button(s, "Reset position", KitButton.Quiet, x, y, resetW);
             reset.Click += delegate { ResetOverlayPlace(); };
-            Kit.Help(page, reset,
+            Kit.Help(s, reset,
                 "Возвращает окно на чат игры: x 160-701, y 560-829 - чат при "
                 + "минимальной высоте и мелком шрифте.", 420);
 
-            // A profile load rebuilds the page, but the switch can also be flipped from elsewhere while
-            // the page is alive (OnShown, a hotkey, the host itself): re-read it then.
-            SettingsLoaded += delegate { ShowWidgets(); };
+            SealWidgetSection(s, new Control[] { numGlass, numScale, inpCharName });
         }
 
         // The profile into the form's fields. The four flags are stored INVERTED (Settings.FeedHide*), so a
