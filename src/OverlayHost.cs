@@ -169,8 +169,23 @@ namespace PoeChatMacro
         // and the window is exactly the rectangle it always was.
         private Rectangle feedScreen = Default();   // the feed's own rectangle, screen pixels
         private Rectangle blockScreen;              // the list's, screen pixels; Empty = no list
-        private Rectangle feedBox;                  // the same two in client pixels, which is what
+        private Rectangle feedBoxSet;               // the same two in client pixels, which is what
         private Rectangle blockBox;                 // every paint and hit test below works in
+
+        // With no player list the feed IS the client, and that is read LIVE rather than remembered:
+        // a cached box outlived the client it was measured from (setting ClientSize before the handle
+        // exists reports the bordered size inside the resize, so the box came out 14 px taller and
+        // wider than the window) and the feed, its scrollbar and its thumb were then drawn past the
+        // window's bottom and right edges. With a list the two parts keep the boxes Boxes() made.
+        private Rectangle feedBox
+        {
+            get
+            {
+                if (blockScreen.IsEmpty) return new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+                return feedBoxSet;
+            }
+            set { feedBoxSet = value; }
+        }
         private PayBlock pay = PayBlock.Nothing;
 
         private bool blockDrag;
@@ -277,9 +292,17 @@ namespace PoeChatMacro
 
         protected override void OnScaleChanged() { Relayout(); }
 
+        // The pinned header's own height. It GROWS: the notice, the wrapped strip and the chip rows
+        // (eleven more of them once the gear is open) all live in it, so it is never a constant - and
+        // it is capped by the feed's own box, because a header taller than the window would otherwise
+        // be painted past the bottom edge and leave the feed a negative view.
         public int StripHeight
         {
-            get { return (noteLines.Count + stripLines.Count + chipRows) * Kit.LineH; }
+            get
+            {
+                int want = (noteLines.Count + stripLines.Count + chipRows) * Kit.LineH;
+                return Math.Max(0, Math.Min(want, feedBox.Height));
+            }
         }
 
         // The feed's own window: what is left of the feed's part of the client under the pinned
