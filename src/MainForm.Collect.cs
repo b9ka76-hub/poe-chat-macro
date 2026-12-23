@@ -1,0 +1,530 @@
+﻿// The form's side of the collecting loop (payment design, section 11 - stage 2).
+//
+// src\Collector.cs is the controller: a state machine over injected seams and an injected clock. This file
+// IS its world. It runs the machine on one background thread -
+//
+//     while ((ms = run.Tick()) >= 0) Sleep(ms);
+//
+// - and answers it over the real program: src\ChatSender.cs for every typed line and for the input lease
+// each click is taken inside, PoeMouse for the clicks, Client.txt (MainForm.LogEngine.cs HearLine) for the
+// game's own `Trade accepted.` / `Trade cancelled.`, and src\Ledger.cs for the rows.
+//
+// It is written exactly like MainForm.Handover.cs, and for the same reasons: one predicate decides whether a
+// run is alive, every cancel path is keyed on that predicate, and the ledger is edited on the UI thread
+// only - the controller thread never touches a control, a file or the clipboard.
+//
+// The EYES and the ITEM READER are not here. They are the two sibling cores of this stage
+// (src\TradeSight.cs and the Ctrl+C reader), and this file only holds the fields they are plugged into:
+// while either is null the bind refuses to start and says which one is missing, which is the honest answer
+// in a half-wired tree and the only one that cannot press ACCEPT by accident.
+//
+// What the owner asked for, and where it is:
+//   «нажимать кнопку аццепт нужно только если ты видишь что тебе положили в трейд дивайны» - Collector A1.
+//   «если нам кидают трейд тогда это по очереди встает на первое место» - Collector A4, over CollectPlates.
+//   «аццепт это тоже говорит о том что трейд состоялся но лучше доп подтверждение чатом» - CollectHears
+//   feeds the run the game's own line, and nothing is credited until the click and the line agree.
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace PoeChatMacro
+{
+    internal sealed partial class MainForm : ICollectWorld
+    {
+        // ============================================================ the bind and the settings
+
+        // Its own hotkey id, beside HK_START (1), HK_STOP (2) and HK_MACRO_BASE (10).
+        private const int HK_COLLECT = 3;
+
+        private Keys collectKey = Keys.None;          // none = the bind is off, which is the default
+        private int collectRounds = 3;
+        private int collectWindowS = 12;
+        private int collectItemsS = 25;
+        private int collectAcceptS = 30;
+        private string collectRemind;                 // null = the built-in line; "" = say nothing
+
+        private HotkeyBox hkCollect;
+        private ShadNumeric numCollectRounds;
+        private ShadInput inpCollectRemind;
+
+        /// <summary>The one whisper an underpaid buyer gets, when the owner has not written his own. A
+        /// whisper, so it starts with `@`; {name}, {price}, {paid} and {left} are filled in.</summary>
+        internal const string CollectRemindDefault = "@{name} закинул {paid} из {price} div, добрось {left}";
+
+        internal const int CollectRoundsMax = 20;
+
+        // ============================================================ the run (UI thread, except where said)
+
+        private Collector collectRun;
+        private Thread collectThread;
+        private volatile CollectView collectLast;
+
+        // The two sibling cores of this stage, and the plate reader. Null until they are wired; the
+        // readiness check below refuses the bind by name while any of them is.
+        private volatile ITradeEyes collectEyes;
+        private volatile IItemReader collectReader;
+        private volatile ITradePlates collectPlates;
+
+        // Client.txt, as the watcher hears it. Appended on the watcher thread, drained on the controller's.
+        private readonly List<FeedParse> collectHeard = new List<FeedParse>();
+        private readonly object collectHeardLock = new object();
+        private volatile bool collectHearing;
+        private const int CollectHeardMax = 200;
+
+        // Where the cursor was before a click block, so it can be put back.
+        private int collectBackX, collectBackY;
+        private bool collectHaveCursor;
+
+        // The party ledger this run walks. One place, so the invite paths and the panel can be pointed at
+        // the same object without this file knowing how they fill it.
+        private Ledger collectLedger;
+
+        // ============================================================ the predicate
+
+        /// <summary>A run exists and has not finished. EVERY cancel path is keyed on this one.</summary>
+        internal bool CollectRunning()
+        {
+            Collector r = collectRun;
+            return r != null && !r.Finished;
+        }
+
+        /// <summary>What the panel and the rail read: the live run's view, else the last one, else off.</summary>
+        internal CollectView CollectNow()
+        {
+            Collector r = collectRun;
+            if (r != null) return r.View;
+            CollectView last = collectLast;
+            if (last != null) return last;
+            CollectView off = new CollectView();
+            off.Step = CollectStep.NotReady;
+            off.Detail = "сбор не запускался";
+            return off;
+        }
+
+        internal Ledger CollectLedgerNow() { return collectLedger; }
+
+        /// <summary>Hand this file the ledger to collect on. The invite paths own the filling of it; this
+        /// file only walks it and writes back what the trades say.</summary>
+        internal void CollectLedgerIs(Ledger ledger)
+        {
+            collectLedger = ledger;
+            if (ledger != null) Ledger.Save(DecisionLogDir, ledger);
+        }
+
+        // ============================================================ readiness
+
+        private CollectSettings CollectSettingsNow()
+        {
+            CollectSettings s = new CollectSettings();
+            s.Rounds = collectRounds;
+            s.WindowMs = Math.Max(1, collectWindowS) * 1000;
+            s.ItemsMs = Math.Max(1, collectItemsS) * 1000;
+            s.AcceptMs = Math.Max(1, collectAcceptS) * 1000;
+            s.InputWaitMs = Collector.InputRetryMs * 20;
+            s.Remind = collectRemind == null ? CollectRemindDefault : collectRemind;
+            return s;
+        }
+
+        /// <summary>"" when the bind may start a run, else the FIRST thing missing, in his words. The two
+        /// rows this core cannot see - the eyes of the trade window and the Ctrl+C reader - are named
+        /// outright: a collection that cannot read cannot decide whether to press ACCEPT, and his rule is
+        /// that it must never press it blind.</summary>
+        internal string CollectReady(CollectSettings s)
+        {
+            string why = CollectSettings.Ready(s);
+            if (why.Length > 0) return why;
+            if (sender == null) return "нет своей печати";
+            if (collectEyes == null) return "окно трейда ещё не читается";
+            if (collectReader == null) return "предметы в трейде ещё не читаются";
+            Ledger l = collectLedger;
+            if (l == null || l.Count == 0) return "тетрадь пуста - некого собирать";
+            if (l.Incomplete().Length == 0) return "все уже заплатили";
+            if (!StillTheGame()) return "окна игры нет";
+            return "";
+        }
+
+        // Every row that still owes, in invite order, as a snapshot: the ledger itself stays here.
+        private CollectRow[] CollectRowsNow()
+        {
+            Ledger l = collectLedger;
+            if (l == null) return new CollectRow[0];
+            LedgerRow[] rows = l.Incomplete();
+            List<CollectRow> list = new List<CollectRow>();
+            for (int i = 0; i < rows.Length; i++)
+            {
+                CollectRow r = new CollectRow();
+                r.Name = rows[i].Name;
+                r.Price = rows[i].Price;
+                r.Paid = rows[i].Paid;
+                list.Add(r);
+            }
+            return list.ToArray();
+        }
+
+        // ============================================================ the bind
+
+        /// <summary>The bind. A press with a run alive STOPS it - the second press is the stop, exactly as
+        /// the panic key and the game window going away are (section 11).</summary>
+        internal void CollectPressed()
+        {
+            if (CollectRunning()) { CancelCollect("the bind, pressed again"); return; }
+            StartCollect("the bind");
+        }
+
+        private void StartCollect(string why)
+        {
+            if (collectThread != null && !collectThread.IsAlive) collectThread = null;
+            if (CollectRunning()) return;
+
+            CollectSettings s = CollectSettingsNow();
+            string missing = CollectReady(s);
+            if (missing.Length > 0)
+            {
+                CollectView not = new CollectView();
+                not.Step = CollectStep.NotReady;
+                not.NotReady = missing;
+                not.Detail = "сбор не готов: " + missing;
+                collectLast = not;
+                J(Journal.Party, "collect not started (" + why + "): " + missing);
+                UpdateStatus("сбор оплаты не готов: " + missing);
+                RailChanged();
+                return;
+            }
+
+            CollectRow[] rows = CollectRowsNow();
+            Collector run = new Collector(this, collectEyes, collectReader, s, rows, new object(),
+                DateTime.UtcNow);
+            lock (collectHeardLock) collectHeard.Clear();
+            collectRun = run;
+            collectLast = run.View;
+            collectHearing = true;
+
+            Thread t = new Thread(delegate() { CollectLoop(run); });
+            t.IsBackground = true;
+            t.Name = "collect";
+            collectThread = t;
+            J(Journal.Party, "collect started (" + why + "): rows " + rows.Length
+                + ", rounds " + s.Rounds);
+            try { t.Start(); }
+            catch (Exception ex)
+            {
+                collectRun = null;
+                collectThread = null;
+                collectHearing = false;
+                J(Journal.Error, "the collect thread would not start: " + ex.Message);
+            }
+            RailChanged();
+        }
+
+        /// <summary>Every owner action that stops: Stop, F9, the panic key, a profile load, the window
+        /// closing. Safe to call with nothing running. A trade window that is open is NOT cancelled - it is
+        /// left to him, which is the whole of rule A2.</summary>
+        internal void CollectStopIfRunning(string why)
+        {
+            if (CollectRunning()) CancelCollect(why);
+        }
+
+        private void CancelCollect(string why)
+        {
+            Collector r = collectRun;
+            if (r == null) return;
+            CollectWhy reason = string.Equals(why, "panic", StringComparison.OrdinalIgnoreCase)
+                ? CollectWhy.Panic
+                : (string.Equals(why, "closing", StringComparison.OrdinalIgnoreCase)
+                    ? CollectWhy.Closing : CollectWhy.StoppedByOwner);
+            r.Cancel(reason, why);
+            // By TOKEN, like the handover's: the run is let go on the next line, so a withdraw that read
+            // `collectRun` for its token would find nothing and take nothing back.
+            if (sender != null) sender.Withdraw(r.Token, why);
+
+            CollectView was = r.View;
+            CollectView end = new CollectView();
+            end.Step = CollectStep.Failed;
+            end.Why = reason;
+            end.Round = was == null ? 1 : was.Round;
+            end.Rounds = was == null ? 1 : was.Rounds;
+            end.WindowOpen = was != null && was.WindowOpen;
+            end.Detail = end.WindowOpen ? "сбор остановлен, окно трейда оставлено тебе" : "сбор остановлен";
+            collectLast = end;
+            collectRun = null;
+            collectHearing = false;
+            J(Journal.Party, "collect cancelled: " + why
+                + (end.WindowOpen ? " (a trade window is left open for you)" : ""));
+            RailChanged();
+        }
+
+        private void CollectLoop(Collector run)
+        {
+            try
+            {
+                int ms;
+                while ((ms = run.Tick()) >= 0)
+                    if (ms > 0) Thread.Sleep(ms);
+            }
+            catch (Exception ex)
+            {
+                try { J(Journal.Error, "the collect thread died: " + ex.Message); }
+                catch (Exception) { }
+            }
+            finally { PostCollectEnd(run); }
+        }
+
+        private void PostCollectEnd(Collector run)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action<Collector>(CollectThreadEnded), run); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void CollectThreadEnded(Collector run)
+        {
+            if (IsDisposed) return;
+            if (!ReferenceEquals(collectRun, run)) return;        // already cancelled and replaced
+            collectLast = run.View;
+            collectRun = null;
+            collectThread = null;
+            collectHearing = false;
+            RailChanged();
+        }
+
+        // ============================================================ ICollectWorld: the world itself
+
+        DateTime ICollectWorld.Now { get { return DateTime.UtcNow; } }
+
+        bool ICollectWorld.GameInFront() { return StillTheGame(); }
+
+        bool ICollectWorld.TypingHeld()
+        {
+            WriterView w = WriterNow();
+            return w.Held || w.Suspended;
+        }
+
+        bool ICollectWorld.PanicDown() { return PoeInput.PanicKeyDown(); }
+
+        TradeRequest[] ICollectWorld.Requests()
+        {
+            ITradePlates plates = collectPlates;
+            if (plates == null) return new TradeRequest[0];
+            try
+            {
+                TradeRequest[] rs = plates.Read();
+                return rs == null ? new TradeRequest[0] : rs;
+            }
+            catch (Exception) { return new TradeRequest[0]; }
+        }
+
+        void ICollectWorld.TookRequest(TradeRequest request)
+        {
+            // The plate disappears off the screen the moment it is clicked, so the live reader needs no
+            // telling; a reader that keeps a list of its own clears it here.
+            ITradePlates plates = collectPlates;
+            ITradePlateSink sink = plates as ITradePlateSink;
+            if (sink != null) sink.Took(request);
+        }
+
+        List<FeedParse> ICollectWorld.TakeHeard()
+        {
+            lock (collectHeardLock)
+            {
+                if (collectHeard.Count == 0) return new List<FeedParse>();
+                List<FeedParse> taken = new List<FeedParse>(collectHeard);
+                collectHeard.Clear();
+                return taken;
+            }
+        }
+
+        /// <summary>Every line the watcher hears, handed to a live run. The watcher thread, so nothing here
+        /// may throw into its loop and nothing here waits.</summary>
+        private void CollectHears(string raw)
+        {
+            if (!collectHearing) return;
+            try
+            {
+                FeedParse feed = ChatLog.ParseFeed(raw);
+                if (feed.Channel != FeedChannel.System) return;
+                lock (collectHeardLock)
+                {
+                    if (collectHeard.Count >= CollectHeardMax) collectHeard.RemoveAt(0);
+                    collectHeard.Add(feed);
+                }
+            }
+            catch (Exception) { }
+        }
+
+        LineTicket ICollectWorld.Say(string line)
+        {
+            Collector r = collectRun;
+            if (sender == null || r == null) return null;
+            // LineSource.Handover: the one source the sender never ages out and never gates behind a
+            // desire, which is what a /tradewith needs after the boss is dead and the spam cycle is off.
+            return sender.Post(line, LineSource.Handover, r.Token);
+        }
+
+        void ICollectWorld.Withdraw(object token, string why)
+        {
+            if (sender == null) return;
+            sender.Withdraw(token, why);
+        }
+
+        InputLease ICollectWorld.EnterInput(int timeoutMs)
+        {
+            return sender == null ? new InputLease((Action)null, false, "нет печати") : sender.EnterInput(timeoutMs);
+        }
+
+        bool ICollectWorld.Click(int x, int y, out string error)
+        {
+            if (!collectHaveCursor) collectHaveCursor = PoeMouse.Where(out collectBackX, out collectBackY);
+            return PoeMouse.ClickAt(x, y, false, out error);
+        }
+
+        void ICollectWorld.CursorBack()
+        {
+            if (!collectHaveCursor) return;
+            string error;
+            if (StillTheGame()) PoeMouse.MoveTo(collectBackX, collectBackY, out error);
+        }
+
+        void ICollectWorld.Credit(string name, int divines)
+        {
+            PostCollect(new Action<object>(CollectCredit), new object[] { name, divines });
+        }
+
+        void ICollectWorld.Mark(string name, PayState state)
+        {
+            PostCollect(new Action<object>(CollectMark), new object[] { name, state });
+        }
+
+        void ICollectWorld.Ended(object token, CollectView end)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action<CollectView>(CollectEnded), end); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        void ICollectWorld.Journal(string line) { J(Journal.Party, line); }
+
+        private void PostCollect(Action<object> work, object arg)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(work, arg); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        // ------------------------------------------------- the ledger, on the UI thread only
+
+        private void CollectCredit(object arg)
+        {
+            object[] a = arg as object[];
+            if (a == null || collectLedger == null) return;
+            collectLedger = collectLedger.WithPayment((string)a[0], (int)a[1]);
+            Ledger.Save(DecisionLogDir, collectLedger);
+            RailChanged();
+        }
+
+        private void CollectMark(object arg)
+        {
+            object[] a = arg as object[];
+            if (a == null || collectLedger == null) return;
+            string name = (string)a[0];
+            switch ((PayState)a[1])
+            {
+                case PayState.Queued: collectLedger = collectLedger.WithQueued(name); break;
+                case PayState.RequestSent: collectLedger = collectLedger.WithRequestSent(name, DateTime.UtcNow); break;
+                case PayState.TradeOpen: collectLedger = collectLedger.WithTradeOpen(name); break;
+                case PayState.NoAnswer: collectLedger = collectLedger.WithNoAnswer(name); break;
+                default: return;
+            }
+            Ledger.Save(DecisionLogDir, collectLedger);
+            RailChanged();
+        }
+
+        private void CollectEnded(CollectView end)
+        {
+            if (IsDisposed) return;
+            collectLast = end;
+            if (end != null && end.WindowOpen)
+                UpdateStatus("сбор остановлен: окно трейда осталось открытым - закрой его сам");
+            RailChanged();
+        }
+
+        // ============================================================ the hotkey
+
+        /// <summary>Called from RebindHotkeys, after the Start and Stop keys. A key the owner cleared is not
+        /// a fault: RegisterHotKey is never called for Keys.None.</summary>
+        private bool RebindCollectHotkey()
+        {
+            if (!IsHandleCreated) return true;
+            UnregisterHotKey(Handle, HK_COLLECT);
+            Keys k = hkCollect != null ? hkCollect.Key : collectKey;
+            collectKey = k;
+            if (k == Keys.None) return true;
+            return RegisterHotKey(Handle, HK_COLLECT, HotkeyBox.ModifiersOf(k), HotkeyBox.VirtualKeyOf(k));
+        }
+
+        /// <summary>WndProc's one line: true when this press was ours and has been handled.</summary>
+        internal bool CollectHotkey(int id)
+        {
+            if (id != HK_COLLECT) return false;
+            CollectPressed();
+            return true;
+        }
+
+        // ============================================================ the settings rows
+
+        // One row after another from the y the caller is at, in Settings -> Party and screen, under the
+        // handover's own rows. Add-only: nothing above it moves.
+        private void BuildCollectRows(Panel s, ref int y)
+        {
+            int right = Kit.SectionW;
+
+            Kit.Caption(s, "Collect payment (bind)", 0, y);
+            hkCollect = Kit.Hotkey(s, right - Kit.FieldW * 2, y, Kit.FieldW * 2);
+            hkCollect.Key = collectKey;
+            hkCollect.KeyChanged += delegate { RebindHotkeys(); };
+            partyPinned.Add(hkCollect);
+            Kit.Help(s, hkCollect,
+                "Одна клавиша собирает оплату со всей пати: программа сама шлёт "
+                + "/tradewith по тетради сверху вниз, смотрит, что положили в "
+                + "чужую половину окна, читает каждый предмет через Ctrl+C и "
+                + "жмёт ACCEPT - но только если увидела там дивайны.\r\n\r\n"
+                + "Если не увидела - ждёт время и жмёт CANCEL. Если увидела, а "
+                + "подтверждения нет - НЕ отменяет: окно остаётся тебе. Отменить "
+                + "трейд, в который человек уже положил деньги, дороже всего "
+                + "остального.\r\n\r\n"
+                + "Трейд, который кидают НАМ, встаёт в очереди первым - даже "
+                + "если их прилетело три подряд.\r\n\r\n"
+                + "Кто уже торговал, второго трейда не получит: строка так и "
+                + "останется \"2/4\", галочки у неё нет.\r\n\r\n"
+                + "Второе нажатие той же клавиши, клавиша-паника и уход окна "
+                + "игры останавливают сбор. Открытое окно трейда она при этом "
+                + "не закрывает - закрой его сам.\r\n\r\n"
+                + "По умолчанию клавиша не назначена: пока она пуста, ничего из "
+                + "этого не происходит.",
+                470);
+            y += Kit.ListPitch;
+
+            Kit.Caption(s, "Rounds", 0, y);
+            numCollectRounds = Kit.Numeric(s, right - Kit.FieldW, y, Kit.FieldW, 1, CollectRoundsMax, 1);
+            numCollectRounds.Value = collectRounds;
+            numCollectRounds.ValueChanged += delegate { collectRounds = numCollectRounds.Value; };
+            partyPinned.Add(numCollectRounds);
+            y = Kit.Bottom(numCollectRounds) + Kit.Gap8;
+
+            Kit.Caption(s, "Remind an underpaid buyer", 0, y);
+            inpCollectRemind = Kit.Input(s, right - Kit.FieldW * 2, y, Kit.FieldW * 2, null);
+            inpCollectRemind.Text = collectRemind == null ? CollectRemindDefault : collectRemind;
+            inpCollectRemind.Inner.TextChanged += delegate { collectRemind = inpCollectRemind.Text; };
+            partyPinned.Add(inpCollectRemind);
+            y = Kit.Bottom(inpCollectRemind) + Kit.Gap8;
+        }
+    }
+
+    /// <summary>A plate reader that keeps a list of its own and wants telling what has been taken. Optional:
+    /// a reader that re-reads the screen every time needs none of it.</summary>
+    internal interface ITradePlateSink { void Took(TradeRequest request); }
+}
