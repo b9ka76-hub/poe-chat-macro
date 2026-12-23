@@ -65,7 +65,23 @@ namespace PoeChatMacro
             // A bare number counted as divines only after a haggling preposition.
             Offer("za 2", Haggle.OfferKind.Divines, 2.0, "bare number after za");
             Offer("for 2", Haggle.OfferKind.Divines, 2.0, "bare number after for");
-            Offer("za 2 runs", Haggle.OfferKind.Divines, 2.0, "bare number, a word after it");
+            Offer("za 2 voz", Haggle.OfferKind.Divines, 2.0, "bare number, a word after it");
+            Offer("за 2 возьмешь?", Haggle.OfferKind.Divines, 2.0, "the shape counted 34 times in the log");
+
+            // ...but a number that measures something else is not a price. The
+            // bare-number rule used to read «за 3 часа» as an offer of three
+            // divines and auto-invite a man who was asking about TIME at a price
+            // he never named (review 43, 2026-12-23). "za 2 runs" above said the
+            // same thing in English and is now what it always was: a count.
+            Offer("за 3 часа пройдешь?", Haggle.OfferKind.None, 0.0, "hours are not divines");
+            Offer("за 3 ходки", Haggle.OfferKind.None, 0.0, "runs are not divines");
+            Offer("за 2 раза", Haggle.OfferKind.None, 0.0, "nor two goes at it");
+            Offer("for 3 hours", Haggle.OfferKind.None, 0.0, "the same in English");
+            Offer("za 2 runs", Haggle.OfferKind.None, 0.0, "and the English runs");
+            // A real offer with a unit word elsewhere in the line still counts:
+            // only the word right after the number decides.
+            Offer("за 2 дива за 3 часа", Haggle.OfferKind.Divines, 2.0,
+                "a named currency is the offer, whatever follows the other number");
 
             // Nothing to act on.
             Offer("invite pls", Haggle.OfferKind.None, 0.0, "no number at all");
@@ -140,6 +156,22 @@ namespace PoeChatMacro
             Haggle strict = new Haggle(3, 0, 3.0, 25, new FixedChance(0));
             TestKit.Eq(strict.Decide("Buyereleven", "2 div", 9.0).Action,
                 Haggle.HaggleAction.TooCheap, "zero allowance refuses any discount");
+
+            // A pasted or troll number past int range used to come back as a
+            // TAKE at -2147483648 div: the cast wrapped, the discount
+            // subtraction overflowed straight past the TooCheap guard, and
+            // LedgerRow.Make then refused the row - so the player was invited
+            // owing nothing, with no row on the panel and no debt to follow
+            // (review 44, 2026-12-23).
+            Haggle big = Rule(new FixedChance(0));
+            Haggle.Decision huge = big.Decide("Buyerseventeen", "дам 10000000000 див", 0.5);
+            TestKit.Eq(huge.Action, Haggle.HaggleAction.NotHaggling,
+                "an offer past int range is above the asking price, not a haggle");
+            TestKit.Ok(huge.PriceDiv >= 1, "and never a price below one divine");
+            TestKit.Eq(Haggle.PriceForHand(Haggle.ReadOffer("10000000000 div"), 3), 3,
+                "the hand-invite price does not wrap either");
+            TestKit.Eq(Haggle.PriceForHand(Haggle.ReadOffer("za 2"), 3), 2,
+                "control: an ordinary offer is still the price");
         }
 
         private static void Dice()

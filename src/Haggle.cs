@@ -152,7 +152,7 @@ namespace PoeChatMacro
             if (offer.Kind == OfferKind.Ambiguous)
                 return new Decision(HaggleAction.NotTaken, _basePriceDiv, "the number is ambiguous");
 
-            int offered = (int)offer.Divines;
+            int offered = Whole(offer.Divines);
             if (offered >= _basePriceDiv)
                 return new Decision(HaggleAction.NotHaggling, _basePriceDiv, "the asking price or more");
 
@@ -195,7 +195,23 @@ namespace PoeChatMacro
             if (offer.Kind != OfferKind.Divines && offer.Kind != OfferKind.Fractional)
                 return basePriceDiv;
             if (offer.Divines <= 0.0) return basePriceDiv;
+            // A number that does not fit in a price is not a price: a pasted or
+            // troll amount above int range used to wrap to -2147483648 here and
+            // in Decide (measured 2026-12-23), and a row refused for price < 1
+            // means a player invited owing nothing, on no panel and in no
+            // debtors file. Nothing usable to go on -> the base price.
+            if (offer.Divines > int.MaxValue) return basePriceDiv;
             return (int)Math.Ceiling(offer.Divines - 0.0000001);
+        }
+
+        // The offered sum as a price. The cast is the whole point: (int) of a
+        // double past int range wraps to int.MinValue, and the discount
+        // subtraction below it then overflows straight past the TooCheap guard.
+        private static int Whole(double divines)
+        {
+            if (divines <= 0.0) return 0;
+            if (divines >= int.MaxValue) return int.MaxValue;
+            return (int)divines;
         }
 
         // ------------------------------------------------------------------
@@ -276,6 +292,19 @@ namespace PoeChatMacro
                     continue;
                 }
 
+                // A number that measures something which is not money: «за 3
+                // часа», «за 3 ходки», "for 3 hours". The bare-number rule used
+                // to read those as an offer of three divines and, inside the
+                // discount window, auto-invite a man at a price he never named
+                // (measured 2026-12-23). The word right after the number is what
+                // decides, so a real offer elsewhere in the line still counts.
+                if (MeasuresSomethingElse(unitAfter))
+                {
+                    i = j;
+                    prevWord = unitAfter;
+                    continue;
+                }
+
                 // No unit on either side: a bare number. It is a price only if the
                 // message names one somewhere ("за 2", "for 2").
                 bareCount++;
@@ -306,6 +335,24 @@ namespace PoeChatMacro
         {
             for (int i = 0; i < Prepositions.Length; i++)
                 if (word == Prepositions[i]) return true;
+            return false;
+        }
+
+        // Words that count something other than money, as stems: the time and
+        // the number of runs are what buyers ask about in the same shape a price
+        // is offered in («за 3 часа» against «за 3 дива»). Kept deliberately
+        // short - a word NOT in this list is still read as a bare number, which
+        // is the shape the measurement found 34 times in 1451 whispers, so
+        // «за 2 возьмешь?» is an offer as it always was.
+        private static readonly string[] OtherUnits =
+        { "час", "мин", "ход", "раз", "попыт", "заход", "прогон", "круг", "трай",
+          "hour", "min", "run", "map", "try", "tries", "time", "day", "week", "attempt" };
+
+        private static bool MeasuresSomethingElse(string word)
+        {
+            if (string.IsNullOrEmpty(word)) return false;
+            for (int i = 0; i < OtherUnits.Length; i++)
+                if (word.StartsWith(OtherUnits[i], StringComparison.Ordinal)) return true;
             return false;
         }
 
