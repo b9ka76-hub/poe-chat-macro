@@ -324,6 +324,8 @@ namespace PoeChatMacro
     //   grabbed within <ms>            the window copied the screen (GrabHook heard it)
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
+    //   set <path> = <value>           write one value into the window (the settings area; E2EUi.Set)
+    //   click <caption>                click the one shown, enabled button or switch that says it (E2EUi.Click)
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -345,7 +347,8 @@ namespace PoeChatMacro
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
                                                    "queued", "journal", "status", "grabbed" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame" };
+                                                     "count", "last", "nojournal", "field", "check", "frame",
+                                                     "set", "click" };
 
         public bool Expects
         {
@@ -392,7 +395,7 @@ namespace PoeChatMacro
                 st.Kind = rest.Substring(0, k);
                 rest = rest.Substring(k + 1).Trim();
             }
-            if (st.Verb == "count" || st.Verb == "field")
+            if (st.Verb == "count" || st.Verb == "field" || st.Verb == "set")
             {
                 int eq = rest.LastIndexOf(" = ", StringComparison.Ordinal);
                 if (eq < 0) { error = "\"" + st.Verb + "\" wants \"<what> = <value>\": " + line; return null; }
@@ -622,6 +625,14 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+
+                // The settings area's own two steps (E2ESettingsScenarios.cs, E2EUi).
+                case "set":
+                    detail = E2EUi.Set(h, st.Arg, st.Want);
+                    return detail.Length == 0;
+                case "click":
+                    detail = E2EUi.Click(h, st.Arg);
+                    return detail.Length == 0;
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
