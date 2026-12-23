@@ -93,6 +93,7 @@ namespace PoeChatMacro
             ASecondRoundHearsFromTheScreen();
             ThePanelShapeIsOnlyReadUnderItsLock();
             AFailingCaptureDoesNotPinTheBar();
+            APinnedLineSurvivesTheRebuild();
             OldProfilesStayOff();
             TheSequenceIsWired();
             TheCursorAlwaysGoesBack();
@@ -102,6 +103,8 @@ namespace PoeChatMacro
             NothingClipsTheWindow();
             CollapseNeverEnablesStart();
             HotkeysIgnoreTheCollapse();
+            AClearedHotkeyIsNotAFault();
+            AManualLapIsNotRewound();
             NothingIsLitWhileStopped();
             TheRailSaysWhatTheSenderIsDoing();
             TheActiveVersionIsNotLit();
@@ -3475,6 +3478,56 @@ namespace PoeChatMacro
             finally { bar.Dispose(); }
         }
 
+        // ---------------------------------------------------------------
+        // A pinned line has to outlive the bar it was written to. BuildUi
+        // clears the window and BuildShell makes a NEW StatusBarView whose
+        // pinned text is empty, so a pin written before that rebuild reached a
+        // bar nobody would ever see again. The one that matters is the
+        // auto-invite sentence: AdoptInviteSettings pins it at the TOP of
+        // BuildUi, where a profile load begins, and the owner then read only
+        // 'Profile "X" loaded.' - the silence the pin exists to prevent (E2E
+        // settings S4, profile-notice-lost-on-rebuild).
+        // ---------------------------------------------------------------
+        private static void APinnedLineSurvivesTheRebuild()
+        {
+            TestKit.Suite("A pinned line survives the rebuild a profile load does");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                StatusBarView first = (StatusBarView)F(f, "statusBar");
+                TestKit.Ok(first != null, "the window has a status bar");
+                if (first == null) return;
+
+                // The load he complained about: a profile with the auto-invite
+                // off, adopted and the window rebuilt, all inside one BuildUi.
+                SetF(f, "inviteOn", true);
+                Settings off = (Settings)Call(f, "CaptureSettings");
+                off.InviteOn = false;
+                Call(f, "BuildUi", off);
+
+                StatusBarView now = (StatusBarView)F(f, "statusBar");
+                TestKit.Ok(!ReferenceEquals(now, first), "the rebuild really did throw the old bar away");
+                TestKit.Eq(now.Shown, MainForm.AutoInviteOffByProfile, "and his sentence is on the new one");
+
+                // The routine line LoadProfile writes straight after it cannot
+                // push the pin out - that is what pinning is for.
+                Call(f, "UpdateStatus", "Profile \"e2e-quiet\" loaded.");
+                TestKit.Eq(now.Shown, MainForm.AutoInviteOffByProfile,
+                    "the line the load writes next does not push it out");
+                TestKit.Eq(F(now, "routine"), "Profile \"e2e-quiet\" loaded.",
+                    "which is still underneath it, as the routine line");
+
+                // And a pin whose time is up is NOT brought back: the bar must
+                // not put an old evening's note back on a window he rebuilt.
+                Call(f, "SayPinned", "Экран: откалибровано", 0);
+                Call(f, "BuildUi", off);
+                TestKit.Eq(((StatusBarView)F(f, "statusBar")).Shown, "Profile \"e2e-quiet\" loaded.",
+                    "a pin whose time is up is not restored by the next rebuild");
+            }
+            finally { f.Dispose(); }
+        }
+
         // The seam itself, without threads.
         private static void ClassificationSeam()
         {
@@ -4507,6 +4560,134 @@ namespace PoeChatMacro
         }
 
         // ---------------------------------------------------------------
+        // A key the owner CLEARED is not a fault. RegisterHotKey is never
+        // called for Keys.None, so nothing can be holding it and nothing
+        // refused it: the rail's fault lever must stay dark and the status bar
+        // must say it is not set. The check used to read
+        // "ks != Keys.None && RegisterHotKey(...)", which short-circuits to
+        // false, so an emptied key came back as refused and the window told him
+        // another program had taken the key he had just cleared (E2E settings
+        // S7, hotkey-none-is-a-fault).
+        //
+        // Safe wherever this suite is run, the owner's own desktop included:
+        // with both keys cleared RebindHotkeys registers NOTHING, so no key of
+        // his is taken from him here.
+        // ---------------------------------------------------------------
+        private static void AClearedHotkeyIsNotAFault()
+        {
+            TestKit.Suite("A hotkey the owner cleared is not a fault");
+
+            // The sentence on its own: every answer a rebind can give.
+            TestKit.Eq(MainForm.HotkeyLine(Keys.None, true, Keys.None, true, ""),
+                "горячие клавиши не назначены",
+                "both cleared: not set, and not a word about another program");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.F8, true, Keys.F9, true, ""),
+                "горячие клавиши F8 / F9 работают", "both registered: they work");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.None, true, Keys.F9, true, ""),
+                "горячие клавиши F9 работают",
+                "a cleared key is not named among the ones that work");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.F8, false, Keys.None, true, ""),
+                "F8 занята другой программой — выбери другую клавишу: Settings -> Typing and window",
+                "one taken, one cleared: only the taken one is named, and in the singular");
+            TestKit.Eq(MainForm.HotkeyLine(Keys.F8, false, Keys.F9, false, "  · макросов 2"),
+                "F8 / F9 заняты другой программой — выбери другие клавиши: Settings -> Typing and window"
+                + "  · макросов 2",
+                "both taken: both named, and what the macros did is still on the end");
+
+            // And on the window itself, through the real RebindHotkeys. The
+            // handle is made AFTER both keys are cleared, so the rebind
+            // OnHandleCreated does registers nothing either.
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ((HotkeyBox)F(f, "hkStart")).Key = Keys.None;
+                ((HotkeyBox)F(f, "hkStop")).Key = Keys.None;
+                foreach (object m in (Array)F(f, "macros")) SetF(m, "Key", 0);
+                TestKit.Ok(!f.IsHandleCreated, "no handle yet, so nothing has been registered");
+                TestKit.Ok(f.Handle != IntPtr.Zero, "the window has a handle now");   // -> RebindHotkeys
+                Call(f, "RebindHotkeys");
+
+                TestKit.Ok((bool)F(f, "hotkeyStartOk") && (bool)F(f, "hotkeyStopOk"),
+                    "neither cleared key is stored as refused");
+                TestKit.Eq(((StatusBarView)F(f, "statusBar")).Shown, "горячие клавиши не назначены",
+                    "and the status bar says they are not set");
+
+                Call(f, "RailChanged");
+                RailModel m2 = ((RailView)F(f, "rail")).Model;
+                TestKit.Ok(m2.Run != RailRun.Fault, "the rail's lever is not lit as broken, it says " + m2.Run);
+                TestKit.Ok(string.IsNullOrEmpty(m2.FaultText),
+                    "and it has no fault sentence to paint: \"" + m2.FaultText + "\"");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
+        // F8 in manual mode is the Start lever's twin, and the lever has
+        // refused a click while the sender runs since the redesign (Shell.cs
+        // BuildRunButtons: "if (running) return;"). F8 did not: ManualCycle
+        // wrote stepIndex = 0 and LaunchWorker then returned at "the worker is
+        // alive" without undoing it, so the lap in flight carried on from step
+        // 0 and the advert went into the SAME trade channel twice (E2E sender
+        // S2b, manual-f8-rewinds-the-lap).
+        //
+        // The refusal is what is checked here; no sender is started, as
+        // nowhere in this suite is. That one press really does send one lap is
+        // the E2E's job - it has a window with a sink to type into.
+        // ---------------------------------------------------------------
+        private static void AManualLapIsNotRewound()
+        {
+            TestKit.Suite("A manual lap is not rewound by a second press");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                // Belt and braces, as the inbox suite does it: even if a line
+                // escaped, it would wait for a window that does not exist.
+                ((ShadInput)F(f, "inpWindow")).Inner.Text = "ZZZ-no-such-window-ZZZ";
+                ((ShadCheck)F(f, "chkFocus")).Checked = true;
+                var sent = new List<string>();
+                SetF(f, "sendSink", new Action<string>(sent.Add));
+                ((ShadCheck)F(f, "chkManual")).Checked = true;
+
+                // In the middle of a lap: the channel is joined, the advert is
+                // the step still being typed, and the sender is running.
+                SetF(f, "stepIndex", 1);
+                SetF(f, "running", true);
+                Call(f, "ManualCycle");
+                TestKit.Eq(F(f, "stepIndex"), 1, "a press during a lap leaves the lap where it stands");
+                TestKit.Eq(sent.Count, 0, "and types nothing of its own");
+
+                // The other half of the same state: the stop has been posted
+                // (running is false already) but the sender's thread has not
+                // left yet, so LaunchWorker would refuse - and the rewind would
+                // be all that the press did.
+                SetF(f, "running", false);
+                Thread alive = new Thread(delegate() { Thread.Sleep(1500); });
+                alive.IsBackground = true;
+                alive.Start();
+                SetF(f, "worker", alive);
+                try
+                {
+                    Call(f, "ManualCycle");
+                    TestKit.Eq(F(f, "stepIndex"), 1, "a press behind a sender that has not left yet is refused too");
+                    TestKit.Eq(F(f, "running"), false, "and starts nothing");
+                    TestKit.Eq(sent.Count, 0, "and still types nothing");
+                }
+                finally { SetF(f, "worker", null); }
+
+                // Which end of ManualCycle the guard is at, pinned in the text:
+                // the bug was that the rewind was written FIRST and refused
+                // afterwards, by a LaunchWorker that could not undo it.
+                string body = CodeOnly(Body(Src("Program.cs"), "private void ManualCycle(") ?? "");
+                int asks = body.IndexOf("running");
+                int rewind = body.IndexOf("stepIndex = 0");
+                TestKit.Ok(asks >= 0 && rewind > asks,
+                    "ManualCycle asks whether something is already running BEFORE it rewinds the lap");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // ---------------------------------------------------------------
         // The colour law (docs/REDESIGN.md section 4.2): Live means "happening
         // right now", so a stopped window holds no Live at all, and Await is
         // painted only by the rail, never by a control. This is the control
@@ -4585,10 +4766,12 @@ namespace PoeChatMacro
                 RailSays(rail, RailRun.PartyFull, "Пати полная", "a full party, stopped");
                 SetF(f, "engine", null);
 
-                // A Start key another program holds. The fault names both keys,
-                // the way RebindHotkeys' own status line does.
-                Keys ks = ((HotkeyBox)F(f, "hkStart")).Key, kp = ((HotkeyBox)F(f, "hkStop")).Key;
-                string fault = HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp) + " заняты другой программой";
+                // A Start key another program holds. The fault names the key that
+                // was refused - and only that one: the Stop key registered, so it
+                // is not in the sentence (MainForm.HotkeyTaken, which RebindHotkeys'
+                // own status line is built from too).
+                Keys ks = ((HotkeyBox)F(f, "hkStart")).Key;
+                string fault = HotkeyBox.KeyName(ks) + " занята другой программой";
                 SetF(f, "hotkeyStartOk", false);
                 Call(f, "RailChanged");
                 RailSays(rail, RailRun.Fault, fault, "a Start key that could not be registered");

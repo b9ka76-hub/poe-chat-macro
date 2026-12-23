@@ -786,8 +786,19 @@ namespace PoeChatMacro
         }
 
         // One hotkey press = one full cycle (join channel + post), then advance.
+        //
+        // A press while a lap is still being typed is REFUSED, as the Start lever
+        // refuses its own click (Shell.cs BuildRunButtons: "if (running) return;").
+        // Without this guard F8 rewound the lap: stepIndex = 0 was written first and
+        // LaunchWorker then returned at "worker != null && worker.IsAlive" without
+        // undoing it, so the sender - still inside OneStep, with the advert in flight
+        // - carried on from step 0 and posted the advert into the SAME trade channel
+        // twice (E2E sender S2b, manual-f8-rewinds-the-lap). A live sender with
+        // `running` already false is the other half of the same thing: nothing would
+        // start, and the rewind would be all the press did.
         private void ManualCycle()
         {
+            if (running || (worker != null && worker.IsAlive)) return;
             if (!InitRun()) return;
             stepIndex = 0;
             LaunchWorker(true);

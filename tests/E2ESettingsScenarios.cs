@@ -22,19 +22,19 @@ namespace PoeChatMacro
     //   * a profile file written BEFORE today's fields existed - the keys are
     //     simply absent from the JSON - and every new switch read off it;
     //   * the one sentence the owner must not miss when a profile carries the
-    //     auto-invite off - in the journal, where it lands, and on the status
-    //     bar, where it does not (the first of the two known failures below);
+    //     auto-invite off - in the journal and on the status bar, which the same
+    //     profile load rebuilds under it;
     //   * switching profiles while a round is running;
     //   * the hotkeys rebound, and what the window says when they are refused;
     //   * the collapse chevron;
     //   * Save with the profile name empty.
     //
-    // Two REAL defects are kept here as KNOWN FAILURES, named in Bugs below and
-    // asserted by the last step of their scenario (the intended behaviour, which
-    // fails today and will fail the day it is fixed, so the mark comes off):
-    //   profile-notice-lost-on-rebuild  the auto-invite-off sentence is pinned on
-    //                                   a status bar that BuildUi then replaces;
-    //   hotkey-none-is-a-fault          a hotkey the owner cleared is reported as
+    // Two REAL defects were found here and are FIXED; the steps that reported
+    // them as KNOWN FAILURES are ordinary, counted steps now, and the Bugs table
+    // below (empty) says what each one was:
+    //   profile-notice-lost-on-rebuild  the auto-invite-off sentence was pinned on
+    //                                   a status bar that BuildUi then replaced;
+    //   hotkey-none-is-a-fault          a hotkey the owner cleared was reported as
     //                                   taken by another program.
     //
     // Every name, advert, token and key in this file is invented. The Telegram
@@ -123,7 +123,7 @@ namespace PoeChatMacro
                                 AltFixture, false, SwitchMidRound),
                 new E2EScenario("S6. the hotkeys rebound: the keys are kept, and the window says they are taken",
                                 NoFixtures, false, HotkeysRebound),
-                new E2EScenario("S7. a hotkey the owner cleared is reported as taken by another program",
+                new E2EScenario("S7. a hotkey the owner cleared is not a fault: the window says it is not set",
                                 NoFixtures, false, HotkeyNoneIsAFault),
                 new E2EScenario("S8. the collapse chevron folds the window to the rail and the round goes on",
                                 NoFixtures, false, CollapseChevron),
@@ -134,31 +134,21 @@ namespace PoeChatMacro
 
         // The program's bugs these scenarios found. A "known" step names one; it
         // is reported, never counted, and fails the day it passes.
-        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
-        {
-            {
-                "profile-notice-lost-on-rebuild",
-                "The one sentence a profile load must not lose never reaches the status bar. AdoptInviteSettings "
-                + "pins it (statusBar.SayPinned, 12 s) at the TOP of BuildUi - Program.cs line 881 - and BuildShell, "
-                + "further down the SAME BuildUi at line 900, assigns a brand-new StatusBarView whose pinned text is "
-                + "empty and then calls Say(pendingStatus); Controls.Clear() in between has already detached the bar "
-                + "the pin was written to. So the owner loads a profile that carries the auto-invite off and reads "
-                + "'Profile \"X\" loaded.' on the bar - exactly the silence the pin was added to prevent. Only the "
-                + "APP journal line survives, and the pin's own comment ('long enough to survive the two routine "
-                + "lines a profile load writes after this one') shows the rebuild was not accounted for "
-                + "(MainForm.Settings.cs AdoptInviteSettings, Program.cs BuildUi, Shell.cs BuildShell)"
-            },
-            {
-                "hotkey-none-is-a-fault",
-                "A hotkey the owner deliberately CLEARED is reported as a fault and as taken by another program: "
-                + "RebindHotkeys computes 'a = ks != Keys.None && RegisterHotKey(...)', so Keys.None short-circuits "
-                + "to false without RegisterHotKey ever being called - this is NOT the window station's refusal - "
-                + "and the window then stores hotkeyStartOk = false, which is the rail's fault light "
-                + "(docs/REDESIGN.md section 12, whose own comment says a form that registers nothing 'has nothing "
-                + "to complain about'), and says 'None / None заняты другой программой - выбери другие клавиши' "
-                + "(Program.cs RebindHotkeys)"
-            }
-        };
+        //
+        // Both of this area's findings are FIXED, so the table is empty and every
+        // step here is counted. What they were, and what the scenarios that found
+        // them now assert instead:
+        //   profile-notice-lost-on-rebuild  the auto-invite-off sentence was pinned
+        //       at the top of BuildUi, on the status bar BuildShell then replaced,
+        //       so the owner read only 'Profile "X" loaded.'. The pin is kept on
+        //       the form now and put back on the new bar (Shell.cs SayPinned /
+        //       RestorePin); S4's last steps are the proof.
+        //   hotkey-none-is-a-fault          'a = ks != Keys.None && RegisterHotKey(...)'
+        //       short-circuited, so a key the owner had CLEARED came back as a fault
+        //       and as taken by another program. It is '||' now, and the sentence
+        //       about taken keys names only keys he really chose (Program.cs
+        //       RebindHotkeys, HotkeyTaken); S6 and S7 are the proof.
+        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>();
 
         // ------------------------------------------------------------------ the settings a scenario starts from
 
@@ -466,12 +456,13 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------------------ S4
 
-        // The journal half of the promise holds; the status-bar half does not,
-        // and the last step says so as a KNOWN FAILURE (profile-notice-lost-on-rebuild).
-        // The journal line and the pin are written by the same two lines of
-        // AdoptInviteSettings, one after the other - so the journal line landing
-        // here is the proof that SayPinned ran too, and that what is missing is
-        // the bar it was written to, not the decision to write it.
+        // Both halves of the promise: the journal line and the line he reads on
+        // the bar. They are written by the same two lines of AdoptInviteSettings,
+        // one after the other, at the TOP of BuildUi - and BuildUi then replaces
+        // the bar they were written to, which is how the sentence used to be lost
+        // (profile-notice-lost-on-rebuild, fixed: Shell.cs SayPinned/RestorePin).
+        // The last two steps are that fix: the routine line of the load is there,
+        // the pin stands over it, and Shown is what the owner's eye lands on.
         private static readonly string[] AutoInviteOffSaid =
         {
             "set       selProfile.SelectedItem = e2e-quiet",
@@ -487,9 +478,10 @@ namespace PoeChatMacro
             "nojournal INVITE sent Buyer1",
             "nojournal DECIDE action=invite",
             "count     /invite Buyer1 = 0",
-            "// what the bar shows him instead of his sentence",
+            "// the routine line a load always writes, and his sentence pinned over it",
             "field     statusBar.routine = Profile \"e2e-quiet\" loaded.",
-            "known profile-notice-lost-on-rebuild: field statusBar.pinned = автоинвайт выключен — так сохранено в профиле"
+            "field     statusBar.pinned = автоинвайт выключен — так сохранено в профиле",
+            "field     statusBar.Shown = автоинвайт выключен — так сохранено в профиле"
         };
 
         // ------------------------------------------------------------------ S5
@@ -519,11 +511,12 @@ namespace PoeChatMacro
         // ALWAYS come back refused here and the happy wording - "горячие клавиши
         // F8 / F9 работают" - cannot be reached at all. That is this scenario's
         // red line. What it does prove: the keys the owner chose are kept, the
-        // refusal names them, and a rebind types nothing and runs nothing.
+        // refusal names them - only them, the Stop key being empty at the first
+        // step - and a rebind types nothing and runs nothing.
         private static readonly string[] HotkeysRebound =
         {
             "set       hkStart.Key = F8",
-            "status    F8 / None заняты другой программой   within 2000",
+            "status    F8 занята другой программой — выбери другую клавишу   within 2000",
             "set       hkStop.Key = F9",
             "red:      status горячие клавиши F8 / F9 работают   within 1500",
             "status    F8 / F9 заняты другой программой — выбери другие клавиши   within 2000",
@@ -546,9 +539,11 @@ namespace PoeChatMacro
 
         // ------------------------------------------------------------------ S7
 
-        // The finding, kept as a KNOWN FAILURE. Cleared keys are the one case
-        // the station cannot be blamed for: with Keys.None the && short-circuits
-        // and RegisterHotKey is never called.
+        // Cleared keys are the one case the station cannot be blamed for: with
+        // Keys.None RegisterHotKey is never called at all, so nothing refused
+        // anything. The window used to answer that both were taken by another
+        // program and to light the rail's fault lever over them
+        // (hotkey-none-is-a-fault, fixed in Program.cs RebindHotkeys).
         private static readonly string[] HotkeyNoneIsAFault =
         {
             "set       hkStart.Key = F8",
@@ -558,9 +553,14 @@ namespace PoeChatMacro
             "set       hkStart.Key = None",
             "field     hkStart.key = None",
             "field     hkStop.key = None",
-            "// today the window tells him another program took the key he just cleared",
-            "status    None / None заняты другой программой   within 2000",
-            "known hotkey-none-is-a-fault: field hotkeyStartOk = True"
+            "// not a fault and not taken: not set",
+            "red:      status None / None заняты другой программой   within 1500",
+            "status    горячие клавиши не назначены   within 2000",
+            "field     hotkeyStartOk = True",
+            "field     hotkeyStopOk = True",
+            "// and the rail's lever is not lit as broken: there is no fault to paint",
+            "field     rail.Model.Run = Idle",
+            "field     rail.Model.Word = Ожидание"
         };
 
         // ------------------------------------------------------------------ S8

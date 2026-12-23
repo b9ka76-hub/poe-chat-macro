@@ -98,7 +98,9 @@ namespace PoeChatMacro
             if (wasOn && !inviteOn)
             {
                 J(Journal.App, "profile loaded: " + AutoInviteOffByProfile);
-                if (statusBar != null) statusBar.SayPinned(AutoInviteOffByProfile, AutoInviteOffPinMs);
+                // Through the form's own SayPinned (Shell.cs), never straight at the bar: this runs at the TOP
+                // of BuildUi and the bar it would write to is replaced further down the same call.
+                SayPinned(AutoInviteOffByProfile, AutoInviteOffPinMs);
             }
             inviteSlots = cfg.InviteSlots;
             onlyGameFull = cfg.InviteOnlyGameFull;

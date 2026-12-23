@@ -141,6 +141,9 @@ namespace PoeChatMacro
             // A rebuild (a profile load) keeps whatever the collapse button last said; the first build is expanded.
             ApplyCollapse();
             statusBar.Say(pendingStatus);
+            // The routine line is not the only one the new bar owes him: a line pinned before the rebuild was
+            // written to the bar this one replaces. RestorePin puts it back (see SayPinned).
+            RestorePin();
             RailChanged();
         }
 
@@ -520,17 +523,44 @@ namespace PoeChatMacro
             return m;
         }
 
-        // A bound Start or Stop key that RebindHotkeys could not register. Worded as RebindHotkeys' own status line
-        // words it (no new Russian): both names, then "заняты другой программой".
+        // A Start or Stop key that RebindHotkeys could not register, in RebindHotkeys' own words - the one
+        // sentence builder both use (Program.cs HotkeyTaken), so the rail and the status bar never disagree.
+        // Only a key the owner really CHOSE can be held by another program: one he cleared is not a fault and
+        // is not named here (Program.cs RebindHotkeys, E2E settings S7).
         private string HotkeyFault()
         {
             Keys ks = StartKey(), kp = StopKey();
-            bool bad = (ks != Keys.None && !hotkeyStartOk) || (kp != Keys.None && !hotkeyStopOk);
-            if (!bad) return "";
-            return HotkeyBox.KeyName(ks) + " / " + HotkeyBox.KeyName(kp) + " заняты другой программой";
+            return HotkeyTaken(ks, ks != Keys.None && !hotkeyStartOk, kp, kp != Keys.None && !hotkeyStopOk);
         }
 
         // ---------------------------------------------------------------- status bar (section 5.2)
+
+        // The pinned line, kept where it outlives the bar it was written to. BuildUi throws the whole window away
+        // (Controls.Clear) and BuildShell makes a NEW StatusBarView whose pinned text is empty - so a pin written
+        // before that rebuild reached a bar nobody would ever see again. The one that matters is the auto-invite
+        // sentence: AdoptInviteSettings pins it at the TOP of BuildUi, where a profile load begins, and the owner
+        // then read only 'Profile "X" loaded.' - exactly the silence the pin exists to prevent (E2E settings S4,
+        // profile-notice-lost-on-rebuild). Every pin goes through SayPinned and comes back with RestorePin.
+        private string pinnedLine = "";
+        private DateTime pinnedUntil = DateTime.MinValue;
+
+        /// <summary>Pins a line in the status bar and remembers it, so the next rebuild can put it back.</summary>
+        private void SayPinned(string text, int pinMs)
+        {
+            pinnedLine = text ?? "";
+            pinnedUntil = DateTime.Now.AddMilliseconds(pinMs);
+            if (statusBar != null && !statusBar.IsDisposed) statusBar.SayPinned(pinnedLine, pinMs);
+        }
+
+        /// <summary>Puts the remembered pin on the bar BuildShell has just made, for the time it has left.
+        /// A pin whose time is up is dropped instead: the rebuild must not bring back yesterday's line.</summary>
+        private void RestorePin()
+        {
+            if (statusBar == null || pinnedLine.Length == 0) return;
+            int left = (int)(pinnedUntil - DateTime.Now).TotalMilliseconds;
+            if (left <= 0) { pinnedLine = ""; return; }
+            statusBar.SayPinned(pinnedLine, left);
+        }
 
         // The screen buttons report into lblScreen, which lives on Settings, and SayScreen pins each note to the
         // status bar itself, so a calibration or a hand-over can be followed from Session too. A note written into
