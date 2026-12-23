@@ -699,12 +699,14 @@ namespace PoeChatMacro
             Scene s = AfterTheClick(Cfg());
             s.Notices.Add(N(NoticeKind.BecameLeader, Runner));
             Until(s, delegate { return Said(s, "say:%"); }, 400);
+
+            // a "You have left the party." that is ALREADY on the stack when /leave is posted - so it has
+            // to go on BEFORE StartLeave takes its baseline, which is the tick the echo below releases.
+            // (Added after the /leave instead, it is a NEW plate and confirming is then correct - which is
+            // what the helper `Left` does and what this test used to assert the opposite of.)
+            s.Notices.Add(N(NoticeKind.YouLeft, ""));
             s.W.Heard.Add(PartyLine("Owner1", EchoOf(s.Say)));
             Until(s, delegate { return Said(s, "say:/leave"); }, 400);
-
-            // a "You have left the party." that was ALREADY on the stack when /leave was posted
-            s.Notices.Add(N(NoticeKind.YouLeft, ""));
-            s.W.TypeAtOnce = false;                              // the /leave is still merely queued
             Tick(s, 2);
             TestKit.Eq(s.W.EndedCount, 0, "старая плашка ухода ничего не подтверждает");
             TestKit.Ok(s.Run.View.Step != HandoverStep.Done, "и Done не наступил");
