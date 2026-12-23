@@ -47,6 +47,7 @@ namespace PoeChatMacro
             E2EInviteScenarios.RunAll();
             E2EPartyScenarios.RunAll();
             E2ETelegramScenarios.RunAll();
+            E2EScreenScenarios.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0
