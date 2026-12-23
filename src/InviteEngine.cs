@@ -197,6 +197,11 @@ namespace PoeChatMacro
         // Read by the refill in SeeParty, and by the tests.
         public bool WasFull { get { return _wasFull; } }
 
+        // ForgetPartyReading ran: the handover gave this round back before the click, so the one rule above
+        // is suspended for the next man who steps out. One resume, then it is spent - his «больше не
+        // добирать» still holds for the fill after that, and only Start (NewRound) grants another.
+        private bool _gaveBack;
+
         public int Arrived;
 
         // What the party panel on screen last showed, or -1 when nothing has
@@ -310,6 +315,7 @@ namespace PoeChatMacro
             _roundEnd = DateTime.MinValue;
             _announced = false;
             _wasFull = false;
+            _gaveBack = false;
             Seen = -1;
             _seenAt = DateTime.MinValue;
             FillSeconds = -1.0;
@@ -354,9 +360,13 @@ namespace PoeChatMacro
             Seen = -1;
             _seenAt = DateTime.MinValue;
             PartyFull = false;
-            // Cleared with it: once a round has been full a short count never re-opens it (SeeParty), and
-            // the give-back is the program itself saying this round continues.
-            _wasFull = false;
+            // Once a round has been full a short count never re-opens it (_wasFull, SeeParty), and the
+            // give-back is the program itself saying this round continues - so the next man who steps out
+            // must re-open it. Clearing _wasFull here did NOT buy that: the party is still full, so the very
+            // next readable frame is a full count and SeeParty latches it again before anybody leaves. The
+            // round HAS been full, so _wasFull stays true and says so; this says the give-back handed the
+            // round back, and the refill honours it exactly once (consumed where it resumes).
+            _gaveBack = true;
         }
 
         // What this person said in the last few minutes, without recording
@@ -637,10 +647,14 @@ namespace PoeChatMacro
 
             // Short again. Whether that re-opens the round is his setting - and
             // never once this round has been full (WasFull, above): from then
-            // on a free slot is his to fill, by pressing Start.
-            if (PartyFull && !_wasFull && _cfg.ResumeOnLeave && runOn)
+            // on a free slot is his to fill, by pressing Start. The one
+            // exception is a round the handover gave back (_gaveBack): that is
+            // the program saying this round is still recruiting.
+            if (PartyFull && (!_wasFull || _gaveBack) && _cfg.ResumeOnLeave && runOn)
             {
                 PartyFull = false;
+                // The give-back bought this one resume and no more.
+                _gaveBack = false;
                 // The budget follows the truth: with two of five gone, two
                 // more may be invited, whatever the invite counter said.
                 InvitesSent = count;
