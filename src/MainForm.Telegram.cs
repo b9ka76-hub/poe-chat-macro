@@ -948,7 +948,11 @@ namespace PoeChatMacro
             string error;
             if (Tg.Send(token, chat, text, Tg.TimeoutMs, ok, out id, out error))
             {
-                J(Journal.Tg, TgDetail(ok ? "send (done line)" : "send (failure line)", true, ""));
+                // "refusal line", not "failure line": the SEND went through. «Сбоев телеграма» counts a TG
+                // row whose detail holds "fail" (src\Journal.cs), so a notice that Telegram delivered
+                // perfectly used to be counted as Telegram misbehaving - 12 against a true 10 on his own
+                // 22 December, over-reporting on exactly the evenings something else went wrong.
+                J(Journal.Tg, TgDetail(ok ? "send (done line)" : "send (refusal line)", true, ""));
                 lock (tgLines)
                 {
                     TgLine l = new TgLine();

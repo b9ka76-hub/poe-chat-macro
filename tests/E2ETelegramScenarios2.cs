@@ -60,6 +60,13 @@ namespace PoeChatMacro
 
         public static void RunAll()
         {
+            // These three open no window - they build the form and read it, the
+            // way the wiring suite does - so they run before the station guard
+            // below and on any window station.
+            TokenIsMaskedLikeTheKey();
+            NoSuccessfulSendSaysFail();
+            TheBoxLowersPartySlots();
+
             TestKit.Suite("E2E Telegram refusals: 429, \"message to edit not found\", a body that is not JSON");
             if (Environment.UserInteractive)
             {
@@ -91,6 +98,197 @@ namespace PoeChatMacro
                 Environment.SetEnvironmentVariable("POE_REDESIGN_TAB", null);
                 Environment.SetEnvironmentVariable("POE_SETTINGS_SECTION", null);
             }
+        }
+
+        // ==================================================================
+        // Three readings of the window and the journal that need no round.
+        // ==================================================================
+        //
+        // A field of the form, by name; and a click the way E2EHarness.Press
+        // clicks - through the protected OnClick, which is what a ShadCheck
+        // toggles on and what a ShadButton raises its Click from.
+        private static object F(object o, string name)
+        {
+            System.Reflection.FieldInfo fi = o.GetType().GetField(name,
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            if (fi == null) throw new Exception("no field " + name + " on " + o.GetType().Name);
+            return fi.GetValue(o);
+        }
+
+        private static void ClickIt(Control c)
+        {
+            c.GetType().GetMethod("OnClick", System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+                .Invoke(c, new object[] { EventArgs.Empty });
+        }
+
+        // The bot token used to be painted in clear on Settings > Telegram while the gateway key two
+        // sections above it was masked and had a Show button of its own. It is the one secret that hands a
+        // stranger the bot - and on 2026-12-23 a screenshot of that page cost a trip to BotFather.
+        //
+        // NOTHING HERE READS OR PRINTS EITHER VALUE: every check below is about the box's style and the
+        // button beside it. A test that printed the token to prove it was hidden would be the leak.
+        private static void TokenIsMaskedLikeTheKey()
+        {
+            TestKit.Suite("Settings: the bot token is masked, like the gateway key");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                ShadInput token = (ShadInput)F(f, "inpTgToken");
+                ShadInput key = (ShadInput)F(f, "inpApiKey");
+                TestKit.Ok(token != null && key != null, "both secret boxes exist");
+                if (token == null || key == null) return;
+
+                TestKit.Ok(key.Inner.UseSystemPasswordChar,
+                    "the gateway key is masked - the pattern the token now copies");
+                TestKit.Ok(token.Inner.UseSystemPasswordChar,
+                    "and the bot token is masked too: a screenshot of this page cannot carry it");
+
+                Panel tg = TestKit.SettingsSection(f, "Telegram");
+                ShadButton show = tg == null ? null : TestKit.ButtonUnder(tg, "Show");
+                TestKit.Ok(show != null, "the Telegram section has a Show button of its own");
+                if (show == null) return;
+
+                ClickIt(show);
+                TestKit.Ok(!token.Inner.UseSystemPasswordChar && show.Text == "Hide",
+                    "Show reveals it and turns into Hide, as the key's button does");
+                ClickIt(show);
+                TestKit.Ok(token.Inner.UseSystemPasswordChar && show.Text == "Show",
+                    "and Hide puts it back");
+
+                // The placeholder survives the mask: the kit paints its own cue (CueBox), so an empty box
+                // still says what shape a token has.
+                TestKit.Eq(token.Placeholder, "8123456789:AAH...",
+                    "the empty box still shows what a token looks like");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // «Сбоев телеграма» counts a TG row whose detail holds "fail" (src\Journal.cs). The detail of a
+        // NOTICE that Telegram delivered perfectly used to be "send (failure line) ok", so every refusal the
+        // program reported to his phone was counted as Telegram misbehaving: 12 against a true 10 on his own
+        // 22 December, over-reporting on exactly the evenings something else went wrong.
+        //
+        // The details are not typed out here: they are READ OFF THE FORM'S OWN SOURCE and every one of them
+        // is then run through the real Journal.Summarize. So the check is about what the program actually
+        // writes, and the next detail named "...failed over..." cannot slip in either.
+        private static void NoSuccessfulSendSaysFail()
+        {
+            TestKit.Suite("Telegram: a successfully sent line is not a Telegram failure");
+
+            DateTime at = new DateTime(2026, 12, 22, 21, 0, 0);
+
+            // The control first, so a summary that counts nothing at all cannot pass as a fix: a send that
+            // really did not go through is still a failure of Telegram's.
+            string[] control = { Journal.Line(at, Journal.Tg, MainForm.TgDetail("send (line)", false, "timeout")) };
+            TestKit.Ok(Journal.Summarize(control).Contains("Сбоев телеграма: 1"),
+                "a send that did not go through is a Telegram failure: " + One(Journal.Summarize(control)));
+
+            string src = TestKit.FormSource();
+            if (src == null)
+            {
+                TestKit.Skip("every ok detail the form writes", "no src\\Program.cs beside tests\\");
+                return;
+            }
+            System.Text.RegularExpressions.MatchCollection ms = System.Text.RegularExpressions.Regex.Matches(src,
+                @"TgDetail\(\s*(?:[A-Za-z0-9_]+\s*\?\s*)?""(?<a>[^""]*)""\s*(?::\s*""(?<b>[^""]*)""\s*)?,\s*(?<ok>true|false)\b");
+            var details = new List<string>();
+            foreach (System.Text.RegularExpressions.Match m in ms)
+            {
+                if (m.Groups["ok"].Value != "true") continue;
+                string[] both = { "a", "b" };
+                foreach (string g in both)
+                    if (m.Groups[g].Success && !details.Contains(m.Groups[g].Value)) details.Add(m.Groups[g].Value);
+            }
+            TestKit.Walked(details.Count, 10, "the details the form writes with ok = true");
+
+            var lines = new List<string>();
+            var says = new List<string>();
+            foreach (string what in details)
+            {
+                lines.Add(Journal.Line(at, Journal.Tg, MainForm.TgDetail(what, true, "")));
+                if (what.IndexOf("fail", StringComparison.OrdinalIgnoreCase) >= 0) says.Add(what);
+            }
+            string summary = Journal.Summarize(lines.ToArray());
+            TestKit.Ok(summary.Contains("Сбоев телеграма: 0"),
+                "a day of nothing but successful sends is a day of no Telegram failures: " + One(summary));
+            TestKit.Check(says.Count == 0, "and not one of those details holds \"fail\", which the summary counts",
+                string.Join("; ", says.ToArray()));
+        }
+
+        // The automatic handover works with FOUR buyers and no more: the game's party holds six, the sixth
+        // seat is the runner's, and he has to be in it while the owner still is to be made its leader. Party
+        // slots is five out of the box, so ticking the box used to arm nothing at all and leave a refusal
+        // reason behind. The owner's call on 2026-12-23: the box lowers the field and says so.
+        private static void TheBoxLowersPartySlots()
+        {
+            TestKit.Suite("Settings: ticking the automatic handover lowers Party slots to four");
+
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                // The two fours are pinned to each other: the one the page sets (MainForm.HandoverMaxSlots)
+                // and the one the core refuses a fifth over (HandoverSettings.Ready). Neither can drift alone.
+                int max = (int)F(f, "HandoverMaxSlots");
+                HandoverSettings cfg = new HandoverSettings();
+                cfg.RunnerAccount = "Runner#1234";
+                cfg.RunnerChar = "Runnerman";
+                cfg.Say = "%плачу Runnerman";
+                cfg.Slots = max;
+                TestKit.Eq(HandoverSettings.Ready(cfg), "", "the core takes the " + max + " the page sets");
+                cfg.Slots = max + 1;
+                TestKit.Ok(HandoverSettings.Ready(cfg).Length > 0,
+                    "and refuses one more: " + HandoverSettings.Ready(cfg));
+
+                ShadNumeric slots = (ShadNumeric)F(f, "numSlots");
+                ShadCheck box = (ShadCheck)F(f, "chkAutoHandover");
+                Label note = (Label)F(f, "lblHandoverSlots");
+                TestKit.Ok(slots != null && box != null && note != null,
+                    "the field, the box and the line that explains them exist");
+                if (slots == null || box == null || note == null) return;
+                TestKit.Eq(note.Text, "", "the line says nothing until there is something to say");
+
+                // Five is what Party slots is out of the box (src\Program.cs, inviteSlots).
+                TestKit.Eq(slots.Value, max + 1, "Party slots starts at " + (max + 1) + ", one too many");
+                TestKit.Eq(F(f, "inviteSlots"), max + 1, "and the engine agrees with the field");
+                slots.Value = max + 1;              // whatever a profile beside the exe may have said
+                ClickIt(box);
+                TestKit.Ok(box.Checked, "the box is ticked");
+                TestKit.Eq(slots.Value, max, "Party slots came down to " + max);
+                TestKit.Eq(F(f, "inviteSlots"), max, "and the engine was told, not just the field");
+                TestKit.Ok(note.Text.Length > 0
+                        && note.Text.IndexOf(max.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal) >= 0
+                        && note.Text.IndexOf("бегун", StringComparison.Ordinal) >= 0,
+                    "and the section says what it did and why: " + One(note.Text));
+                // Its own Visible bit and a real rectangle inside the section: a line nobody can read is not
+                // a line. (Control.Visible is false for every child of a form that was never shown.)
+                TestKit.Ok(TestKit.OwnVisible(note) && note.Height > 0 && note.Width > 0
+                        && TestKit.IsDescendant(note, TestKit.SettingsSection(f, "Party and screen")),
+                    "on a line he can actually see, in the section the box is in");
+
+                // He can put it back, and nothing undoes him: the handover then refuses as it did before.
+                slots.Value = max + 1;
+                TestKit.Eq(slots.Value, max + 1, "he can set the bigger number again - his field, his call");
+
+                // And it keeps its hands off a number that is already small enough.
+                ClickIt(box);                       // clear
+                ClickIt(box);                       // tick again, over the bigger number
+                TestKit.Eq(slots.Value, max, "ticking it again lowers it again");
+                slots.Value = 2;
+                ClickIt(box);                       // clear
+                note.Text = "";
+                ClickIt(box);                       // tick over two
+                TestKit.Eq(slots.Value, 2, "two slots are left alone: only a bigger number is in the way");
+                TestKit.Eq(note.Text, "", "and nothing is said when nothing was done");
+            }
+            finally { f.Dispose(); }
+        }
+
+        private static string One(string s)
+        {
+            return (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
         }
 
         private static E2EScenario[] Scenarios()
