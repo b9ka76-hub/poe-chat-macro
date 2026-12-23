@@ -141,21 +141,17 @@ namespace PoeChatMacro
 
         // The program's bugs these scenarios found. A "known" step names one; it
         // is reported, never counted, and fails the day it passes.
-        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
-        {
-            {
-                "tg-429-hammered",
-                "A 429 does not slow the round message down by one millisecond. Telegram answers \"Too Many "
-                + "Requests: retry after 5\" and puts retry_after in the body; the program reads the description "
-                + "and nothing else. TgPushRound compares the new text against tgShown, which a failed attempt "
-                + "deliberately leaves alone, and tgLastEdit - the 15-second throttle - is written only after a "
-                + "success, so neither gate holds. The clock tick that runs every 500 ms therefore starts the "
-                + "worker again, and sendMessage is re-asked about twice a second for as long as Telegram keeps "
-                + "refusing - which is exactly what makes Telegram hold the chat longer, and fills the journal and "
-                + "the decision feed twice a second while it does (MainForm.Telegram.cs TgPushRound/TgWorker, "
-                + "Program.cs clockTimer.Tick; Tg.Post reads no header and no parameters.retry_after)"
-            }
-        };
+        //
+        // Empty since tg-429-hammered was fixed. That one said: a 429 did not
+        // slow the round message down by one millisecond. Telegram answers
+        // "Too Many Requests: retry after 5" and nothing read the number, so
+        // the half-second clock tick re-asked sendMessage about twice a second
+        // for as long as Telegram kept refusing - which is what makes Telegram
+        // hold the chat longer. MainForm now keeps the moment Telegram asked
+        // to be left until (tgQuietUntil, written by KeepTgWait off
+        // Tg.RetryAfterMs) and no push before it asks again; TG2's last step
+        // is what holds it to that.
+        private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>();
 
         // ------------------------------------------------------------------ TG1
         //
@@ -205,8 +201,9 @@ namespace PoeChatMacro
         // The round message under the same refusal, with the questions off so
         // that nothing but the round message talks to Telegram and the rate can
         // be measured. Asking again is RIGHT - the message would otherwise stop
-        // updating for the rest of the round; the rate it is asked again at is
-        // the bug, and it is kept as one.
+        // updating for the rest of the round; asking again twice a second was
+        // the bug, and the wait Telegram itself names is what the last step
+        // holds the program to.
 
         private static readonly string[] Refused429Round =
         {
@@ -223,8 +220,9 @@ namespace PoeChatMacro
             "typed     /trade 2 en                      within 20000",
             "red:      journal TG send (round message) ok   within 2000",
             "nojournal TG send (round message) ok",
-            "// Telegram asked for five seconds. Twice a second is what it gets:",
-            "known tg-429-hammered: bot rate sendMessage * 2   for 3000"
+            "// Telegram asked for five seconds and gets them: whatever the clock tick",
+            "// does, no more than one attempt can fall inside any three of them.",
+            "bot       rate sendMessage * 1                 for 3000"
         };
 
         // ------------------------------------------------------------------ TG3

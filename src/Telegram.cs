@@ -690,6 +690,57 @@ namespace PoeChatMacro
             return error.IndexOf("not modified", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        // Telegram holds a bot to about one message a second per chat, and when
+        // it has had enough it says so AND says for how long: 429, the
+        // description "Too Many Requests: retry after 5", and the same number
+        // again as parameters.retry_after in the body. Asking again before that
+        // is up is what makes it hold the chat longer, so the caller must wait.
+        public static bool RateLimited(string error)
+        {
+            if (string.IsNullOrEmpty(error)) return false;
+            return error.IndexOf("Too Many Requests", StringComparison.OrdinalIgnoreCase) >= 0
+                || error.IndexOf(RetryKey, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // What a rate limit costs when Telegram names no number we can read:
+        // asking again at once is the one answer that is certainly wrong.
+        public const int RateWaitMs = 5000;
+        // And the longest wait that is a number rather than a misreading: an
+        // hour is the longest Telegram asks for.
+        public const int MaxRateWaitMs = 3600000;
+
+        // How long Telegram asked to be left alone, in milliseconds; 0 when it
+        // asked nothing of the kind. The number is read out of the description,
+        // which is what every call here hands back - it carries the same
+        // seconds as parameters.retry_after, and the body is gone by then.
+        public static int RetryAfterMs(string error)
+        {
+            if (!RateLimited(error)) return 0;
+            int seconds = RetryAfterSeconds(error);
+            if (seconds <= 0) return RateWaitMs;
+            if (seconds > MaxRateWaitMs / 1000) return MaxRateWaitMs;
+            return seconds * 1000;
+        }
+
+        private const string RetryKey = "retry after";
+
+        // The digits after "retry after", or 0 when there are none. Nine at
+        // most: a longer run of them is not a number of seconds.
+        private static int RetryAfterSeconds(string error)
+        {
+            int at = error.IndexOf(RetryKey, StringComparison.OrdinalIgnoreCase);
+            if (at < 0) return 0;
+            int i = at + RetryKey.Length;
+            while (i < error.Length && error[i] == ' ') i++;
+            var sb = new StringBuilder();
+            while (i < error.Length && error[i] >= '0' && error[i] <= '9' && sb.Length < 9)
+                sb.Append(error[i++]);
+            int n;
+            if (!int.TryParse(sb.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                return 0;
+            return n;
+        }
+
         // The id Telegram reports for a message it just accepted.
         public static int IdFrom(string json)
         {

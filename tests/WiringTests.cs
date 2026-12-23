@@ -80,6 +80,7 @@ namespace PoeChatMacro
             APushFromAFinishedRoundIsTakenAway();
             ProfileIdsDoNotClobberLiveOnes();
             AFailedEditIsTriedAgain();
+            A429IsWaitedOut();
             ScreenSettingsSurvive();
             ScreenButtonsWaitForTheGame();
             PartyCounterReachesTheRail();
@@ -2187,6 +2188,122 @@ namespace PoeChatMacro
             }
         }
 
+        // The other half of a refusal: Telegram saying "Too Many Requests:
+        // retry after 5" means do not ask for five seconds. The clock tick
+        // pushes the round message every 500 ms and nothing remembered the
+        // wait, so a refused send was re-asked about twice a second for as
+        // long as Telegram kept refusing - which is what makes Telegram hold
+        // the chat longer (E2E TG2, tests\E2ETelegramScenarios2.cs). The ticks
+        // are made here by hand, because the tick is all the clock does.
+        private static void A429IsWaitedOut()
+        {
+            TestKit.Suite("Telegram: a 429 is waited out");
+
+            string prefix = "http://127.0.0.1:8780/";        // 8781 up are the other fakes'
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            // Counted by path, not by request: a form from a test before this
+            // one can still have a Telegram worker of its own on the way out,
+            // and Tg.Api is one field for all of them - its edits landed here
+            // and read as this form asking again (measured 2026-12-23). This
+            // token is nobody else's.
+            const string Token = "429:WAIT";
+            string mine = "/" + Token + "/sendMessage";
+            int asked = 0;
+            object gate = new object();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    try
+                    {
+                        string path = ctx.Request.Url.AbsolutePath;
+                        using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8)) r.ReadToEnd();
+                        if (string.Equals(path, mine, StringComparison.Ordinal)) lock (gate) asked++;
+                        // Telegram's own 429: the seconds in the description
+                        // and in parameters, and no Retry-After header.
+                        byte[] data = Encoding.UTF8.GetBytes(
+                            "{\"ok\":false,\"error_code\":429,\"description\":\"Too Many Requests: retry after 5\""
+                            + ",\"parameters\":{\"retry_after\":5}}");
+                        ctx.Response.StatusCode = 429;
+                        ctx.Response.StatusDescription = "Too Many Requests";
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            Form f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                SetF(f, "tgOn", true);
+                SetF(f, "tgToken", Token);
+                SetF(f, "tgChat", "424242");
+                SetF(f, "tgStatusId", 0);          // no round message yet: this is a send
+
+                Call(f, "TgPushRound", true);
+                int one = 0;
+                for (int i = 0; i < 80 && one < 1; i++)
+                {
+                    lock (gate) one = asked;
+                    if (one < 1) Thread.Sleep(50);
+                }
+                TestKit.Eq(one, 1, "the round message is sent once and Telegram refuses it");
+
+                // A second of clock ticks, and a round starting or stopping on
+                // top of them: Telegram asked for five seconds and gets them.
+                for (int i = 0; i < 20; i++)
+                {
+                    Call(f, "TgPushRound", false);
+                    if (i == 10) Call(f, "TgPushRound", true);
+                    Thread.Sleep(50);
+                }
+                int still;
+                lock (gate) still = asked;
+                TestKit.Eq(still, 1, "twenty ticks and a force later it has still been asked once");
+
+                // The wait runs out: the very next tick asks again, once - the
+                // message must not stop updating for the rest of the round.
+                SetF(f, "tgQuietUntil", DateTime.UtcNow.AddMilliseconds(-1));
+                int two = 0;
+                for (int i = 0; i < 80 && two < 2; i++)
+                {
+                    Call(f, "TgPushRound", false);        // the tick, as the clock would bring it
+                    lock (gate) two = asked;
+                    if (two < 2) Thread.Sleep(50);
+                }
+                TestKit.Eq(two, 2, "the first tick after the wait tries again");
+
+                for (int i = 0; i < 10; i++) { Call(f, "TgPushRound", false); Thread.Sleep(50); }
+                int after;
+                lock (gate) after = asked;
+                TestKit.Eq(after, 2, "and the refusal it got for that one buys another wait");
+            }
+            finally
+            {
+                Tg.Api = was;
+                f.Dispose();
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
+            }
+        }
+
         // The calibrated geometry is worthless if it does not survive a theme
         // switch or a restart: without it the program would quietly go back to
         // measuring a panel it has never seen.
@@ -3503,34 +3620,55 @@ namespace PoeChatMacro
 
             DecisionLog off = new DecisionLog();
             off.Add(t, -1, false, false, "BUY", "a", "+", "invite 1/5");
-            TestKit.Eq(off.Health(false), "word list (gateway off)",
+            TestKit.Eq(off.Health(false, false), "word list (gateway off)",
                 "the owner turned the gateway off");
 
             DecisionLog ok = new DecisionLog();
             ok.Add(t, 1.2, true, false, "BUY", "a", "+", "invite 1/5");
             ok.Add(t.AddSeconds(5), 1.4, true, false, "BUY", "b", "+", "invite 2/5");
-            TestKit.Eq(ok.Health(true), "gateway ok - 1.3s avg - 0 errors",
+            TestKit.Eq(ok.Health(true, false), "gateway ok - 1.3s avg - 0 errors",
                 "a healthy gateway shows its average");
 
             DecisionLog down = new DecisionLog();
             for (int i = 0; i < 3; i++)
                 down.Add(t.AddSeconds(i), -1, false, true, "BUY", "c" + i, "+", "invite 1/5");
-            TestKit.Eq(down.Health(true), "gateway unreachable - using the word list",
+            TestKit.Eq(down.Health(true, false), "gateway unreachable - using the word list",
                 "nothing but failures reads as unreachable");
 
             // One timeout among good answers is a count, not a verdict.
             down.Add(t.AddSeconds(9), 2.0, true, false, "BUY", "d", "+", "invite 2/5");
-            TestKit.Eq(down.Health(true), "gateway ok - 2.0s avg - 3 errors",
+            TestKit.Eq(down.Health(true, false), "gateway ok - 2.0s avg - 3 errors",
                 "one good answer back and the errors are counted, not fatal");
 
             // Only the last 20 decisions count, so an old outage ages out.
             for (int i = 0; i < 20; i++)
                 down.Add(t.AddSeconds(20 + i), 1.0, true, false, "BUY", "e" + i, "+", "invite 1/5");
-            TestKit.Eq(down.Health(true), "gateway ok - 1.0s avg - 0 errors",
+            TestKit.Eq(down.Health(true, false), "gateway ok - 1.0s avg - 0 errors",
                 "an outage older than 20 decisions is gone from the health line");
 
-            TestKit.Eq(new DecisionLog().Health(true), "gateway on - no decisions yet",
+            TestKit.Eq(new DecisionLog().Health(true, false), "gateway on - no decisions yet",
                 "an empty log claims nothing");
+
+            // A shut-out gateway leaves no mark in the decisions on purpose, so
+            // counting alone forgets the outage: these are the exact windows the
+            // owner's gateway sat dead in while the line said otherwise (E2E G5).
+            DecisionLog gated = new DecisionLog();
+            TestKit.Eq(gated.Health(true, true), "gateway unreachable - using the word list",
+                "a gateway shut out before a single decision is unreachable, not \"no decisions yet\"");
+            for (int i = 0; i < DecisionLog.HealthWindow; i++)
+                gated.Add(t.AddSeconds(i), -1, false, false, "BUY", "q" + i, "zzz", "invite 1/5");
+            TestKit.Eq(gated.Health(true, true), "gateway unreachable - using the word list",
+                "and twenty word-list decisions later it still is: the gate is still shut");
+            TestKit.Eq(gated.Health(true, false), "gateway on - no decisions yet",
+                "the counts on their own are what forgot it - which is why the gate is asked");
+
+            // And the moment the gate opens again the counts decide once more.
+            DecisionLog back = new DecisionLog();
+            back.Add(t, 1.0, true, false, "BUY", "r", "+", "invite 1/5");
+            TestKit.Eq(back.Health(true, true), "gateway unreachable - using the word list",
+                "an answer that landed while the gate was shut does not reopen the line");
+            TestKit.Eq(back.Health(true, false), "gateway ok - 1.0s avg - 0 errors",
+                "with the gate open it is the average again");
         }
 
         // A log that cannot be written must never interrupt a run.

@@ -1499,7 +1499,11 @@ namespace PoeChatMacro
                 if (lblParty.ForeColor != want) lblParty.ForeColor = want;
             }
 
-            string health = RuHealth(decisions.Health(apiOn));
+            // The gate is asked along with the counts: while it is shut the
+            // decisions carry no mark of the outage at all, and the line would
+            // go quiet about it after twenty of them. The overlay's strip reads
+            // the same gate (OverlayHost.Snapshot), so the two cannot disagree.
+            string health = RuHealth(decisions.Health(apiOn, gatewayGate.Open));
             if (lblHealth.Text != health) lblHealth.Text = health;
 
             if (lblFill != null)

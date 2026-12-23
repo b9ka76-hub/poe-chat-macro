@@ -155,10 +155,22 @@ namespace PoeChatMacro
             get { return string.Join("\r\n", Lines); }
         }
 
-        // The point of the feature. Three states, read off the last 20 decisions.
-        public string Health(bool apiOn)
+        // The point of the feature. Four states: the switch, the gate, and the
+        // last 20 decisions.
+        //
+        // shut is GatewayGate.Open - the gateway has been shut out and the word
+        // list is deciding alone. It has to be asked, because a shut-out
+        // gateway leaves NO mark in the decisions: ClassifyWhisper reports
+        // those as neither an answer nor a failure on purpose, so that the feed
+        // does not read "failed=yes" on every whisper for five minutes. Counted
+        // alone, twenty quiet decisions emptied the window and the line went
+        // back to "no decisions yet" - the owner's one indicator that the
+        // gateway he pays for is dead, saying that nothing had happened yet
+        // (E2E G5, tests\E2EGatewayScenarios.cs).
+        public string Health(bool apiOn, bool shut)
         {
             if (!apiOn) return "word list (gateway off)";
+            if (shut) return "gateway unreachable - using the word list";
 
             int ok = 0, errs = 0;
             double sum = 0.0;

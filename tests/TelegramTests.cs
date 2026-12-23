@@ -28,6 +28,7 @@ namespace PoeChatMacro
             KeyboardShape();
             ParsingUpdates();
             ConflictedAndRefusals();
+            RateLimitWait();
             PollingOverTheWire();
             UploadSendsThreeDays();
         }
@@ -609,6 +610,99 @@ namespace PoeChatMacro
                 u = Tg.ParseUpdates(bad[i], 500L, out next);
                 TestKit.Ok(u != null && u.Length == 0 && next == 500L,
                     "malformed input #" + i + " yields nothing and leaves the offset alone");
+            }
+        }
+
+        // A 429 is the one refusal that says what to do about itself, and for
+        // a long time nothing here read it: the caller was told "Too Many
+        // Requests: retry after 5" and asked again at once. The seconds are
+        // read out of the description, because the description is the only
+        // part of the answer that reaches a caller - so the last check below
+        // is the one that matters: a real 429 off a real socket, and the wait
+        // read back out of what the program was handed.
+        private static void RateLimitWait()
+        {
+            TestKit.Suite("Telegram: a rate limit says how long to wait");
+
+            TestKit.Ok(Tg.RateLimited("Too Many Requests: retry after 5"),
+                "Telegram's own rate wording is recognised");
+            TestKit.Ok(!Tg.RateLimited("Bad Request: message to edit not found"),
+                "a missing message is not a rate limit");
+            TestKit.Ok(!Tg.RateLimited("Telegram отказал"),
+                "nor is a body that was not JSON at all");
+            TestKit.Ok(!Tg.RateLimited(""), "nor an empty error");
+            TestKit.Ok(!Tg.RateLimited(null), "nor no error");
+
+            TestKit.Eq(Tg.RetryAfterMs("Too Many Requests: retry after 5"), 5000,
+                "five seconds asked for is five seconds waited");
+            TestKit.Eq(Tg.RetryAfterMs("Too Many Requests: retry after 37"), 37000,
+                "and so is any other number it names");
+            TestKit.Eq(Tg.RetryAfterMs("Too Many Requests"), Tg.RateWaitMs,
+                "a rate limit with no number still costs a wait: asking again at once is the one wrong answer");
+            TestKit.Eq(Tg.RetryAfterMs("Too Many Requests: retry after 999999999999"), Tg.MaxRateWaitMs,
+                "a number longer than Telegram ever asks for is capped, not overflowed");
+            TestKit.Eq(Tg.RetryAfterMs("Bad Gateway"), 0,
+                "an ordinary failure asks for nothing: the next tick may try at once");
+            TestKit.Eq(Tg.RetryAfterMs(null), 0, "and so does no error at all");
+
+            // The whole chain at this layer: Telegram's own 429, off a socket,
+            // through the program's own Send, and the wait read back out of
+            // the error the caller is given.
+            string prefix = "http://127.0.0.1:8769/";          // 8761-8768 are E2ETelegramScenarios2's
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    try
+                    {
+                        using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8)) r.ReadToEnd();
+                        // As Telegram sends it: the seconds in the body, in the
+                        // description and in no header at all.
+                        byte[] data = Encoding.UTF8.GetBytes(
+                            "{\"ok\":false,\"error_code\":429,\"description\":\"Too Many Requests: retry after 5\""
+                            + ",\"parameters\":{\"retry_after\":5}}");
+                        ctx.Response.StatusCode = 429;
+                        ctx.Response.StatusDescription = "Too Many Requests";
+                        ctx.Response.ContentType = "application/json";
+                        ctx.Response.ContentLength64 = data.Length;
+                        ctx.Response.OutputStream.Write(data, 0, data.Length);
+                        ctx.Response.OutputStream.Close();
+                    }
+                    catch (Exception) { }
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            try
+            {
+                string error;
+                int id;
+                bool sent = Tg.Send("123:ABC", "424242", "круг", 4000, true, out id, out error);
+                TestKit.Ok(!sent, "a 429 is a send that did not happen");
+                TestKit.Eq(error, "Too Many Requests: retry after 5",
+                    "and the caller is handed Telegram's own sentence");
+                TestKit.Eq(Tg.RetryAfterMs(error), 5000,
+                    "which is enough to know how long to leave it alone");
+            }
+            finally
+            {
+                Tg.Api = was;
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
             }
         }
 
