@@ -581,6 +581,10 @@ namespace PoeChatMacro
                 roundOpen = false;
                 handovers++;
                 J(Journal.Party, "handover done (#" + handovers + ")");
+                // Section 8: the party is the runner's, so the ledger goes with it. Here and not at the
+                // announce step on purpose - until the game has confirmed the `/leave` the party may still
+                // come back to the owner, and a ledger sent then would be collected twice.
+                HandoverSendsTheLedger();
                 SayPromote("передал пати бегуну и вышел"
                     + (autoNextRound ? " - следующий набор через " + nextRoundMinutes + " мин" : ""));
                 RailChanged();
@@ -612,9 +616,15 @@ namespace PoeChatMacro
                     J(Journal.Party, "handover silenced the typing until his Start (" + why + ")");
                 }
                 SayPromote("бегун уже лидер (или может быть) - ты ещё в пати, напиши и выйди сам");
+                if (HandoverTellsPhone(why))
+                    HandoverPhone("не подтвердилась (" + OverlayModel.WhyWords(why)
+                        + ") - ты ещё в пати, напиши и выйди сам");
             }
             else
+            {
                 SayPromote("передача не вышла: " + (end == null ? why.ToString() : end.Detail));
+                if (HandoverTellsPhone(why)) HandoverPhone("не вышла: " + OverlayModel.WhyWords(why));
+            }
             RailChanged();
         }
 
@@ -654,6 +664,8 @@ namespace PoeChatMacro
             else
                 handoverRearmOk = false;
             SayPromote("передача не вышла - круг продолжается");
+            if (HandoverTellsPhone(why))
+                HandoverPhone("не вышла (" + OverlayModel.WhyWords(why) + ") - круг продолжается");
             UpdateStatus("Передача не вышла - круг продолжается");
             RailChanged();
         }
@@ -827,16 +839,341 @@ namespace PoeChatMacro
             if (StillTheGame()) PoeMouse.MoveTo(handoverBackX, handoverBackY, out error);
         }
 
-        // Evidence on a give-up (7.6, as far as this commit goes): shapes and counts, never a name read off
-        // the screen. The whole-frame grab the design asks for is its own commit.
+        // Evidence on a give-up (7.6): shapes and counts, never a name read off the screen - and now the
+        // whole frame as well, which is section 7's "a missing confirmation after the promote click or
+        // after /leave also keeps a screenshot". Without it a handover that stopped on a dialog nobody has
+        // seen ("Promote {0} to Party Leader?", "Are you sure you want to leave the party?") leaves him a
+        // journal line and no way of knowing what the game was showing.
         void IHandoverWorld.Keep(string why)
         {
             WriterView w = WriterNow();
             J(Journal.Party, "handover keeps " + why + ": queued " + w.Queued
                 + " (handover " + w.QueuedHandover + "), last typed \"" + (w.LastTyped ?? "") + "\"");
+            HandoverKeepShot(why);
         }
 
-        void IHandoverWorld.Journal(string line) { J(Journal.Party, line); }
+        /// <summary>The suites' stand-in for the grab: set, it is called in place of reading the screen, so
+        /// a scenario can prove the shot was asked for where no screen can be read. null in the program.</summary>
+        internal static volatile Action<string> HandoverShotHook;
+
+        // The whole frame, grey, through the same budget and the same shots folder every other picture of
+        // this program uses (Program.cs KeepShot): twenty a day, and a refusal is journalled rather than
+        // silent. Runs on the controller's thread, so it cannot throw into it.
+        private void HandoverKeepShot(string why)
+        {
+            try
+            {
+                Action<string> hook = HandoverShotHook;
+                if (hook != null) { hook(why); J(Journal.Shot, "handover shot (scripted): " + why); return; }
+                int w = ScreenGrab.ScreenWidth, h = ScreenGrab.ScreenHeight;
+                int gotW, gotH;
+                string error;
+                byte[] grey = ScreenGrab.GreyStrip(0, 0, w, h, out gotW, out gotH, out error);
+                if (grey == null)
+                {
+                    J(Journal.Error, "handover shot not taken (" + why + "): "
+                        + (error == null || error.Length == 0 ? "no capture" : error));
+                    return;
+                }
+                KeepShot("handover " + why, grey, gotW, gotH);
+            }
+            catch (Exception ex)
+            {
+                try { J(Journal.Error, "handover shot not taken (" + why + "): " + ex.Message); }
+                catch (Exception) { }
+            }
+        }
+
+        void IHandoverWorld.Journal(string line)
+        {
+            J(Journal.Party, line);
+            // Section 7's other half of the same promise: the lines are sitting in the queue because the
+            // game is behind another window, and he is not at the computer - which is exactly the moment a
+            // journal line reaches nobody. The controller says this once per step (HandoverRun.Waits).
+            if (line != null && line.StartsWith(HandoverWaitingMark, StringComparison.Ordinal))
+                HandoverPhone("строки ждут окно игры - передача стоит");
+        }
+
+        /// <summary>How the controller's "the lines are waiting for the game window" line begins. The words
+        /// are its own (HandoverRun.Waits); this is the one place that recognises them, so a rename there
+        /// breaks this test and not the owner's evening.</summary>
+        internal const string HandoverWaitingMark = "handover waiting for the game window";
+
+        // ============================================================ the phone (section 7)
+
+        /// <summary>The suites' stand-in for Telegram here: set, it is called instead of sending, so a
+        /// scenario can prove the phone was told without a bot. null in the program.</summary>
+        internal static volatile Action<string> HandoverPhoneHook;
+
+        /// <summary>Whether a give-up is worth a message on his phone. He pressed Stop, or the panic key,
+        /// or closed the window: he is AT the computer and knows - the phone would only be noise. Static and
+        /// pure, so the rule can be read back without a window.</summary>
+        internal static bool HandoverTellsPhone(HandoverWhy why)
+        {
+            return why != HandoverWhy.StoppedByOwner && why != HandoverWhy.StoppedByOwnerAfterClick
+                && why != HandoverWhy.Panic && why != HandoverWhy.Closing;
+        }
+
+        /// <summary>Section 7: a handover that did not come off "tells him on the screen line and, if
+        /// Telegram is set up, on the phone". Everything else of a failure already went to the journal and
+        /// to the status line; this is the half that reaches him when he is not at the computer - and the
+        /// handover's whole point is that he is NOT at the computer. Its own thread, because the sender
+        /// takes up to eight seconds and this is called on the UI thread; never throws.</summary>
+        private void HandoverPhone(string what)
+        {
+            try
+            {
+                string text = "Передача пати: " + (what == null ? "" : what);
+                Action<string> hook = HandoverPhoneHook;
+                if (hook != null) { hook(text); J(Journal.Tg, "handover phone (scripted): " + text); return; }
+                if (!TgReady()) { J(Journal.Tg, "handover phone skipped (Telegram is off): " + text); return; }
+                string token = tgToken, chat = tgChat;
+                Thread t = new Thread(delegate()
+                {
+                    string error;
+                    bool ok = Tg.Send(token, chat, text, Tg.TimeoutMs, out error);
+                    try { J(Journal.Tg, TgDetail("handover phone", ok, error)); }
+                    catch (Exception) { }
+                });
+                t.IsBackground = true;
+                t.Name = "handover-phone";
+                t.Start();
+            }
+            catch (Exception ex)
+            {
+                try { J(Journal.Error, "handover phone failed: " + ex.Message); }
+                catch (Exception) { }
+            }
+        }
+
+        // ============================================================ the overlay's party strip (7.1)
+
+        /// <summary>The handover's half of the strip's facts, read exactly as the rail reads it: ONE view,
+        /// so the word and the m:ss beside it can never come from two different instants. Any thread.
+        ///
+        /// A default StripFacts says Off, which the strip draws as nothing at all - so this is the one link
+        /// that makes the item appear, and without the call in OverlayHost.ReadOverlay the tick box is
+        /// decoration.</summary>
+        internal void HandoverFacts(ref StripFacts f)
+        {
+            HandoverView v = HandoverNow();
+            if (v == null) return;
+            f.HandoverStep = v.Step;
+            f.HandoverWhy = v.Why;
+            f.HandoverNotReady = v.NotReady;
+            f.HandoverWaitingForGame = v.WaitingForGame;
+            f.HandoverNextRoundIn = v.NextRoundIn;
+            f.HandoverSeconds = HandoverStepSeconds(v, DateTime.UtcNow);
+        }
+
+        /// <summary>How long this step has been going, in seconds. The run's own observable count when it
+        /// has one; otherwise the wall clock since the step began. A view with no stamp at all (an Off or a
+        /// hand-built one) is 0 seconds and not the 2026 years since DateTime's zero.</summary>
+        internal static double HandoverStepSeconds(HandoverView v, DateTime nowUtc)
+        {
+            if (v == null) return 0.0;
+            if (v.Waited > 0.0) return v.Waited;
+            if (v.Since == default(DateTime) || v.Since > nowUtc) return 0.0;
+            return (nowUtc - v.Since).TotalSeconds;
+        }
+
+        // ============================================================ the ledger travels (section 8)
+
+        // `pay> #k7 4: NameA, NameB  3: NameC` - one line the runner's copy understands and a person can
+        // read. The recruiter sends it when the party has been handed over; from then on the collection is
+        // the runner's and the recruiter's ledger is archived without debtors (section 5).
+        internal const string LedgerAsk = "pay>";
+        internal const string LedgerResult = "paid>";
+
+        // What fits one PoE chat line with a whisper target in front of it. Names that do not fit go on the
+        // next line, and every line carries the prefix and the id: "each line stands alone".
+        internal const int LedgerLineMax = 180;
+
+        /// <summary>The whispers of section 8 for this ledger: one per line, prefix and id on each, the rows
+        /// that still owe grouped by price, the dearest first. Empty when there is nothing to collect.</summary>
+        internal static string[] LedgerAskLines(Ledger ledger)
+        {
+            List<string> lines = new List<string>();
+            if (ledger == null) return lines.ToArray();
+            LedgerRow[] rows = ledger.Incomplete();
+            if (rows == null || rows.Length == 0) return lines.ToArray();
+
+            // Price -> the names at it, dearest first. A SortedDictionary with a reversing comparer would
+            // say the same thing in a line nobody can read; C# 5 has no local functions, so this is a loop.
+            List<int> prices = new List<int>();
+            Dictionary<int, List<string>> byPrice = new Dictionary<int, List<string>>();
+            for (int i = 0; i < rows.Length; i++)
+            {
+                LedgerRow r = rows[i];
+                if (r == null || r.Name == null || r.Name.Length == 0) continue;
+                if (!byPrice.ContainsKey(r.Price)) { byPrice[r.Price] = new List<string>(); prices.Add(r.Price); }
+                byPrice[r.Price].Add(r.Name);
+            }
+            prices.Sort();
+            prices.Reverse();
+
+            // "pay> #k7 4: NameA, NameB  3: NameC": one space after the id, two between price groups, as
+            // the design writes it - what a person reads at a glance is which price goes with which names.
+            string head = LedgerAsk + " #" + (ledger.Id == null ? "" : ledger.Id);
+            string line = head;
+            for (int p = 0; p < prices.Count; p++)
+            {
+                int price = prices[p];
+                string group = Int32Text(price) + ": ";
+                List<string> names = byPrice[price];
+                bool fresh = true;                       // this price has not been written on this line yet
+                for (int n = 0; n < names.Count; n++)
+                {
+                    string piece = fresh
+                        ? (line == head ? " " : "  ") + group + names[n]
+                        : ", " + names[n];
+                    if (line.Length + piece.Length > LedgerLineMax && line != head)
+                    {
+                        // A name without its price would be collected at the wrong one, which is worse
+                        // than a second line: every broken line repeats the prefix, the id and the price.
+                        lines.Add(line);
+                        line = head + " " + group + names[n];
+                        fresh = false;
+                        continue;
+                    }
+                    line += piece;
+                    fresh = false;
+                }
+            }
+            if (line != head) lines.Add(line);
+            return lines.ToArray();
+        }
+
+        private static string Int32Text(int n)
+        {
+            return n.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The runner's side: what a `pay>` line says. False when the line is not one of ours, so a
+        /// whisper that merely starts with the word is ignored rather than guessed at.</summary>
+        internal static bool LedgerAskParse(string text, out string id, out string[] names, out int[] prices)
+        {
+            id = "";
+            names = new string[0];
+            prices = new int[0];
+            if (text == null) return false;
+            string s = text.Trim();
+            if (!s.StartsWith(LedgerAsk, StringComparison.OrdinalIgnoreCase)) return false;
+            s = s.Substring(LedgerAsk.Length).Trim();
+            if (!s.StartsWith("#", StringComparison.Ordinal)) return false;
+            int sp = s.IndexOf(' ');
+            if (sp <= 1) return false;
+            id = s.Substring(1, sp - 1).Trim();
+            if (id.Length == 0) return false;
+
+            List<string> gotNames = new List<string>();
+            List<int> gotPrices = new List<int>();
+            // "4: A, B  3: C" - a price, a colon, then names until the next price.
+            string[] chunks = s.Substring(sp).Split(':');
+            int price = -1;
+            for (int i = 0; i < chunks.Length; i++)
+            {
+                string chunk = chunks[i].Trim();
+                if (i == 0) { if (!int.TryParse(chunk, NumberStyles.Integer, CultureInfo.InvariantCulture, out price)) return false; continue; }
+                string tail = chunk;
+                int nextPrice = price;
+                bool hasNext = i < chunks.Length - 1;
+                if (hasNext)
+                {
+                    int cut = chunk.LastIndexOf(' ');
+                    if (cut < 0) return false;
+                    if (!int.TryParse(chunk.Substring(cut + 1).Trim(), NumberStyles.Integer,
+                                      CultureInfo.InvariantCulture, out nextPrice)) return false;
+                    tail = chunk.Substring(0, cut);
+                }
+                string[] parts = tail.Split(',');
+                for (int n = 0; n < parts.Length; n++)
+                {
+                    string name = parts[n].Trim();
+                    if (name.Length == 0) continue;
+                    gotNames.Add(name);
+                    gotPrices.Add(price);
+                }
+                price = nextPrice;
+            }
+            if (gotNames.Count == 0) return false;
+            names = gotNames.ToArray();
+            prices = gotPrices.ToArray();
+            return true;
+        }
+
+        /// <summary>Whose `pay>` lines this copy accepts, as the owner typed them: character names, commas
+        /// or spaces between them. Empty = accept none, which is what an old profile means.</summary>
+        private string ledgerFrom = "";
+        private ShadInput inpLedgerFrom;
+
+        internal static bool LedgerAccepts(string list, string who)
+        {
+            if (list == null || who == null) return false;
+            string want = who.Trim();
+            if (want.Length == 0) return false;
+            string[] parts = list.Split(new char[] { ',', ';', ' ', '\t' });
+            for (int i = 0; i < parts.Length; i++)
+                if (string.Equals(parts[i].Trim(), want, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        /// <summary>A whisper that begins with `pay>`, on the UI thread. The runner's copy takes it only
+        /// from a name he listed; anything else is ignored and said so in the journal (section 8). A line
+        /// that is taken REPLACES the open ledger, with every row "in party".</summary>
+        internal bool HandoverLedgerHeard(string from, string text)
+        {
+            string id;
+            string[] names;
+            int[] prices;
+            if (!LedgerAskParse(text, out id, out names, out prices)) return false;
+            if (!LedgerAccepts(ledgerFrom, from))
+            {
+                J(Journal.Party, "ledger ignored: \"" + LedgerAsk + "\" from somebody who is not on the "
+                    + "\"accept ledgers from\" list");
+                return false;
+            }
+            DateTime now = DateTime.UtcNow;
+            Ledger taken = Ledger.Begin(id, now);
+            for (int i = 0; i < names.Length; i++)
+            {
+                taken = taken.WithInvite(names[i], prices[i], JoinWay.Runner, now);
+                taken = taken.WithJoined(names[i], now);
+            }
+            CollectLedgerIs(taken);
+            J(Journal.Party, "ledger taken over: #" + id + ", " + names.Length + " row(s) to collect");
+            return true;
+        }
+
+        /// <summary>The recruiter's side, called when the handover is done: whisper the runner the ledger
+        /// and archive it. Nothing is sent when there is nobody left to collect from, and nothing is sent
+        /// without a runner's character - there would be no one to whisper.</summary>
+        private void HandoverSendsTheLedger()
+        {
+            // The round's own ledger - the one the invite paths really fill (OverlayHost PayInvited), which
+            // is where today's rows live; the collection's copy only if some later work has set one.
+            Ledger ledger = PayLedgerNow() ?? CollectLedgerNow();
+            if (ledger == null) return;
+            string runner = runnerChar == null ? "" : runnerChar.Trim();
+            string[] lines = LedgerAskLines(ledger);
+            if (runner.Length == 0 || lines.Length == 0)
+            {
+                J(Journal.Party, "ledger not sent: " + (runner.Length == 0 ? "no runner's character"
+                    : "nobody in #" + ledger.Id + " still owes"));
+                return;
+            }
+            if (sender == null) { J(Journal.Party, "ledger not sent: there is no sender"); return; }
+            // Direct, not Engine. An Engine line is servable only while a cycle or a lap is DESIRED
+            // (ChatSender.ServableLocked), and by the time the handover is done the round is closed and
+            // nothing is desired - measured: the whisper sat in the queue and was never typed. Direct is
+            // the source the overlay's own field and the phone's answers use: typed with no job behind it.
+            for (int i = 0; i < lines.Length; i++) sender.Post("@" + runner + " " + lines[i], LineSource.Direct, null);
+            // Archived, and it writes NO debtors: the collection is the runner's now (section 5). The next
+            // invite begins a new ledger, so the next party never inherits these rows.
+            CollectLedgerIs(ledger.WithHandover());
+            J(Journal.Party, "ledger #" + ledger.Id + " sent to the runner in " + lines.Length
+                + " line(s) and archived");
+        }
 
         // ============================================================ the settings rows (section 9)
 
@@ -912,6 +1249,26 @@ namespace PoeChatMacro
             inpHandoverSay.Text = handoverSay == null ? HandoverSayDefault : handoverSay;
             inpHandoverSay.Inner.TextChanged += delegate { handoverSay = inpHandoverSay.Text; };
             y = Kit.Bottom(inpHandoverSay) + Kit.Gap8;
+
+            // Section 8, the runner's end of it: whose `pay>` line this copy takes. The same program runs on
+            // the runner's PC, so the row is here, under the runner's own two fields.
+            Control fromWho = Kit.Caption(s, "Accept ledgers from (characters, comma separated)", 0, y);
+            y = Kit.Bottom(fromWho) + Kit.Gap4;
+            inpLedgerFrom = Kit.Input(s, 0, y, SayFieldW, null);
+            inpLedgerFrom.Text = ledgerFrom == null ? "" : ledgerFrom;
+            inpLedgerFrom.Inner.TextChanged += delegate { ledgerFrom = inpLedgerFrom.Text; };
+            Kit.Help(s, fromWho,
+                "Если программа стоит и у бегуна - набирающий шлёт ему в личку "
+                + "одну строку с тетрадью:\r\n\r\n"
+                + "pay> #k7 4: Имя1, Имя2  3: Имя3\r\n\r\n"
+                + "Здесь перечисли НИКИ тех, от кого такую строку принимать "
+                + "(через запятую). От всех остальных она игнорируется и об "
+                + "этом пишется в журнал.\r\n\r\n"
+                + "Принятая строка ЗАМЕНЯЕТ открытую тетрадь: все строки "
+                + "становятся \"в пати\", и сбор дальше твой.\r\n\r\n"
+                + "Пусто - не принимать ни от кого.",
+                470);
+            y = Kit.Bottom(inpLedgerFrom) + Kit.Gap8;
 
             chkAutoNextRound = Kit.Check(s, "Start the next round after leaving", 0, y);
             chkAutoNextRound.Checked = autoNextRound;

@@ -38,6 +38,11 @@ namespace PoeChatMacro
             Run("OverlayModel: strip today", StripToday);
             Run("OverlayModel: strip last event", StripLastEvent);
             Run("OverlayModel: strip handover", StripHandover);
+            Run("OverlayModel: the handover step's clock", HandoverStepClock);
+            Run("Handover: the ledger line the runner gets", LedgerTravels);
+            Run("Handover: reading a pay> line", LedgerRead);
+            Run("Handover: whose ledgers we accept", LedgerFrom);
+            Run("Handover: which give-ups reach the phone", PhoneWorthIt);
             Run("OverlayModel: wrap", WrapItems);
             Run("OverlayModel: whispers in a window", WhispersInWindow);
         }
@@ -308,8 +313,12 @@ namespace PoeChatMacro
         {
             StripChecks d = StripChecks.Default;
             TestKit.Ok(d.Party && d.Round, "by default party and round are on");
+            // The handover is on with them, and costs nothing while nothing is happening: its item is
+            // given only once a handover is really going on, which is the only way he sees it at all -
+            // he is looking at the game, not at this window.
+            TestKit.Ok(d.Handover, "and so is the handover");
             TestKit.Ok(!d.Invited && !d.Queue && !d.ToAnswer && !d.Spam && !d.Whispers && !d.Gateway
-                       && !d.Today && !d.LastEvent && !d.Handover, "by default the other nine are off");
+                       && !d.Today && !d.LastEvent, "by default the other eight are off");
             StripChecks q = d.WithQueue(true);
             TestKit.Ok(q.Queue && !d.Queue, "WithQueue makes a copy");
             TestKit.Ok(q.Party && q.Round, "a copy keeps the other boxes");
@@ -352,11 +361,20 @@ namespace PoeChatMacro
             foreach (StripItem i in items) keys.Add(i.Key);
             TestKit.Eq(string.Join(",", keys.ToArray()),
                 "Party,Round,Invited,Queue,ToAnswer,Spam,Whispers,Gateway,Today,LastEvent",
-                "every box on: every item but handover, in order");
+                "every box on: every item in order, and no handover - these facts say Off");
 
             List<StripItem> byDefault = OverlayModel.Items(Facts(), StripChecks.Default);
-            TestKit.Eq(byDefault.Count, 2, "by default two items");
+            TestKit.Eq(byDefault.Count, 2, "by default two items: the handover box is on and says nothing");
             TestKit.Eq(byDefault[0].Key + "," + byDefault[1].Key, "Party,Round", "party first, round second");
+
+            // The box is on by default, and the item appears the moment a handover is really going on:
+            // he watches the game, not this window.
+            StripFacts going = Facts();
+            going.HandoverStep = HandoverStep.RunnerComing;
+            going.HandoverSeconds = 42;
+            List<StripItem> withOne = OverlayModel.Items(going, StripChecks.Default);
+            TestKit.Eq(withOne.Count, 3, "a handover going on: three items by default");
+            TestKit.Eq(withOne[2].Key, OverlayModel.KeyHandover, "and the handover is the last of them");
 
             TestKit.Eq(OverlayModel.Items(Facts(), StripChecks.AllOff).Count, 0, "every box off: nothing");
             TestKit.Eq(OverlayModel.Items(Facts(), null).Count, 0, "no checks: nothing");
@@ -479,10 +497,190 @@ namespace PoeChatMacro
                 "a null name is an empty one");
         }
 
+        // Section 7.1's table, row by row. Until this commit the item was never given at all, whatever the
+        // box said - so every line below went red first with "null".
         private static void StripHandover()
         {
-            TestKit.Eq(OverlayModel.Items(Facts(), StripChecks.AllOff.WithHandover(true)).Count, 0,
-                "handover has no words yet: never given, box on or off");
+            StripFacts f = Facts();
+            TestKit.Eq(OverlayModel.Items(f, StripChecks.AllOff.WithHandover(true)).Count, 0,
+                "Off: no item at all - the box clear or no runner's character");
+
+            f.HandoverStep = HandoverStep.NotReady;
+            f.HandoverNotReady = "не задан ник бегуна";
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:передача Await:не задан ник бегуна",
+                "NotReady says what is missing, in his own words");
+            f.HandoverNotReady = "";
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:передача Await:не готова",
+                "NotReady with nothing named still says it is not ready");
+
+            f = Facts();
+            f.HandoverStep = HandoverStep.Watching;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:ждёт полную пати", "Watching");
+
+            f.HandoverStep = HandoverStep.RunnerComing;
+            f.HandoverSeconds = 42;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:жду бегуна Ledger:0:42",
+                "RunnerComing carries its own clock - the design's own example");
+
+            f.HandoverSeconds = 125;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:жду бегуна Ledger:2:05", "m:ss past a minute");
+
+            f.HandoverWaitingForGame = true;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Await:жду окно игры Ledger:2:05",
+                "the lines are waiting for the game window: that, and not the step, is what is happening");
+            f.HandoverWaitingForGame = false;
+
+            f.HandoverStep = HandoverStep.Inviting;
+            f.HandoverSeconds = 3;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:зову бегуна Ledger:0:03", "Inviting");
+
+            f.HandoverStep = HandoverStep.Promoting;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:передаю лидерку Ledger:0:03", "Promoting");
+
+            f.HandoverStep = HandoverStep.Announcing;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:пишу в пати Ledger:0:03", "Announcing");
+
+            f.HandoverStep = HandoverStep.Leaving;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:выхожу из пати Ledger:0:03", "Leaving");
+
+            f.HandoverStep = HandoverStep.Done;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Live:передано", "Done, until the next round arms");
+
+            f.HandoverStep = HandoverStep.NextRoundWaiting;
+            f.HandoverNextRoundIn = 240;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:следующий набор через Ledger:4:00",
+                "the countdown, in the same whole seconds the rail paints");
+            f.HandoverNextRoundIn = 0;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Dim:следующий набор сейчас", "zero minutes");
+
+            f = Facts();
+            f.HandoverStep = HandoverStep.Failed;
+            f.HandoverWhy = HandoverWhy.RunnerDidNotJoin;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Fault:не вышло: бегун не пришёл",
+                "Failed: the reason in the closed list's words");
+            f.HandoverWhy = HandoverWhy.LeaderNotConfirmed;
+            TestKit.Eq(Show(Only(f, OverlayModel.KeyHandover)), "Fault:не вышло: нет подтверждения лидерки",
+                "and the one the screenshot is kept for");
+
+            // Every reason has words of its own, and none of them is an enum name: the strip is the only
+            // thing he reads while he is in the game.
+            foreach (HandoverWhy why in Enum.GetValues(typeof(HandoverWhy)))
+            {
+                string words = OverlayModel.WhyWords(why);
+                TestKit.Ok(words.Length > 0 && words.IndexOf(why.ToString(), StringComparison.Ordinal) < 0,
+                           "the words for " + why + " are Russian, not its enum name");
+            }
+        }
+
+        // The form's filler, without a form: the view the run publishes becomes the facts the strip reads.
+        private static void HandoverStepClock()
+        {
+            DateTime now = new DateTime(2026, 12, 23, 20, 0, 0, DateTimeKind.Utc);
+            HandoverView v = new HandoverView();
+            TestKit.Eq((int)MainForm.HandoverStepSeconds(v, now), 0,
+                "a view with no stamp is 0 seconds, not the age of DateTime's zero");
+            v.Since = now.AddSeconds(-42);
+            TestKit.Eq((int)MainForm.HandoverStepSeconds(v, now), 42, "the wall clock since the step began");
+            v.Waited = 7.5;
+            TestKit.Eq((int)MainForm.HandoverStepSeconds(v, now), 7, "the run's own observable count wins");
+            v.Waited = 0.0;
+            v.Since = now.AddSeconds(30);
+            TestKit.Eq((int)MainForm.HandoverStepSeconds(v, now), 0, "a stamp in the future is 0, never negative");
+            TestKit.Eq((int)MainForm.HandoverStepSeconds(null, now), 0, "no view at all: 0");
+        }
+
+        // ------------------------------------------- the ledger travels (section 8)
+        //
+        // Every name here is invented. `pay>` and `paid>` were in the tree only as a word in a comment
+        // before this commit: the first run of each line below said "nothing was built".
+
+        private static Ledger ThreeOwing()
+        {
+            DateTime at = new DateTime(2026, 12, 23, 19, 4, 0, DateTimeKind.Utc);
+            Ledger l = Ledger.Begin("k7", at);
+            l = l.WithInvite("Aurelia_Vex", 4, JoinWay.Engine, at);
+            l = l.WithInvite("Brando_Kell", 4, JoinWay.Engine, at);
+            l = l.WithInvite("Corwin_Ash", 3, JoinWay.Haggle, at);
+            return l;
+        }
+
+        private static void LedgerTravels()
+        {
+            string[] lines = MainForm.LedgerAskLines(ThreeOwing());
+            TestKit.Eq(lines.Length, 1, "three buyers fit one line");
+            TestKit.Eq(lines[0], "pay> #k7 4: Aurelia_Vex, Brando_Kell  3: Corwin_Ash",
+                "the design's own line: the id, then the prices, dearest first");
+
+            TestKit.Eq(MainForm.LedgerAskLines(null).Length, 0, "no ledger: nothing to send");
+            Ledger empty = Ledger.Begin("k8", new DateTime(2026, 12, 23, 19, 9, 0, DateTimeKind.Utc));
+            TestKit.Eq(MainForm.LedgerAskLines(empty).Length, 0, "an empty ledger: nothing to send");
+
+            // Nobody owes any more: the runner is sent nothing at all.
+            Ledger paid = ThreeOwing().WithPayment("Aurelia_Vex", 4).WithPayment("Brando_Kell", 4)
+                                      .WithPayment("Corwin_Ash", 3);
+            TestKit.Eq(MainForm.LedgerAskLines(paid).Length, 0, "everybody has paid: no line");
+
+            // "If the names do not fit one chat line, send two; each line stands alone."
+            DateTime at = new DateTime(2026, 12, 23, 19, 14, 0, DateTimeKind.Utc);
+            Ledger many = Ledger.Begin("k9", at);
+            for (int i = 0; i < 12; i++) many = many.WithInvite("Buyer_Longish_Name_" + i, 4, JoinWay.Engine, at);
+            string[] split = MainForm.LedgerAskLines(many);
+            TestKit.Ok(split.Length > 1, "twelve names do not fit one line");
+            for (int i = 0; i < split.Length; i++)
+            {
+                TestKit.Ok(split[i].StartsWith("pay> #k9", StringComparison.Ordinal),
+                           "line " + (i + 1) + " stands alone: it carries the prefix and the id");
+                TestKit.Ok(split[i].IndexOf("4:", StringComparison.Ordinal) > 0,
+                           "line " + (i + 1) + " carries the price as well - a name without one is collected wrong");
+                TestKit.Ok(split[i].Length <= MainForm.LedgerLineMax,
+                           "line " + (i + 1) + " fits a chat line");
+            }
+        }
+
+        private static void LedgerRead()
+        {
+            string id;
+            string[] names;
+            int[] prices;
+            TestKit.Ok(MainForm.LedgerAskParse("pay> #k7 4: Aurelia_Vex, Brando_Kell  3: Corwin_Ash",
+                                               out id, out names, out prices), "our own line reads back");
+            TestKit.Eq(id, "k7", "the short id, so a late result cannot land on another party");
+            TestKit.Eq(string.Join(",", names), "Aurelia_Vex,Brando_Kell,Corwin_Ash", "every name");
+            TestKit.Eq(string.Join(",", new string[] { prices[0].ToString(), prices[1].ToString(), prices[2].ToString() }),
+                       "4,4,3", "and each at its own price");
+
+            TestKit.Ok(!MainForm.LedgerAskParse("pay> nonsense", out id, out names, out prices), "no id: refused");
+            TestKit.Ok(!MainForm.LedgerAskParse("pay> #k7", out id, out names, out prices), "id and nothing else: refused");
+            TestKit.Ok(!MainForm.LedgerAskParse("pay> #k7 x: Someone", out id, out names, out prices),
+                       "a price that is not a number: refused");
+            TestKit.Ok(!MainForm.LedgerAskParse("wts mirror pay> #k7 4: Someone", out id, out names, out prices),
+                       "a line that merely contains the word: refused");
+            TestKit.Ok(!MainForm.LedgerAskParse(null, out id, out names, out prices), "no line at all: refused");
+
+            // What the recruiter writes is what the runner reads - the one pair that must agree.
+            string[] lines = MainForm.LedgerAskLines(ThreeOwing());
+            TestKit.Ok(MainForm.LedgerAskParse(lines[0], out id, out names, out prices)
+                       && names.Length == 3 && prices[2] == 3, "writer and reader agree");
+        }
+
+        private static void LedgerFrom()
+        {
+            TestKit.Ok(MainForm.LedgerAccepts("Runner_One, Runner_Two", "Runner_Two"), "a listed name is taken");
+            TestKit.Ok(MainForm.LedgerAccepts("Runner_One", "runner_one"), "the game's own case does not matter");
+            TestKit.Ok(!MainForm.LedgerAccepts("Runner_One", "Stranger_Two"), "anybody else is ignored");
+            TestKit.Ok(!MainForm.LedgerAccepts("", "Runner_One"), "an empty list accepts nobody");
+            TestKit.Ok(!MainForm.LedgerAccepts(null, "Runner_One"), "no list accepts nobody");
+            TestKit.Ok(!MainForm.LedgerAccepts("Runner_One", ""), "and a line from nobody is nobody's");
+        }
+
+        private static void PhoneWorthIt()
+        {
+            TestKit.Ok(MainForm.HandoverTellsPhone(HandoverWhy.RunnerDidNotJoin), "a real failure reaches the phone");
+            TestKit.Ok(MainForm.HandoverTellsPhone(HandoverWhy.LeaderNotConfirmed), "and so does an unconfirmed promote");
+            TestKit.Ok(!MainForm.HandoverTellsPhone(HandoverWhy.StoppedByOwner), "he pressed Stop: he knows");
+            TestKit.Ok(!MainForm.HandoverTellsPhone(HandoverWhy.StoppedByOwnerAfterClick), "the same after the click");
+            TestKit.Ok(!MainForm.HandoverTellsPhone(HandoverWhy.Panic), "the panic key: he is at the computer");
+            TestKit.Ok(!MainForm.HandoverTellsPhone(HandoverWhy.Closing), "he closed the window himself");
         }
 
         // ---------------------------------------------------------- wrapping

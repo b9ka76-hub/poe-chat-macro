@@ -93,7 +93,11 @@ namespace PoeChatMacro
                     + "reading, clicking and leaving behind a window that says \"off\"",
                     HandoverNoNextRound, true, TheBoxClearedMidRun),
                 new E2EScenario("H9. loading a profile mid-run cancels the run armed from the old one",
-                    HandoverFromAnotherProfile, true, AProfileLoadCancelsIt)
+                    HandoverFromAnotherProfile, true, AProfileLoadCancelsIt),
+                new E2EScenario("H10. the ledger goes with the party: the runner is whispered who owes what, "
+                    + "and the strip says \"передано\"", HandoverNoNextRound, true, TheLedgerTravels),
+                new E2EScenario("H11. the leader notice never comes: a picture is kept, the phone is told, "
+                    + "and the strip says why", HandoverNoNextRound, true, NoLeaderNotice)
             };
         }
 
@@ -537,6 +541,94 @@ namespace PoeChatMacro
             "field     running = False"
         };
 
+        // ------------------------------------------------------------------ H10
+        //
+        // Section 8: "the recruiter's copy whispers the runner one line the runner's copy understands".
+        // Before this commit `pay>` existed in the tree as a word in a comment and nothing else, so the
+        // party was handed over and the collection of it was simply lost. The ledger's rows are put there
+        // by a step rather than by real invites: the buyers of this scenario arrive on the screen script,
+        // which is what the handover reads, and no whisper of theirs ever reached the classifier.
+        //
+        // Each expectation below was first run against the tree as it was and went red: no whisper was
+        // typed at all, and the strip gave no item whatever the box said.
+
+        private static readonly string[] TheLedgerTravels =
+        {
+            "handover  eyes on",
+            "handover  phone on",
+            "handover  rows 0",
+            "set       autoHandover = true",
+            "press     btnStart",
+            "typed     /trade 1 en                                within 8000",
+            "handover-wait step Watching                          within 8000",
+            "// the strip's item, built the way the overlay builds it - this said nothing at all before",
+            "red:      handover strip -",
+            "handover  strip ждёт полную пати",
+
+            "// two buyers of this round owe four divine each",
+            "handover  ledger Aurelia_Vex 4",
+            "handover  ledger Brando_Kell 4",
+
+            "handover  rows 4",
+            "handover  notice joined Buyer4",
+            "typed     /invite RunnerOne                           within 30000",
+            "handover  notice invited RunnerOne",
+            "handover  rows 4+runner",
+            "handover-wait step Leader                             within 30000",
+            "handover  notice leader RunnerOne",
+            "typed     %платит RunnerOne                           within 20000",
+            "log       %Owner1: платит RunnerOne",
+            "typed     /leave                                      within 20000",
+            "log       : You have left the party.",
+            "journal   PARTY handover done                         within 8000",
+
+            "// and the ledger goes with the party: one whisper, the id, the price, the names",
+            "typed     @RunnerOne pay> #k7 4: Aurelia_Vex, Brando_Kell   within 10000",
+            "journal   PARTY ledger #k7 sent to the runner          within 8000",
+            "handover  strip передано",
+            "// a handover that WORKED says nothing on his phone: it is the failures he is away for",
+            "handover  phone count 0",
+            "handover  phone off"
+        };
+
+        // ------------------------------------------------------------------ H11
+        //
+        // Section 7: "a missing confirmation after the promote click or after /leave also keeps a
+        // screenshot", and a failure "tells him on the screen line and, if Telegram is set up, on the
+        // phone". Both were journal lines and nothing else: `ScreenGrab` was never called for a failed
+        // frame, and LogGameSaid drops the Telegram case on the floor.
+        //
+        // The game's own "has become a leader of your party" notice never arrives here, which is exactly
+        // the case the design is unsure about: PoE2 may be sitting on "Promote {0} to Party Leader?" and
+        // nobody has ever seen what it does. Red first: shots 0 and an empty phone both passed.
+
+        private static readonly string[] NoLeaderNotice =
+        {
+            "handover  eyes on",
+            "handover  phone on",
+            "handover  shots on",
+            "handover  rows 0",
+            "set       autoHandover = true",
+            "press     btnStart",
+            "typed     /trade 1 en                                within 8000",
+            "handover  rows 4",
+            "handover  notice joined Buyer4",
+            "typed     /invite RunnerOne                           within 30000",
+            "handover  notice invited RunnerOne",
+            "handover  rows 4+runner",
+            "handover-wait step Leader                             within 30000",
+
+            "// no leader notice, ever: eight seconds and one retry, and it gives up after the click",
+            "handover-wait why LeaderNotConfirmed                   within 60000",
+            "red:      handover shots 0",
+            "handover  shots 1",
+            "red:      handover phone count 0",
+            "handover  phone said не подтвердилась",
+            "handover  strip не вышло: нет подтверждения лидерки",
+            "handover  phone off",
+            "handover  shots off"
+        };
+
         // H9's own: a second profile on disk for the selector to load. It lives beside the exe
         // (ProfileStore.Dir), which under the quiet runner is this run's private TEMP - RunAll refuses the
         // scenario outright anywhere else, so a suite started by hand can never write over his profiles.
@@ -759,6 +851,10 @@ namespace PoeChatMacro
                 case "clicks": return Clicks(h, rest);
                 case "clicked": return Clicked(f, rest);
                 case "panic": return Panic(f, rest);
+                case "strip": return Strip(f, rest);
+                case "phone": return Phone(rest);
+                case "shots": return Shots(rest);
+                case "ledger": return LedgerRow(f, rest);
                 case "committed": return Says(f, "HandoverActive", rest, "committed");
                 case "running": return Says(f, "HandoverRunning", rest, "running");
                 default: return "\"handover\" has no word \"" + what + "\"";
@@ -965,6 +1061,111 @@ namespace PoeChatMacro
             bool got = Asks(f, predicate);
             return got == want ? ""
                 : "the window says " + word + " is " + got + ", not " + want;
+        }
+
+        // ------------------------------------------------- the strip, the phone, the shot, the ledger
+        //
+        // The four links the audit of 2026-12-23 found missing. Each step below walks the WHOLE chain the
+        // program walks: the live run publishes a view, the form turns it into the strip's facts, and the
+        // strip builds its item; the form's own give-up asks for a picture and a message on the phone; the
+        // handover whispers the ledger to the runner through the real sender.
+
+        // "handover strip <words>": the item the overlay's party strip would draw, right now, built the way
+        // OverlayHost builds it - the form's facts through OverlayModel. "-" means no item at all.
+        private static string Strip(MainForm f, string rest)
+        {
+            string got = "";
+            string refused = OnUi(f, delegate
+            {
+                StripFacts facts = new StripFacts();
+                f.HandoverFacts(ref facts);
+                List<StripItem> items = OverlayModel.Items(facts, StripChecks.AllOff.WithHandover(true));
+                got = items.Count == 0 ? "-" : items[0].Text;
+            });
+            if (refused.Length > 0) return refused;
+            return string.Equals(got, rest, StringComparison.Ordinal) ? ""
+                : "the strip's handover item says \"" + got + "\", not \"" + rest + "\"";
+        }
+
+        private static readonly List<string> PhoneSaid = new List<string>();
+        private static int shotsAsked;
+
+        // "handover phone on|off", "handover phone said <text>", "handover phone count <n>". The sender
+        // itself is Tg.Send and has its own suites; what is proven here is that the form reaches for it.
+        private static string Phone(string rest)
+        {
+            string what, arg;
+            Split(rest, out what, out arg);
+            switch (what)
+            {
+                case "on":
+                    lock (PhoneSaid) PhoneSaid.Clear();
+                    MainForm.HandoverPhoneHook = delegate(string text) { lock (PhoneSaid) PhoneSaid.Add(text ?? ""); };
+                    return "";
+                case "off":
+                    MainForm.HandoverPhoneHook = null;
+                    return "";
+                case "said":
+                    lock (PhoneSaid)
+                    {
+                        for (int i = 0; i < PhoneSaid.Count; i++)
+                            if (PhoneSaid[i].IndexOf(arg, StringComparison.Ordinal) >= 0) return "";
+                        return "nothing on the phone says \"" + arg + "\"; it was told: "
+                            + (PhoneSaid.Count == 0 ? "nothing at all" : string.Join(" | ", PhoneSaid.ToArray()));
+                    }
+                case "count":
+                    int want;
+                    if (!int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out want))
+                        return "\"handover phone count\" wants a number, got \"" + arg + "\"";
+                    lock (PhoneSaid)
+                        return PhoneSaid.Count == want ? ""
+                            : "the phone was told " + PhoneSaid.Count + " thing(s), not " + want;
+                default:
+                    return "\"handover phone\" wants on, off, said <text> or count <n>, got \"" + rest + "\"";
+            }
+        }
+
+        // "handover shots on|off", "handover shots <n>". No screen on this station can be grabbed, so the
+        // grab itself is replaced; the thing under test is whether a give-up asks for one at all.
+        private static string Shots(string rest)
+        {
+            if (rest == "on")
+            {
+                shotsAsked = 0;
+                MainForm.HandoverShotHook = delegate(string why) { Interlocked.Increment(ref shotsAsked); };
+                return "";
+            }
+            if (rest == "off") { MainForm.HandoverShotHook = null; return ""; }
+            int want;
+            if (!int.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out want))
+                return "\"handover shots\" wants on, off or a count, got \"" + rest + "\"";
+            int got = Thread.VolatileRead(ref shotsAsked);
+            return got == want ? "" : "the handover asked for " + got + " picture(s), not " + want;
+        }
+
+        // "handover ledger <name> <price>": a row in the party's ledger, so the handover has something to
+        // hand over. Every name a scenario uses is invented.
+        private static string LedgerRow(MainForm f, string rest)
+        {
+            string name, priceText;
+            Split(rest, out name, out priceText);
+            int price;
+            if (name.Length == 0 || !int.TryParse(priceText, NumberStyles.Integer, CultureInfo.InvariantCulture, out price))
+                return "\"handover ledger\" wants <name> <price>, got \"" + rest + "\"";
+            // Straight into the round's own ledger (OverlayHost payLedger), which is the one the real
+            // invite paths fill and the one the handover reads. A real invite would put the row there at
+            // the asking price; this scenario needs a price it chose, so the field is set under its lock.
+            return OnUi(f, delegate
+            {
+                DateTime now = DateTime.UtcNow;
+                Ledger l = f.PayLedgerNow();
+                // The round's Start has already begun an empty ledger under an id off the clock; the
+                // scenario wants to name it, so an EMPTY one is begun again as #k7 and a filled one is
+                // kept - the second row of a scenario must land in the same ledger as the first.
+                if (l == null || l.Count == 0) l = Ledger.Begin("k7", now);
+                l = l.WithInvite(name, price, JoinWay.Engine, now).WithJoined(name, now);
+                Set(f, "payLedger", l);
+            });
         }
 
         // ---------------------------------------------------------------- plumbing
