@@ -395,6 +395,7 @@ namespace PoeChatMacro
 
     // A numeric field: Well, 1 px Line (LineHi on hover or focus), digits right-aligned in FontDigits Ledger
     // ending 20 px from the right edge, two small Faint spinner triangles in that last 20 px (Mock.cs Numeric()).
+    // Disabled: the resting stroke and Faint digits, like every other control in the kit.
     internal sealed class ShadNumeric : Panel
     {
         private readonly TextBox box = new TextBox();
@@ -402,6 +403,12 @@ namespace PoeChatMacro
         private readonly SpinArrow down = new SpinArrow(false);
         private bool focused;
         private bool hover;
+
+        // The last text that READ as a number, clamped. An empty box is not a number and not a value: while
+        // the box holds anything that does not parse, this is what the field is worth and what it reports.
+        // Zero until the first commit, which every field in the program gets at build time (Kit.Numeric is
+        // always followed by `.Value = `), and which the clamp in the getter turns into Minimum anyway.
+        private int committed;
 
         public const int SpinW = 20;   // the spinner column at the right edge
 
@@ -427,7 +434,7 @@ namespace PoeChatMacro
             box.GotFocus += delegate { focused = true; Invalidate(); };
             box.LostFocus += delegate { focused = false; Clamp(); Invalidate(); };
             box.KeyPress += OnKeyPress;
-            box.TextChanged += delegate { if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); };
+            box.TextChanged += OnTyped;
             box.MouseWheel += OnWheel;
             box.MouseEnter += delegate { TrackHover(); };
             box.MouseLeave += delegate { TrackHover(); };
@@ -448,6 +455,22 @@ namespace PoeChatMacro
             Value = Value + (e.Delta > 0 ? Step : -Step);
         }
 
+        // A keystroke becomes a VALUE only once the box reads as one. Select-all and Delete - which is how a
+        // number is RETYPED - used to commit Minimum at once: clearing "Party slots" told the engine Slots=1
+        // while the caret was still in the box, and one screen read in that gap took the party for full for
+        // the rest of the round (window review, finding 9). An empty box is not 1 and not 0: it is nothing
+        // yet, so the field keeps the last number it committed and says nothing until a digit is there. What
+        // puts that number back on screen is LostFocus -> Clamp, which is unchanged.
+        private void OnTyped(object sender, EventArgs e)
+        {
+            int v;
+            if (!int.TryParse(box.Text.Trim(), out v)) return;
+            v = Clamped(v);
+            if (v == committed) return;
+            committed = v;
+            if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+        }
+
         private static void OnKeyPress(object sender, KeyPressEventArgs e)
         {
             if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar) && e.KeyChar != '-')
@@ -459,17 +482,23 @@ namespace PoeChatMacro
             get
             {
                 int v;
-                if (!int.TryParse(box.Text.Trim(), out v)) return Minimum;
-                return Math.Max(Minimum, Math.Min(Maximum, v));
+                if (!int.TryParse(box.Text.Trim(), out v)) return Clamped(committed);
+                return Clamped(v);
             }
             set
             {
-                int v = Math.Max(Minimum, Math.Min(Maximum, value));
-                box.Text = v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                // The text is what commits: writing it raises TextChanged, OnTyped reads the number back out
+                // of it, and only then does the field say it changed. Setting `committed` here as well would
+                // silence the spinner and the wheel, whose only road to ValueChanged is this setter.
+                box.Text = Clamped(value).ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
         }
 
-        private void Clamp() { Value = Value; }
+        private int Clamped(int v) { return Math.Max(Minimum, Math.Min(Maximum, v)); }
+
+        /// <summary>What LostFocus does: the number the field is worth, written back into the box - so a box
+        /// he emptied and left shows the value the program is really using, not an empty field.</summary>
+        internal void Clamp() { Value = Value; }
 
         private void TrackHover()
         {
@@ -481,6 +510,18 @@ namespace PoeChatMacro
 
         protected override void OnMouseEnter(EventArgs e) { TrackHover(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { TrackHover(); base.OnMouseLeave(e); }
+
+        // The digits are this field's only text, so they are what says it is off - every other control in the
+        // kit dims explicitly (ShadButton.Look, ShadCheck.OnPaint, HotkeyBox.OnPaint), and without this the
+        // minutes box of a clear "Start the next round after leaving" painted EXACTLY like a field he could
+        // type in, down to the colour of the digits: he clicked, no caret came up, and nothing said why
+        // (window review, finding 40).
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            box.ForeColor = Enabled ? Theme.P.Ledger : Theme.P.Faint;
+            Invalidate();
+            base.OnEnabledChanged(e);
+        }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
@@ -496,7 +537,11 @@ namespace PoeChatMacro
         {
             var r = new Rectangle(0, 0, Width, Height);
             Kit.FillRound(e.Graphics, r, Kit.Radius, Theme.P.Well);
-            Kit.StrokeRound(e.Graphics, r, Kit.Radius, focused || hover ? Theme.P.LineHi : Theme.P.Line);
+            // "Pressable" is the only thing LineHi ever says. A field disabled while the cursor was over it
+            // keeps hover == true (nothing sends a leave to a control that has just gone deaf), so the test
+            // is Enabled first.
+            Kit.StrokeRound(e.Graphics, r, Kit.Radius,
+                Enabled && (focused || hover) ? Theme.P.LineHi : Theme.P.Line);
             base.OnPaint(e);
         }
     }

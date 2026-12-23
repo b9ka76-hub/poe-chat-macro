@@ -25,9 +25,13 @@ namespace PoeChatMacro
     //     auto-invite off - in the journal and on the status bar, which the same
     //     profile load rebuilds under it;
     //   * switching profiles while a round is running;
-    //   * the hotkeys rebound, and what the window says when they are refused;
+    //   * the hotkeys rebound, and what the window says when they are refused -
+    //     including a key the window holds twice itself, which is his own doing
+    //     and not another program's;
     //   * the collapse chevron;
-    //   * Save with the profile name empty.
+    //   * Save with the profile name empty;
+    //   * a number half-typed into a field, which must not be acted on until it
+    //     reads as a number.
     //
     // Two REAL defects were found here and are FIXED; the steps that reported
     // them as KNOWN FAILURES are ordinary, counted steps now, and the Bugs table
@@ -128,7 +132,11 @@ namespace PoeChatMacro
                 new E2EScenario("S8. the collapse chevron folds the window to the rail and the round goes on",
                                 NoFixtures, false, CollapseChevron),
                 new E2EScenario("S9. Save with the profile name empty writes nothing and says what to do",
-                                NoFixtures, false, SaveWithNoName)
+                                NoFixtures, false, SaveWithNoName),
+                new E2EScenario("S10. a half-typed number is not acted on: the engine keeps the last one until a digit is there",
+                                NoFixtures, false, HalfTypedNumber),
+                new E2EScenario("S11. a key the window holds itself is named as his own two bindings, not as another program's",
+                                NoFixtures, false, AKeyBoundTwice)
             };
         }
 
@@ -617,6 +625,74 @@ namespace PoeChatMacro
             "field     statusBar.routine = Настройки сохранены",
             "quiet                                      for 300",
             "count     * = 0"
+        };
+
+        // ------------------------------------------------------------------ S10
+
+        // A number is RETYPED by selecting the digits and pressing Delete, so the
+        // box stands empty for as long as it takes him to type the new one. The
+        // field reported Minimum in that gap and its handler committed it at
+        // once: clearing "Party slots" told the engine Slots=1 with the caret
+        // still in the box (window review, finding 9). The box is cleared here to
+        // the one non-digit the field itself accepts - a lone minus - because the
+        // step vocabulary cannot carry an empty value (E2EStep.Parse trims it);
+        // it is the same branch of the getter and the same unparseable state, and
+        // the empty box itself is checked in ControlsTests.
+        //
+        // Writing numSlots.box.Text is the keystroke, not the spinner: it is the
+        // inner field a Delete lands in, and the handler hangs off its
+        // TextChanged (S0 drives numSlots.Value, which is the spinner).
+        private static readonly string[] HalfTypedNumber =
+        {
+            "set       numSlots.Value = 5",
+            "field     inviteSlots = 5",
+            "// half-typed: the field holds text that is not a number",
+            "set       numSlots.box.Text = -",
+            "red:      field inviteSlots = 1",
+            "field     inviteSlots = 5",
+            "field     numSlots.Value = 5",
+            "// and the moment a digit is there, THAT is what the engine is told",
+            "set       numSlots.box.Text = 4",
+            "field     inviteSlots = 4",
+            "// a number nobody can mean is still clamped to the field's own range",
+            "set       numSlots.box.Text = 99",
+            "field     inviteSlots = 20",
+            "// none of this types, counts or runs anything",
+            "quiet                                      for 300",
+            "count     * = 0",
+            "field     running = False"
+        };
+
+        // ------------------------------------------------------------------ S11
+
+        // Inside the quiet runner's window station RegisterHotKey is refused by
+        // the system itself (S6 says so at length), so "taken" is the only answer
+        // the happy path can give here. What this scenario turns on is the half
+        // that does NOT depend on the station: the keys are compared to each
+        // other BEFORE anything is registered, so a key the window holds twice is
+        // named as his own two bindings and is never counted among the keys other
+        // programs hold (window review, finding 39).
+        private static readonly string[] AKeyBoundTwice =
+        {
+            "set       hkStart.Key = F8",
+            "status    F8 занята другой программой                   within 2000",
+            "// the same key on the first macro slot: this window already asked for it",
+            "set       hkMacro.Key = F8",
+            "red:      status занято чужими: 1                       within 1500",
+            "status    F8 назначена дважды: Start и макрос 1          within 2000",
+            "field     hotkeyMacrosRefused = 0",
+            "field     hotkeyMacrosBound = 0",
+            "// his two own levers on one key: the bar and the rail say the same thing",
+            "set       hkMacro.Key = None",
+            "set       hkStop.Key = F8",
+            "status    F8 назначена дважды: Start и Stop              within 2000",
+            "quiet                                                   for 700",
+            "field     rail.Model.FaultText = F8 назначена дважды: Start и Stop",
+            "// two keys of his own, both refused by this station, are somebody else's again",
+            "set       hkStop.Key = F9",
+            "status    F8 / F9 заняты другой программой               within 2000",
+            "count     * = 0",
+            "field     running = False"
         };
 
         // ================================================================ the files on disk
