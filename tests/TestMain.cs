@@ -38,6 +38,7 @@ namespace PoeChatMacro
             QuestionsTests.RunAll();
             GameEyesTests.RunAll();
             PartyRowsTests.RunAll();
+            TradeSightTests.RunAll();
             PromoteTests.RunAll();
             InviteNoticeTests.RunAll();
             PartyNoticesTests.RunAll();

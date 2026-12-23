@@ -1,0 +1,120 @@
+# trade-sight-truth.tsv - what is really on every saved 1920x1080 image where
+# the trade window and the incoming trade-request plate are concerned, labelled
+# BY EYE by the builder of TradeSight (2026-12-23).
+#
+# This table, not a guess in the source, is what sets every threshold in
+# TradeSight: TradeSightTests.TheSavedImagesSplitPerfectly measures each
+# feature at every row below and demands a split with no error, then pins each
+# threshold from BOTH sides - the weakest positive above it and the strongest
+# negative below it, per feature. Move a constant and the test names the image
+# and the feature it broke.
+#
+# No player name, account, chat line or tooltip text appears here, and none
+# ever may: the images carry other people's names. Only the file name, what was
+# looked at, where, and the label.
+#
+# Only 1920x1080 images are listed - TradeSight.Supported refuses every other
+# size, so social-panel-friends-tab-and-invite-notice-1919x1079.png and
+# chat-settings-min-height.png (613x189) are out of scope by construction.
+#
+# columns: image <tab> what <tab> where <tab> label
+#
+# what = window       the trade window is on the screen          open / closed
+# what = placeholder  the line "Place items you want to trade    present / absent
+#                     here" is in our half of that window
+# what = buttons      the window's own ACCEPT and CANCEL         present / absent
+# what = hint         the red "Mouse over each item to enable    present / absent
+#                     accept" between them - its presence is
+#                     the game saying ACCEPT is still disabled
+# what = nametab      the partner's name tab, readable           readable / covered / absent
+# what = plate        an incoming trade-request plate            present / absent
+# what = cells        a row of twelve cells of one half, as a
+#                     twelve-character mask: '#' holds something,
+#                     '.' does not. where = their0..their4 / our0..our4
+#
+# WHAT THESE IMAGES CANNOT SETTLE, said out loud because the thresholds lean
+# on it:
+#   * there is NO image with anything in OUR half. "absent" on a placeholder
+#     row therefore means "that line is not on this screen", never "our half is
+#     full". TradeSight treats a missing placeholder as NOT empty for exactly
+#     this reason, and the absence of the positive signal is a refusal.
+#   * there is no image of 2-3 request plates stacked at once, so the plate is
+#     measured at one y only and searched over a band.
+#   * the two hard negatives for a CELL are both on these images and both are
+#     text drawn over a grid: the placeholder line crosses six cells of our row
+#     2, and on the tooltip frame the item tooltip bleeds into their row 0 cell
+#     1. Both are labelled '.', and both are what the cell test has to reject.
+#
+image	what	where	label
+chat-open-1920x1080.png	window	-	closed
+chat-open-1920x1080.png	placeholder	-	absent
+chat-open-1920x1080.png	buttons	-	absent
+chat-open-1920x1080.png	nametab	-	absent
+chat-open-1920x1080.png	plate	-	absent
+chat-open-min-height-1920x1080.png	window	-	closed
+chat-open-min-height-1920x1080.png	placeholder	-	absent
+chat-open-min-height-1920x1080.png	buttons	-	absent
+chat-open-min-height-1920x1080.png	nametab	-	absent
+chat-open-min-height-1920x1080.png	plate	-	absent
+item-tooltip-alt-held.png	window	-	closed
+item-tooltip-alt-held.png	placeholder	-	absent
+item-tooltip-alt-held.png	buttons	-	absent
+item-tooltip-alt-held.png	nametab	-	absent
+item-tooltip-alt-held.png	plate	-	absent
+party-join-notices-1920x1080.png	window	-	closed
+party-join-notices-1920x1080.png	placeholder	-	absent
+party-join-notices-1920x1080.png	buttons	-	absent
+party-join-notices-1920x1080.png	nametab	-	absent
+party-join-notices-1920x1080.png	plate	-	absent
+party-leader-notice-1920x1080.png	window	-	closed
+party-leader-notice-1920x1080.png	placeholder	-	absent
+party-leader-notice-1920x1080.png	buttons	-	absent
+party-leader-notice-1920x1080.png	nametab	-	absent
+party-leader-notice-1920x1080.png	plate	-	absent
+party-member-context-menu-1920x1080.png	window	-	closed
+party-member-context-menu-1920x1080.png	placeholder	-	absent
+party-member-context-menu-1920x1080.png	buttons	-	absent
+party-member-context-menu-1920x1080.png	nametab	-	absent
+party-member-context-menu-1920x1080.png	plate	-	absent
+party-member-context-menu-social-1920x1080.png	window	-	closed
+party-member-context-menu-social-1920x1080.png	placeholder	-	absent
+party-member-context-menu-social-1920x1080.png	buttons	-	absent
+party-member-context-menu-social-1920x1080.png	nametab	-	absent
+party-member-context-menu-social-1920x1080.png	plate	-	absent
+trade-request-plate-and-cancelled-1920x1080.png	window	-	closed
+trade-request-plate-and-cancelled-1920x1080.png	placeholder	-	absent
+trade-request-plate-and-cancelled-1920x1080.png	buttons	-	absent
+trade-request-plate-and-cancelled-1920x1080.png	nametab	-	absent
+trade-request-plate-and-cancelled-1920x1080.png	plate	-	present
+trade-window-their-offer-1920x1080.png	window	-	open
+trade-window-their-offer-1920x1080.png	placeholder	-	present
+trade-window-their-offer-1920x1080.png	buttons	-	present
+trade-window-their-offer-1920x1080.png	hint	-	present
+trade-window-their-offer-1920x1080.png	nametab	-	readable
+trade-window-their-offer-1920x1080.png	plate	-	absent
+trade-window-their-offer-1920x1080.png	cells	their0	#...........
+trade-window-their-offer-1920x1080.png	cells	their1	............
+trade-window-their-offer-1920x1080.png	cells	their2	............
+trade-window-their-offer-1920x1080.png	cells	their3	............
+trade-window-their-offer-1920x1080.png	cells	their4	............
+trade-window-their-offer-1920x1080.png	cells	our0	............
+trade-window-their-offer-1920x1080.png	cells	our1	............
+trade-window-their-offer-1920x1080.png	cells	our2	............
+trade-window-their-offer-1920x1080.png	cells	our3	............
+trade-window-their-offer-1920x1080.png	cells	our4	............
+trade-window-hover-divine-tooltip-1920x1080.png	window	-	open
+trade-window-hover-divine-tooltip-1920x1080.png	placeholder	-	present
+trade-window-hover-divine-tooltip-1920x1080.png	buttons	-	present
+trade-window-hover-divine-tooltip-1920x1080.png	hint	-	absent
+trade-window-hover-divine-tooltip-1920x1080.png	nametab	-	covered
+trade-window-hover-divine-tooltip-1920x1080.png	plate	-	absent
+trade-window-hover-divine-tooltip-1920x1080.png	cells	their0	#...........
+trade-window-hover-divine-tooltip-1920x1080.png	cells	their1	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	their2	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	their3	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	their4	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	our0	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	our1	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	our2	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	our3	............
+trade-window-hover-divine-tooltip-1920x1080.png	cells	our4	............
