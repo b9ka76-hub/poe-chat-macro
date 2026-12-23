@@ -1,0 +1,81 @@
+# party-rows-truth.tsv - what is really at each party-panel slot of every saved
+# 1920x1080 image, labelled BY EYE by the builder of PartyRows (2026-12-23).
+#
+# This table, not a guess in the source, is what sets PartyRows.TopMin /
+# BottomMin / SideMin: PartyRowsTests.TheSavedImagesSplitPerfectly measures the
+# three frame strengths at every row below and demands a split with no error.
+# Move a constant and the test says which image and which slot it broke.
+#
+# columns: image <tab> slot (0..4, top to bottom) <tab> label
+# labels:
+#   member  a party member whose NAME reads in the name box (a run starting at x 96..102)
+#   greyed  a party member whose portrait is framed but whose name does not read
+#           (a dimmed panel: the ink falls under the Ink threshold)
+#   empty   no party row at that slot - nothing, a window over the band, the
+#           social panel's own rows, a chat line, a menu plate, an atlas avatar
+#
+# No player name appears here, and none ever may: the images carry other
+# people's names. Only the file name, the slot and the label.
+#
+# Only 1920x1080 images are listed - PartyRows.Supported refuses every other
+# size, so social-panel-friends-tab-and-invite-notice-1919x1079.png and
+# chat-settings-min-height.png (613x189) are out of scope by construction.
+#
+# NOT YET REPRESENTED, and the reason the three constants are provisional: the
+# 59 party-strips, logs\shots and the 91 second-PC strips of journal6 are not in
+# this tree, so this table has ONE greyed row and no row from a dimmed live
+# panel. Design section 6 measures greyed members at ~2628 on the top line,
+# which is BELOW the TopMin this table sets. Add those rows and re-run the test:
+# it will demand lower minimums, which is exactly what it is for.
+#
+image	slot	label
+chat-open-1920x1080.png	0	empty
+chat-open-1920x1080.png	1	empty
+chat-open-1920x1080.png	2	empty
+chat-open-1920x1080.png	3	empty
+chat-open-1920x1080.png	4	empty
+chat-open-min-height-1920x1080.png	0	empty
+chat-open-min-height-1920x1080.png	1	empty
+chat-open-min-height-1920x1080.png	2	empty
+chat-open-min-height-1920x1080.png	3	empty
+chat-open-min-height-1920x1080.png	4	empty
+item-tooltip-alt-held.png	0	empty
+item-tooltip-alt-held.png	1	empty
+item-tooltip-alt-held.png	2	empty
+item-tooltip-alt-held.png	3	empty
+item-tooltip-alt-held.png	4	empty
+party-join-notices-1920x1080.png	0	member
+party-join-notices-1920x1080.png	1	member
+party-join-notices-1920x1080.png	2	empty
+party-join-notices-1920x1080.png	3	empty
+party-join-notices-1920x1080.png	4	empty
+party-leader-notice-1920x1080.png	0	member
+party-leader-notice-1920x1080.png	1	member
+party-leader-notice-1920x1080.png	2	empty
+party-leader-notice-1920x1080.png	3	empty
+party-leader-notice-1920x1080.png	4	empty
+party-member-context-menu-1920x1080.png	0	member
+party-member-context-menu-1920x1080.png	1	empty
+party-member-context-menu-1920x1080.png	2	empty
+party-member-context-menu-1920x1080.png	3	empty
+party-member-context-menu-1920x1080.png	4	empty
+party-member-context-menu-social-1920x1080.png	0	empty
+party-member-context-menu-social-1920x1080.png	1	empty
+party-member-context-menu-social-1920x1080.png	2	empty
+party-member-context-menu-social-1920x1080.png	3	empty
+party-member-context-menu-social-1920x1080.png	4	empty
+trade-request-plate-and-cancelled-1920x1080.png	0	member
+trade-request-plate-and-cancelled-1920x1080.png	1	empty
+trade-request-plate-and-cancelled-1920x1080.png	2	empty
+trade-request-plate-and-cancelled-1920x1080.png	3	empty
+trade-request-plate-and-cancelled-1920x1080.png	4	empty
+trade-window-hover-divine-tooltip-1920x1080.png	0	greyed
+trade-window-hover-divine-tooltip-1920x1080.png	1	empty
+trade-window-hover-divine-tooltip-1920x1080.png	2	empty
+trade-window-hover-divine-tooltip-1920x1080.png	3	empty
+trade-window-hover-divine-tooltip-1920x1080.png	4	empty
+trade-window-their-offer-1920x1080.png	0	member
+trade-window-their-offer-1920x1080.png	1	empty
+trade-window-their-offer-1920x1080.png	2	empty
+trade-window-their-offer-1920x1080.png	3	empty
+trade-window-their-offer-1920x1080.png	4	empty
