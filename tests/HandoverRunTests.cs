@@ -1002,13 +1002,10 @@ namespace PoeChatMacro
             public LineTicket Say(string line)
             {
                 Did.Add("say:" + line);
-                LineTicket t = new LineTicket();
-                t.Id = Said.Count + 1;
-                t.Source = LineSource.Handover;
-                t.Text = line;
-                t.PostedAt = At;
-                t.ChangedAt = At;
-                t.State = TypeAtOnce ? TicketState.Typed : TicketState.Queued;
+                // The real LineTicket (src\ChatSender.cs) is immutable but for Set, which is
+                // how the sender itself moves one: the fake says a line the same way.
+                LineTicket t = new LineTicket(Said.Count + 1, LineSource.Handover, line, this, At,
+                    TypeAtOnce ? TicketState.Typed : TicketState.Queued, "");
                 Said.Add(t);
                 if (AfterSay != null) AfterSay(line);
                 return t;
@@ -1018,9 +1015,9 @@ namespace PoeChatMacro
 
             public InputLease EnterInput(int timeoutMs)
             {
-                if (!LeaseOk) { Did.Add("lease-refused"); return new InputLease(false, LeaseWhy, null); }
+                if (!LeaseOk) { Did.Add("lease-refused"); return new InputLease((Action)null, false, LeaseWhy); }
                 Did.Add("lease");
-                return new InputLease(true, "", delegate { Did.Add("release"); });
+                return new InputLease(delegate { Did.Add("release"); }, true, "");
             }
 
             public bool RightClick(int x, int y, out string error)

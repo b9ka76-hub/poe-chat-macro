@@ -184,16 +184,22 @@ namespace PoeChatMacro
         public readonly bool Ok;
         public readonly string Why;
 
-        private readonly ChatSender owner;
+        // What giving it back DOES. The sender passes its own LeaveInput; a suite that
+        // has no sender - the handover's, which only has to see that the lease was
+        // released, and released last - passes its own recorder. Nothing else may.
+        private readonly Action release;
         private bool spent;
 
-        internal InputLease(ChatSender owner, bool ok, string why) { this.owner = owner; Ok = ok; Why = why; }
+        internal InputLease(ChatSender owner, bool ok, string why)
+            : this(owner == null ? null : new Action(owner.LeaveInput), ok, why) { }
+
+        internal InputLease(Action release, bool ok, string why) { this.release = release; Ok = ok; Why = why; }
 
         public void Dispose()
         {
             if (spent) return;
             spent = true;
-            if (Ok && owner != null) owner.LeaveInput();
+            if (Ok && release != null) release();
         }
     }
 
