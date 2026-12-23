@@ -53,7 +53,8 @@ set OUT2=%TEMP%\PoEChatMacro-invite-tests-%RANDOM%.exe
   "%~dp0DebtorsTests.cs" ^
   "%~dp0GameEyesTests.cs" "%~dp0PromoteTests.cs" "%~dp0InviteNoticeTests.cs" ^
   "%~dp0FeedTests.cs" "%~dp0HaggleTests.cs" "%~dp0LedgerTests.cs" ^
-  "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs"
+  "%~dp0E2EHarness.cs" "%~dp0E2EScenarios.cs" ^
+  "%~dp0E2EScreenScenarios.cs"
 if errorlevel 1 exit /b 1
 
 echo --- macro suite

@@ -325,6 +325,17 @@ namespace PoeChatMacro
     //   check one-advert-per-join      no advert twice in one channel
     //   frame <file>                   put a POE_FRAMES frame in front of the window
     //
+    // The screen area's own steps (E2EScreenScenarios.cs implements them; no
+    // other area needs them, so they stand apart at the end of the list):
+    //
+    //   tab <page[ > section]>         select that page of the shell, and a section of Settings inside it
+    //   press-text <caption>           click the button with that caption (the screen buttons are
+    //                                  local variables, so "press <field>" cannot reach them)
+    //   says <text> within <ms>        MainForm.screenNote - the vision line under the buttons - holds it
+    //   grabs <n> within <ms>          the window has copied the screen n times in all (GrabHook counted)
+    //   frame-read <file> <check> = <value>   a real POE_FRAMES frame through the real readers
+    //                                  (checks: panel, panel-shape, plate, plate-again, notices)
+    //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
     // the scenario must then fail. "known <bug>: <step>" states the intended
@@ -343,16 +354,19 @@ namespace PoeChatMacro
 
         private static readonly Regex Limit = new Regex(@"\s+(within|for)\s+(\d+)\s*$");
         private static readonly string[] Timed = { "typed", "next", "settle", "quiet", "stopped", "inflight",
-                                                   "queued", "journal", "status", "grabbed" };
+                                                   "queued", "journal", "status", "grabbed",
+                                                   "says", "grabs" };
         private static readonly string[] Untimed = { "log", "press", "hold", "release", "mark", "game-in-front",
-                                                     "count", "last", "nojournal", "field", "check", "frame" };
+                                                     "count", "last", "nojournal", "field", "check", "frame",
+                                                     "tab", "press-text", "frame-read" };
 
         public bool Expects
         {
             get
             {
                 return Verb != "log" && Verb != "press" && Verb != "hold" && Verb != "release"
-                    && Verb != "mark" && Verb != "game-in-front";
+                    && Verb != "mark" && Verb != "game-in-front"
+                    && Verb != "tab" && Verb != "press-text";     // actions, like press
             }
         }
 
@@ -622,6 +636,13 @@ namespace PoeChatMacro
                     return detail.Length == 0;
                 case "frame":
                     return Frame(h, st.Arg, out detail);
+
+                // ---- the screen area's own steps (E2EScreenScenarios.cs) ----
+                case "tab": detail = E2EScreen.Tab(h, st.Arg); return detail.Length == 0;
+                case "press-text": detail = E2EScreen.PressText(h, st.Arg); return detail.Length == 0;
+                case "says": return E2EScreen.Says(h, st.Arg, st.Ms, out detail);
+                case "grabs": return E2EScreen.Grabs(h, st.Arg, st.Ms, out detail);
+                case "frame-read": return E2EScreen.FrameRead(st.Arg, out detail);
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
