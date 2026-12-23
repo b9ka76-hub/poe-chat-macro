@@ -57,6 +57,7 @@ namespace PoeChatMacro
             AResumeClearsAPendingStop();
             PanicIsOneSection();
             ThePrimitivesKeepTheirPromises();
+            AgedLinesAreReportedByThePassThatTookThem();
             TheAutomaticNextRoundIsAnOwnerStartThatCannotUndoAPanic();
             APendingStopWakesTheWaitOnceAndThenTheLoopWaitsAgain();
             AStartIsNeverSwallowedByTheExit();
@@ -198,6 +199,15 @@ namespace PoeChatMacro
             public void Borrow() { lock (sync) { Borrows++; Calls.Add("Borrow"); } }
             public void GiveBack() { lock (sync) { GiveBacks++; Calls.Add("GiveBack"); } }
             public void Journal(string kind, string text) { lock (sync) Journals.Add(kind + ": " + text); }
+
+            // How many lines the passes have aged out, and in how many separate tellings. Deliberately NOT
+            // through Say: several tests compare the whole call sequence, and a telling that only ever
+            // happens when something really aged out has no business in it.
+            public int StaledLines, StaledCalls;
+            public void Staled(int count)
+            {
+                lock (sync) { StaledLines += count; StaledCalls++; }
+            }
 
             private void Say(string what) { lock (sync) { Calls.Add(what); tick++; } }
 
@@ -1532,6 +1542,36 @@ namespace PoeChatMacro
             TestKit.Ok(s3.StepNow(new SenderCursor(1, 4, 7)), "StepNow types a step with no desire");
             TestKit.Eq(h3.Typed_s, "step 1 trade 4|job", "the step at the cursor it was given");
             TestKit.Ok(!s3.Spamming, "and nothing is desired afterwards");
+        }
+
+        // The prune lives in the pass now, where the form's InboxCount used to do it - and InboxCount is
+        // where the owner was told what went. Nothing in the program calls InboxCount any more, so the pass
+        // has to say it: a line he watched queue up must not vanish with no word of it anywhere.
+        private static void AgedLinesAreReportedByThePassThatTookThem()
+        {
+            TestKit.Suite("ChatSender: the pass says what its prune aged out");
+
+            Host h; ChatSender s = New(out h);
+            // The game is not in front, so the gate types nothing and every line stays queued for the
+            // prune to find: the prune is step 2 of the pass and runs whatever the gate goes on to say.
+            h.Loose = false;
+            h.Strict = false;
+            s.Post("/invite Buyer2", LineSource.Engine, null, T0);
+            s.Post("@Buyer2 hi", LineSource.Direct, OwnerOverlay, T0);
+            s.Post("%pay Runner1", LineSource.Handover, OwnerRun, T0);
+
+            s.RunOnePass();
+            TestKit.Eq(h.StaledCalls, 0, "a pass that ages nothing out says nothing");
+
+            h.Clock = T0.AddMilliseconds(90001);
+            s.RunOnePass();
+            TestKit.Eq(h.StaledLines, 2, "the engine line and the direct one went, and the owner is told so");
+            TestKit.Eq(h.StaledCalls, 1, "in one telling, not one per line");
+            TestKit.Eq(s.InboxCount(false), 1, "the handover's line never ages and is still queued");
+
+            // And it is said ONCE: the next pass finds nothing left to age.
+            s.RunOnePass();
+            TestKit.Eq(h.StaledCalls, 1, "and never again for the same lines");
         }
 
         // ================================================================ 35 (W1)

@@ -298,6 +298,8 @@ namespace PoeChatMacro
             "journal   CYCLE stop: The game says the party is full.   within 4000",
             "stopped                                    within 4000",
             "field     engine.PartyFull = True",
+            "// that stop gave the owner his clipboard back, which is what makes the next two lines matter",
+            "field     clipboardBorrowed = False",
             "mark",
             "// the panel disagrees: one of three, so two slots are really free",
             "seen      1",
@@ -308,6 +310,12 @@ namespace PoeChatMacro
             // program is: this one is generous on purpose, and the step still fails if the
             // resume types nothing at all.
             "typed     *                                within 20000",
+            // The refill borrows the clipboard as a Start does, and for the same reason: its adverts paste
+            // through it. It used to come free - the old ResumeMacro ended in LaunchWorker, whose first
+            // line is StashClipboard - and the rewrite onto Sender.Resume() stashed nothing, so every
+            // refill typed adverts over whatever the owner had copied and never gave it back.
+            "red:      field clipboardBorrowed = False",
+            "field     clipboardBorrowed = True",
             "field     engine.PartyFull = False",
             "red:      field engine.InvitesSent = 2",
             "field     engine.InvitesSent = 1",
@@ -316,7 +324,9 @@ namespace PoeChatMacro
             "typed     /invite Buyer3                   within 4000",
             "field     engine.InvitesSent = 2",
             "press     btnStop",
-            "stopped                                    within 4000"
+            "stopped                                    within 4000",
+            "// and given back once, at the stop, as it always was",
+            "field     clipboardBorrowed = False"
         };
 
         // ------------------------------------------------------------------ P6

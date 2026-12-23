@@ -558,6 +558,13 @@ namespace PoeChatMacro
                 J(Journal.Cycle, "resume refused by the sender: " + why);
                 return;
             }
+            // Borrowed for the refill exactly as a Start borrows it, and given back once at the next stop.
+            // This used to come free: the old ResumeMacro ended in LaunchWorker, whose first line is this
+            // one. The refill is the very case that needs it - the engine's own stop at the fifth invite
+            // has already called RestoreClipboard, so without this the adverts the refill types paste over
+            // the owner's clipboard and never give it back. Idempotent, so a refill under a run that is
+            // still borrowing changes nothing.
+            StashClipboard();
             MirrorRun();
             J(Journal.Cycle, "resume: " + why);
             UpdateStatus("Running again - " + why);

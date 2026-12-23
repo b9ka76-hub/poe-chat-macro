@@ -50,7 +50,10 @@ namespace PoeChatMacro
                 new E2EScenario("Q2. what the next Start does with the line the stopped round left behind",
                     null, false, WhatStartShouldDo),
                 new E2EScenario("Q3. past ninety seconds that line is dropped by the queue's own ageing, while a "
-                    + "fresh one beside it lives until Start", null, false, PastNinetySeconds)
+                    + "fresh one beside it lives until Start", null, false, PastNinetySeconds),
+                new E2EScenario("Q4. a line that ages out under a running round is reported by the program "
+                    + "itself, not only when something asks the queue how long it is", null, false,
+                    AgedUnderARunningRound)
             };
         }
 
@@ -199,6 +202,33 @@ namespace PoeChatMacro
             "settle                                     within 4000",
             "count     /invite Buyer8 = 0",
             "count     /invite Seller3 = 0",
+            "press     btnStop",
+            "stopped                                    within 4000"
+        };
+
+        // ------------------------------------------------------------------ Q4
+        //
+        // Who tells him. The sentence has always been the form's InboxCount, and InboxCount was called by
+        // the sender's loop (ServeInbox). The loop is the core's now and prunes inside its own pass, which
+        // said nothing - and nothing in the program calls InboxCount any more, so a line he had watched
+        // queue up left the queue with no word of it in the journal, on the status line or anywhere else.
+        //
+        // Q3's own "status" step passes either way and is not the proof: the "queued" step above it calls
+        // the form's InboxCount through the harness, and that call posts the sentence itself. This one
+        // touches nothing but the queue and then reads the JOURNAL, which no step of this suite writes.
+
+        private static readonly string[] AgedUnderARunningRound =
+        {
+            "press     btnStart",
+            "typed     /trade 1 en                      within 4000",
+            "mark",
+            "// a line already two minutes old, handed to the queue of a round that IS running",
+            "aged      /invite Seller4",
+            "red:      nojournal CYCLE queued line(s) went stale and were dropped.",
+            "journal   CYCLE 1 queued line(s) went stale and were dropped.   within 8000",
+            "// and the line itself never reaches the game",
+            "count     /invite Seller4 = 0",
+            "queued    0                                within 2000",
             "press     btnStop",
             "stopped                                    within 4000"
         };

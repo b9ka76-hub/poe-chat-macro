@@ -103,6 +103,15 @@ namespace PoeChatMacro
         public bool ShortPartyHandsOver;          // Q5 (a) = false: a buyer leaving gives the round back
         public int RunnerWaitMs = 120000;         // Q12 (c)
 
+        // The old «передача лидерства» button, with the automatic box CLEAR: promote the runner and stop
+        // there. Q6 (a) is about the box TICKED ("the manual button does promote, say and leave"), so with
+        // it clear the button must do what it always did and no more - it never invited anybody, never
+        // wrote in party chat and never left the party, and it never needed a round to be running. The run
+        // then starts at the promote, skips the watch, the commit and the invite, and ends at the leader
+        // notice. Everything else about it is the automatic run: the same reading, the same two clicks
+        // inside the sender's input lease, the same cancel and panic checks.
+        public bool PromoteOnly;
+
         // "" when the settings themselves are ready, else the FIRST missing
         // item of 7.1 rows 2-5, in the owner's own words. Rows 1 and 6-10 (the
         // box, the eyes, the screen, the log, Manual mode, the window's own
@@ -114,6 +123,10 @@ namespace PoeChatMacro
             string ch = Trim(s.RunnerChar);
             if (ch.Length == 0) return "нет ника бегуна";
             if (!InviteNotice.LooksLikeAName(ch)) return "ник бегуна не похож на ник";
+            // A promote-only press waits for nothing and says nothing, so the two rows that are about the
+            // WATCH and about the party line cannot refuse it: refusing a bare promote because the next
+            // round's line has a typo is not what the button ever did.
+            if (s.PromoteOnly) return "";
             if (s.Slots < 1) return "мест в пати не задано";
             if (s.Slots > 4) return "мест в пати больше четырёх";
             if (SayLine(s.Say, ch) == null) return "строка в пати не годится";
@@ -166,7 +179,12 @@ namespace PoeChatMacro
         NoticeReading ReadNotices();
         List<FeedParse> TakeHeard();
         LineTicket Say(string line);
-        void Withdraw(string why);
+
+        // The run's OWN token, not "whatever run the window is holding": the window lets a cancelled run go
+        // at once (V8), so by the time the controller's tick reaches its own withdraw there may be no
+        // current run to read a token off - and a withdraw keyed on that read is a no-op exactly when it
+        // matters most, after a Stop. Withdrawing by token can never touch another run's lines either.
+        void Withdraw(object token, string why);
         InputLease EnterInput(int timeoutMs);
         bool RightClick(int x, int y, out string error);
         PromoteAim Aim(int x, int y);
@@ -250,12 +268,17 @@ namespace PoeChatMacro
             sayEcho = say.Length > 0 && say[0] == '%' ? say.Substring(1) : say;
             missing = HandoverSettings.Ready(cfg);
             phase = HandoverPhase.BeforeClick;
-            step = missing.Length > 0 ? HandoverStep.NotReady : HandoverStep.Watching;
+            // A promote-only press starts AT the promote: it was asked for by hand, for the party that is
+            // on the panel this second, so there is nothing to watch for and nothing to hold.
+            step = missing.Length > 0
+                ? HandoverStep.NotReady
+                : (cfg.PromoteOnly ? HandoverStep.Promoting : HandoverStep.Watching);
             stepSince = now;
             lastTickAt = now;
             nextReadAt = now;
             view = Build(step, HandoverWhy.None,
-                step == HandoverStep.NotReady ? "not ready: " + missing : "watching for a full party", -1);
+                step == HandoverStep.NotReady ? "not ready: " + missing
+                    : (cfg.PromoteOnly ? "making the runner leader" : "watching for a full party"), -1);
         }
 
         public HandoverView View { get { return view; } }
@@ -592,7 +615,11 @@ namespace PoeChatMacro
             // The runner IS a member on this reading (row != null above), so the
             // threshold here is Slots-1 buyers - the arm rule read back, not
             // whatever the arm happened to see (WentShort / BuyersWanted).
-            if (!cfg.ShortPartyHandsOver && WentShort(r))
+            //
+            // A promote-only press is not asked of a full party at all: the owner presses the button for
+            // whatever party is in front of him, which is what the old by-hand button did, so "the party
+            // went short" is not a thing that can be true of it.
+            if (!cfg.PromoteOnly && !cfg.ShortPartyHandsOver && WentShort(r))
                 return GaveUp(HandoverWhy.PartyChanged, "the party went short before the click", now, true);
 
             string error;
@@ -671,6 +698,19 @@ namespace PoeChatMacro
 
         private int StartSay(DateTime now)
         {
+            // The old button's whole job, done: the runner is leader and the game said so. It never wrote
+            // in party chat and never left the party, so with the automatic box clear neither does this.
+            if (cfg.PromoteOnly)
+            {
+                HandoverView done = Build(HandoverStep.Done, HandoverWhy.None, "лидерка передана", -1);
+                view = done;
+                endedCalled = true;
+                world.Ended(tokenValue, done);
+                world.Journal("handover promoted only: the automatic box is clear, so nothing is said and "
+                    + "the party is not left");
+                finished = true;
+                return -1;
+            }
             if (say.Length == 0)
             {
                 world.Journal("handover says nothing (the line is empty)");
@@ -846,7 +886,7 @@ namespace PoeChatMacro
         private int GaveUp(HandoverWhy why, string detail, DateTime now, bool withdraw)
         {
             if (Keeps(why)) world.Keep(why.ToString());
-            if (withdraw) world.Withdraw(why.ToString());
+            if (withdraw) world.Withdraw(tokenValue, why.ToString());
             bool front = world.GameInFront();
             if (rightClicked && !clicked && front && !world.PanicDown()) world.Escape();
             if (rightClicked && front) world.CursorBack();

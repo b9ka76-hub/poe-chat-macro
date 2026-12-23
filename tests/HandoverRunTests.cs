@@ -1015,7 +1015,14 @@ namespace PoeChatMacro
                 return t;
             }
 
-            public void Withdraw(string why) { Did.Add("withdraw:" + why); }
+            // The token comes with it, so a withdraw can be proved to name the run that asked for it even
+            // after the window has let that run go.
+            public object WithdrewToken;
+            public void Withdraw(object token, string why)
+            {
+                WithdrewToken = token;
+                Did.Add("withdraw:" + why);
+            }
 
             public InputLease EnterInput(int timeoutMs)
             {

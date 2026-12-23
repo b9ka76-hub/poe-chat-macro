@@ -201,6 +201,12 @@ namespace PoeChatMacro
             if (IsDisposed) return;
             StopOrigin from = (StopOrigin)origin;
             if (from == StopOrigin.Panic) runOn = false;
+            // The panic key is a cancel path of its own (7.4 lists it beside Stop, F9, F8, a profile load
+            // and closing), and it is one of the two that withdraw after the click as well (M5). It used to
+            // reach the run only through StopMacro's last line, which cancels a run that is merely WATCHING
+            // - so a panic over a committed run, or over the countdown to his next round, cancelled nothing
+            // at all and left the controller to notice the key by itself at its next tick.
+            if (from == StopOrigin.Panic && HandoverRunning()) CancelHandover("panic");
             if (from != StopOrigin.Panic && sender != null && seq != sender.DesireSeq)
             {
                 J(Journal.Cycle, "stop of an older run dropped: "
@@ -286,6 +292,16 @@ namespace PoeChatMacro
         void ISenderHost.Borrow() { StashClipboard(); }
 
         void ISenderHost.GiveBack() { RestoreClipboard(); }
+
+        // The sentence is the one InboxCount has always used, in the place he reads it: Post lands on the
+        // status line and the journal keeps it. InboxCount still says it for whoever calls it, but nothing
+        // in the program does any more - the prune is the pass's, so the telling has to be the pass's too.
+        void ISenderHost.Staled(int count)
+        {
+            if (count <= 0) return;
+            J(Journal.Cycle, count + " queued line(s) went stale and were dropped.");
+            Post(count + " queued line(s) went stale and were dropped.");
+        }
 
         void ISenderHost.Journal(string kind, string text)
         {

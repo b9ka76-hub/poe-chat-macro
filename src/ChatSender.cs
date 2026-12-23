@@ -149,6 +149,10 @@ namespace PoeChatMacro
 
         void Journal(string kind, string text);
 
+        /// <summary>A pass's prune aged queued lines out: how many. Said where the owner reads, not only in
+        /// the journal - this is the one thing that happens to his queue with nobody asking.</summary>
+        void Staled(int count);
+
         DateTime Now { get; }
         int Jitter(int maxMs);
         void Sleep(int ms);
@@ -254,6 +258,7 @@ namespace PoeChatMacro
             public int StopSeq;
             public bool StopChanged;
             public bool AliveOff;
+            public int Staled;                    // queued lines this pass's prune aged out
         }
 
         private readonly ISenderHost host;
@@ -461,15 +466,22 @@ namespace PoeChatMacro
             return false;
         }
 
-        private void PruneLocked(DateTime now)   // under lineLock
+        /// <summary>Returns how many queued lines aged out, so the pass can tell the owner outside the
+        /// locks. He used to be told by the form's InboxCount, which the pass called through ServeInbox;
+        /// the prune moved in here and nothing said anything, so an /invite could quietly vanish from the
+        /// queue after a long alt-tab with no word of it anywhere.</summary>
+        private int PruneLocked(DateTime now)    // under lineLock
         {
+            int n = 0;
             for (int i = lines.Count - 1; i >= 0; i--)
             {
                 LineTicket t = lines[i];
                 if (t.State != TicketState.Queued || !Ages(t, now)) continue;
                 t.Set(TicketState.Stale, "too old", now);
                 lines.RemoveAt(i);
+                n++;
             }
+            return n;
         }
 
         private static bool Ages(LineTicket t, DateTime now)
@@ -908,8 +920,9 @@ namespace PoeChatMacro
                 adoptedSeq = desireSeq;
             }
 
-            // 2. prune the whole list, not only its head
-            lock (lineLock) PruneLocked(now);
+            // 2. prune the whole list, not only its head. What it took is carried out on the plan and said
+            //    in Act, outside both locks: nothing calls the host from in here.
+            lock (lineLock) p.Staled = PruneLocked(now);
 
             // 3. suspended or closing: give the clipboard back at once, then leave
             if (suspended || closing)
@@ -1052,6 +1065,10 @@ namespace PoeChatMacro
         private SenderPass Act(Plan p, SenderConfig cfg)
         {
             lock (senderLock) pasteJobDesired = PasteJobDesiredLocked(cfg);
+            // An /invite is only worth sending while the buyer is still waiting, so one that waited out
+            // InboxMaxAgeMs is dropped - and the owner is told, because the alternative is a line he watched
+            // queue up disappearing with nothing anywhere to say why.
+            if (p.Staled > 0) host.Staled(p.Staled);
             if (p.PostStop) host.ShowStop(p.Reason, p.StopSeq, p.Origin);
             if (p.StopChanged) host.StopPendingChanged();
             if (p.AliveOff) host.AliveChanged(false);

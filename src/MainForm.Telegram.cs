@@ -868,11 +868,19 @@ namespace PoeChatMacro
         }
 
         // Why the macro cannot type right now, or "".
+        //
+        // NOT `workerRunning`. That field used to mean "a run is on"; since design v5 it is a mirror of the
+        // core's "a sender thread is alive" (5.2), and a thread with nothing to do EXITS - so with his
+        // "Keep inviting and answering while the spam is stopped" box ticked and the queue empty, the phone
+        // was refused with «цикл макроса остановлен» in exactly the state that box exists for. What the
+        // phone's answer-and-invite really needs is a run of his own, or that box standing in for one
+        // (Q2 (a)) - and typing that the panic key has silenced, which no amount of either can undo.
         private string TgTypingBlocked()
         {
             Func<string> seam = tgTypeProbe;
             if (seam != null) return seam();
-            if (!workerRunning) return "цикл макроса остановлен, набирать нечем";
+            if (!running && !typeWhenStopped) return "цикл макроса остановлен, набирать нечем";
+            if (WriterNow().Suspended) return "печать остановлена клавишей-паникой - нажми Start";
             if (!ScreenGrab.LooksLike(ScreenGrab.ForegroundTitle(), WindowTitleWanted()))
                 return "окно игры не найдено или не в фокусе";
             return "";

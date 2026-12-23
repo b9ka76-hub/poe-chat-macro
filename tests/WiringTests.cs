@@ -125,6 +125,8 @@ namespace PoeChatMacro
             TheRailHasItsOwnHandoverWords();
             AHandoverSaysWhatIsMissing();
             TheHandoverButtonDoesTheWholeThing();
+            TheButtonWithTheBoxClearPromotesAndNoMore();
+            ThePhoneAsksTheRunNotTheThread();
         }
 
 
@@ -5255,8 +5257,21 @@ namespace PoeChatMacro
 
             // The scanner can see real code and not prose: without this a broken sweep passes by seeing
             // nothing at all.
-            TestKit.Ok(code.IndexOf("private void CancelHandover(string why, bool withdraw)") >= 0,
+            TestKit.Ok(code.IndexOf("private void CancelHandover(string why)") >= 0,
                 "the scanner still sees real code");
+
+            // There is ONE cancel and no withdraw flag to get wrong. It was an overload with
+            // `withdraw: false` as the default, and every caller but the window closing took it - so a Stop
+            // over a queued /invite withdrew nothing and the sender typed it after the press.
+            TestKit.Eq(code.IndexOf("CancelHandover(string why, bool withdraw)"), -1,
+                "no second overload: whether the lines come back is the rule's to decide, not a caller's");
+            TestKit.Eq(LinesUsing(code, "CancelHandover(why, false)").Count, 0,
+                "and nothing asks for a cancel that withdraws nothing");
+            string cancel = CodeOnly(Body(src, "private void CancelHandover(string why)") ?? "");
+            TestKit.Ok(cancel.IndexOf("HandoverWithdraws(") >= 0,
+                "the one cancel asks the M5 rule whether to take the queued lines back");
+            TestKit.Ok(cancel.IndexOf("sender.Withdraw(r.Token") >= 0,
+                "and withdraws BY TOKEN, because the run is let go in the same method");
 
             // What the two predicates ARE. HandoverRunning must not read the committed flag, or it is the
             // committed flag under another name.
@@ -5269,24 +5284,50 @@ namespace PoeChatMacro
             TestKit.Ok(active.IndexOf("handoverCommitted") >= 0,
                 "HandoverActive is the committed window and says so");
 
-            // Every call of CancelHandover is guarded by HandoverRunning() on its own line - except the one
-            // overload calling the other, where a guard would be asked twice. CodeOnly blanks string
-            // literals, so "CancelHandover(" is all that is left of a call and the sweep reads it as that.
+            // Every call of CancelHandover is guarded by HandoverRunning() on its own line. CodeOnly blanks
+            // string literals, so "CancelHandover(" is all that is left of a call and the sweep reads it as
+            // that.
             List<string> calls = LinesUsing(code, "CancelHandover");
             int guardless = 0;
             string bad = "";
             for (int i = 0; i < calls.Count; i++)
             {
                 string line = calls[i].Trim();
-                if (line.IndexOf("private void CancelHandover(") >= 0) continue;   // the two declarations
-                if (line == "CancelHandover(why, false);") continue;               // one overload, the other
+                if (line.IndexOf("private void CancelHandover(") >= 0) continue;   // the declaration
                 if (line.IndexOf("HandoverRunning()") >= 0) continue;
                 guardless++;
                 bad += "\n      " + line;
             }
             TestKit.Eq(guardless, 0, "every cancel site asks HandoverRunning() first" + bad);
-            TestKit.Ok(calls.Count >= 7,
+            TestKit.Ok(calls.Count >= 8,
                 "and there are as many of them as there are owner actions: " + calls.Count);
+
+            // The panic key is one of them. It used to reach the run only through StopMacro's last line,
+            // which cancels a WATCHING run alone - so a panic over a committed run or over the countdown
+            // cancelled nothing and waited for the controller to notice the key by itself (7.4 lists the
+            // panic among the cancel paths).
+            string shown = CodeOnly(Body(src, "private void ShowStop(string reason, int seq, int origin)") ?? "");
+            TestKit.Ok(shown.IndexOf("StopOrigin.Panic") >= 0, "ShowStop knows a panic when it sees one");
+            int panicCancel = shown.IndexOf("CancelHandover(");
+            int visibleStop = shown.IndexOf("StopMacro(");
+            TestKit.Ok(panicCancel >= 0,
+                "and the panic's UI part cancels the run itself, whatever step it had reached");
+            TestKit.Ok(visibleStop > panicCancel,
+                "before the visible stop, so the run's lines are withdrawn before the queue is touched");
+
+            // M5, read back as the rule itself. Before the click every cancel takes the queued lines; after
+            // it only the panic key and the window closing do.
+            TestKit.Eq(MainForm.HandoverWithdraws(HandoverPhase.BeforeClick, HandoverWhy.StoppedByOwner), true,
+                "before the click a Stop withdraws what the run had queued");
+            TestKit.Eq(MainForm.HandoverWithdraws(HandoverPhase.BeforeClick, HandoverWhy.Panic), true,
+                "and so does the panic key");
+            TestKit.Eq(MainForm.HandoverWithdraws(HandoverPhase.AfterClick, HandoverWhy.StoppedByOwner), false,
+                "after the click a Stop leaves the % line and the /leave alone: withdrawing them would "
+                + "leave him a plain member of the runner's party");
+            TestKit.Eq(MainForm.HandoverWithdraws(HandoverPhase.AfterClick, HandoverWhy.Panic), true,
+                "the panic is one of the two that withdraw even then");
+            TestKit.Eq(MainForm.HandoverWithdraws(HandoverPhase.AfterClick, HandoverWhy.Closing), true,
+                "and the window closing is the other - nothing is left to type them");
 
             // The one site that is an if/else chain rather than a plain handler. Both halves are pinned:
             // keyed on HandoverActive() it is dead in the countdown (B-2), and without the watching test
@@ -5501,6 +5542,114 @@ namespace PoeChatMacro
                 f = (Form)Activator.CreateInstance(typeof(MainForm), true);
                 TestKit.Eq(F(f, "promoteBusy"), false, "a fresh window is not handing anything over");
                 TestKit.Eq(Call(f, "HandoverRunning"), false, "and has no run");
+            }
+            finally { if (f != null) f.Dispose(); }
+        }
+
+        // "With every new box unticked the program is what it was" - for this button it was not. HandOver()
+        // arms the whole controller, so with the automatic box CLEAR the old «передача лидерства» would
+        // invite the runner, write in party chat and LEAVE THE PARTY, none of which it ever did, and it
+        // refused outright unless a round was running, which it never needed. Q6 (a) is the owner's answer
+        // for the box TICKED ("the manual button does promote, say and leave"); with it clear the button
+        // promotes and stops there. The whole press is driven end to end in E2EHandoverScenarios' H7; what
+        // is here is the decision itself and the two refusals that must not apply to it.
+        private static void TheButtonWithTheBoxClearPromotesAndNoMore()
+        {
+            TestKit.Suite("The handover: with the box clear the button promotes and no more");
+
+            // The settings core: a promote-only run waits for nothing and says nothing, so the two rows
+            // that are about the watch and about the party line cannot refuse it.
+            HandoverSettings s = new HandoverSettings();
+            s.RunnerAccount = "RunnerAcc#4711";
+            s.RunnerChar = "RunnerOne";
+            s.Say = "платим бегуну";              // no %: not a party line at all
+            s.Slots = 9;                          // and more slots than the game has seats
+            TestKit.Ok(HandoverSettings.Ready(s).Length > 0,
+                "an automatic run refuses both: " + HandoverSettings.Ready(s));
+            s.PromoteOnly = true;
+            TestKit.Eq(HandoverSettings.Ready(s), "",
+                "a promote-only press is ready anyway - it neither watches nor writes");
+
+            // ...but the two names it reads are still its own, exactly as the old button's were: the
+            // character to find his row by, the account to recognise the menu header by.
+            s.RunnerChar = "";
+            TestKit.Ok(HandoverSettings.Ready(s).IndexOf("ник") >= 0,
+                "it still wants the runner's character, got \"" + HandoverSettings.Ready(s) + "\"");
+            s.RunnerChar = "RunnerOne";
+            s.RunnerAccount = "";
+            TestKit.Ok(HandoverSettings.Ready(s).IndexOf("аккаунт") >= 0,
+                "and his account, got \"" + HandoverSettings.Ready(s) + "\"");
+
+            string src = TestKit.FormSource();
+            if (src == null)
+            {
+                TestKit.Skip("the box-clear button", "no source tree beside the tests");
+                return;
+            }
+            string arm = CodeOnly(Body(src, "private void ArmHandover(string why, bool fromButton)") ?? "");
+            TestKit.Ok(arm.IndexOf("fromButton && !autoHandover") >= 0,
+                "the arm reads the box: the press with it clear is the promote-only one");
+            TestKit.Ok(arm.IndexOf("!runOn && !promoteOnly") >= 0,
+                "and a promote needs no round of his - the old button never did");
+            TestKit.Ok(arm.IndexOf("!handoverRearmOk && !promoteOnly") >= 0,
+                "nor the per-round latch, which is about re-arming a WATCH after a cancel (K#9)");
+
+            // The run itself: it starts at the promote and ends at the leader notice.
+            string run = Src("HandoverRun.cs");
+            if (run == null) return;
+            string ctor = CodeOnly(Body(run, "public HandoverRun(IHandoverWorld world") ?? "");
+            TestKit.Ok(ctor.IndexOf("cfg.PromoteOnly ? HandoverStep.Promoting") >= 0,
+                "a promote-only run starts AT the promote: nothing to watch for, nothing to hold");
+            string say = CodeOnly(Body(run, "private int StartSay(DateTime now)") ?? "");
+            TestKit.Ok(say.IndexOf("cfg.PromoteOnly") >= 0,
+                "and the step after the confirmed leader is where it stops, before the party line");
+            // The RAW body: CodeOnly blanks string literals, and "/leave" is one.
+            string go = Body(run, "private int StartLeave(DateTime now)") ?? "";
+            TestKit.Ok(go.IndexOf("/leave") >= 0, "the /leave is still typed by StartLeave");
+            TestKit.Ok(say.IndexOf("StartLeave") >= 0,
+                "and it is still reachable for the automatic run, through the same step");
+        }
+
+        // Q2 (a), and the field that changed meaning under it. `workerRunning` is a mirror of the core's "a
+        // sender thread is alive" now (5.2), and a thread with nothing to do exits - so the phone's
+        // answer-and-invite was refused with «цикл макроса остановлен» in exactly the state his new box
+        // exists for: the box ticked, the queue empty, the thread gone.
+        private static void ThePhoneAsksTheRunNotTheThread()
+        {
+            TestKit.Suite("The phone: what blocks its typing is the run, not the sender thread");
+
+            const string Stopped = "цикл макроса остановлен";
+            Form f = null;
+            try
+            {
+                f = (Form)Activator.CreateInstance(typeof(MainForm), true);
+
+                SetF(f, "running", false);
+                SetF(f, "typeWhenStopped", false);
+                SetF(f, "workerRunning", false);
+                string why = (string)Call(f, "TgTypingBlocked");
+                TestKit.Ok(why.IndexOf(Stopped) >= 0,
+                    "with no run and the box clear a Stop means stop, got \"" + why + "\"");
+
+                // The box ticked, with the thread still gone - which is what an empty queue leaves behind.
+                SetF(f, "typeWhenStopped", true);
+                why = (string)Call(f, "TgTypingBlocked");
+                TestKit.Eq(why.IndexOf(Stopped), -1,
+                    "with the box ticked it is not refused for the cycle being stopped, got \"" + why + "\"");
+
+                // A run of his own is the other way in, box or no box.
+                SetF(f, "typeWhenStopped", false);
+                SetF(f, "running", true);
+                why = (string)Call(f, "TgTypingBlocked");
+                TestKit.Eq(why.IndexOf(Stopped), -1, "a run of his own is enough on its own, got \"" + why + "\"");
+
+                // A live thread is NOT a run: it winds down after a Stop, and answering off it is how a
+                // line got typed after the press.
+                SetF(f, "running", false);
+                SetF(f, "workerRunning", true);
+                why = (string)Call(f, "TgTypingBlocked");
+                TestKit.Ok(why.IndexOf(Stopped) >= 0,
+                    "a sender thread that has not left yet opens nothing, got \"" + why + "\"");
             }
             finally { if (f != null) f.Dispose(); }
         }

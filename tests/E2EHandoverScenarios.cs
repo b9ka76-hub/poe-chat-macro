@@ -62,7 +62,14 @@ namespace PoeChatMacro
                 new E2EScenario("H3. F8 while it is handing over cancels it and opens no round",
                     HandoverNoNextRound, true, F8CancelsTheHandover),
                 new E2EScenario("H4. one reading is never a full party",
-                    HandoverNoNextRound, true, OneReadingIsNotFull)
+                    HandoverNoNextRound, true, OneReadingIsNotFull),
+                new E2EScenario("H5. Stop takes back the /invite the run had queued - it is never typed after "
+                    + "the press", HandoverNoNextRound, true, StopWithdrawsTheQueuedInvite),
+                new E2EScenario("H6. the panic key cancels a committed run from the UI side, and takes its "
+                    + "queued lines with it", HandoverNoNextRound, true, ThePanicKeyCancelsIt),
+                new E2EScenario("H7. with the automatic box CLEAR the old button is what it was: it promotes, "
+                    + "says nothing, leaves nobody, and needs no round running",
+                    HandoverByTheButtonOnly, true, TheButtonWithTheBoxClear)
             };
         }
 
@@ -99,6 +106,21 @@ namespace PoeChatMacro
             HandoverNoNextRound(s);
             s.AutoNextRound = true;
             s.NextRoundMinutes = 4;            // OWNER-TIMER: his own number, wall-clock
+        }
+
+        // H7's own. The automatic box stays CLEAR - no "set autoHandover" step at all - and the party panel
+        // is CALIBRATED, because PanelReady is the one question HandOver asks that the readiness table does
+        // not. Calibrating it cannot make the live poll copy this station's screen: PollPanel also wants a
+        // live round (there is none here, Start is never pressed) and the game in the foreground, which on
+        // this station nothing is.
+        private static void HandoverByTheButtonOnly(Settings s)
+        {
+            HandoverNoNextRound(s);
+            s.ScreenY0 = 200;
+            s.ScreenPitch = 50;
+            s.ScreenX0 = 10;
+            s.ScreenX1 = 210;
+            s.ScreenEdge = 8;
         }
 
         // ------------------------------------------------------------------ H1
@@ -266,6 +288,146 @@ namespace PoeChatMacro
             "handover  rows 2",
             "journal   PARTY handover full disagreed               within 10000",
             "handover-wait step Watching                          within 8000"
+        };
+
+        // ------------------------------------------------------------------ H5
+        //
+        // The bug the whole branch was built to kill, in the handover's own queue. A Stop cancelled the run
+        // but withdrew nothing: CancelHandover's overload defaulted to withdraw: false and every caller but
+        // the window closing took the default, and the run's own GaveUp(withdraw: true) was a no-op because
+        // the cancel had already nulled the field its Withdraw read the token off. A handover line carries
+        // no job behind it and never ages, so the /invite sat there and the sender typed it AFTER the press.
+        //
+        // The hold is what makes it visible rather than lucky: with an advert in flight the sender cannot
+        // reach the queue until the release, so the press happens while the /invite is provably still in it
+        // ("queued 1"). The red line below is the bug itself - it passed before the fix.
+
+        private static readonly string[] StopWithdrawsTheQueuedInvite =
+        {
+            "handover  eyes on",
+            "handover  rows 0",
+            "set       autoHandover = true",
+            "press     btnStart",
+            "typed     /trade 1 en                                within 8000",
+
+            "// an advert in flight: the sender is inside Emit and will not look at the queue until released",
+            "hold",
+            "inflight  $WTS e2e advert                            within 8000",
+
+            "// the party reads full under it, twice over, so the run commits and calls the runner. Every",
+            "// limit from here to the release is short on purpose: the held line may not wait past the",
+            "// harness's own 20 s, which it reports as a leftover rather than swallowing.",
+            "handover  rows 4",
+            "handover  notice joined Buyer4",
+            "journal   PARTY handover committed                    within 10000",
+            "journal   PARTY handover invite queued                within 5000",
+            "queued    1                                           within 2000",
+            "handover  committed yes",
+            "mark",
+
+            "// a stop means stop - including the line the run had already put in the queue",
+            "press     btnStop",
+            "release",
+            "// the held advert lands, because it was already going out when he pressed; the /invite behind",
+            "// it must not. Before the fix the sender typed both, in that order.",
+            "typed     $WTS e2e advert                             within 6000",
+            "red:      typed /invite RunnerOne                     within 4000",
+            "quiet                                                 within 4000",
+            "last      $WTS e2e advert",
+            "count     /invite RunnerOne = 0",
+            "queued    0                                           within 2000",
+            "journal   PARTY handover cancelled: stop               within 5000",
+            "journal   PARTY handover cancelled: stop (its queued lines are withdrawn)   within 2000",
+            "handover-wait gone                                    within 8000",
+            "handover  committed no",
+            "handover  clicks 0"
+        };
+
+        // ------------------------------------------------------------------ H6
+        //
+        // 7.4 lists the panic key beside Stop, F9, F8, a profile load and closing. It used to reach the run
+        // only through StopMacro's last line, which cancels a run that is merely WATCHING - so a panic over
+        // a committed run, or over the countdown to his next round, cancelled nothing and left the
+        // controller to notice the key by itself. The panic is also one of the two paths that withdraw after
+        // the click (M5); here it is before it, where every path withdraws.
+
+        private static readonly string[] ThePanicKeyCancelsIt =
+        {
+            "handover  eyes on",
+            "handover  rows 0",
+            "set       autoHandover = true",
+            "press     btnStart",
+            "typed     /trade 1 en                                within 8000",
+            "hold",
+            "inflight  $WTS e2e advert                            within 8000",
+            "handover  rows 4",
+            "handover  notice joined Buyer4",
+            "journal   PARTY handover committed                    within 10000",
+            "journal   PARTY handover invite queued                within 5000",
+            "queued    1                                           within 2000",
+            "handover  committed yes",
+            "mark",
+
+            "// the panic's UI part, with the run committed: it is the cancel, not a bystander. Before the",
+            "// fix nothing here cancelled anything - StopMacro's last line only ends a WATCHING run - and",
+            "// the /invite behind the held advert was typed after the panic.",
+            "handover  panic",
+            "release",
+            "typed     $WTS e2e advert                             within 6000",
+            "red:      typed /invite RunnerOne                     within 4000",
+            "quiet                                                 within 4000",
+            "last      $WTS e2e advert",
+            "count     /invite RunnerOne = 0",
+            "journal   PARTY handover cancelled: panic              within 5000",
+            "handover-wait gone                                    within 8000",
+            "handover  committed no",
+            "field     runOn = False"
+        };
+
+        // ------------------------------------------------------------------ H7
+        //
+        // "With every new box unticked the program is what it was" - for the old «передача лидерства»
+        // button it was not. HandOver() now arms the whole controller, so with the box CLEAR the button
+        // would invite the runner, write in party chat and LEAVE THE PARTY, none of which it ever did, and
+        // it was refused outright unless a round was running, which it never needed. Q6 (a) is the owner's
+        // answer for the box TICKED ("the manual button does promote, say and leave"); with it clear the
+        // button promotes and stops there.
+        //
+        // Start is never pressed in this scenario: that IS the second half of the finding.
+
+        private static readonly string[] TheButtonWithTheBoxClear =
+        {
+            "handover  eyes on",
+            "// two buyers and the runner on the panel, which is the party he presses the button for",
+            "handover  rows 2+runner",
+            "field     running = False",
+            "field     autoHandover = False",
+
+            "// a caption nobody can see is not clickable; the Session page is the one the window opens on",
+            "click     Hand over the party",
+            "journal   PARTY handover armed (the button): promote only                within 8000",
+            "red:      journal PARTY handover commit asked                            within 4000",
+            "nojournal PARTY handover commit asked",
+
+            "// the same reading and the same two clicks as the automatic run, inside the sender's lease",
+            "journal   PARTY handover promote clicked                                within 20000",
+            "handover-wait step Leader                                                within 8000",
+            "handover  notice leader RunnerOne",
+            "journal   PARTY handover leader confirmed                                within 8000",
+
+            "// and there it stops. It did not call the runner, did not write in the party channel and did",
+            "// not leave - the three things the old button never did.",
+            "journal   PARTY handover promoted only                                   within 8000",
+            "journal   PARTY handover done by the button                              within 8000",
+            "handover-wait gone                                                       within 8000",
+            "count     /invite RunnerOne = 0",
+            "count     %платит RunnerOne = 0",
+            "count     /leave = 0",
+            "count     * = 0",
+            "// his round was never opened and is not closed either",
+            "field     running = False",
+            "field     roundOpen = False",
+            "quiet                                                                    within 4000"
         };
     }
 
@@ -435,6 +597,7 @@ namespace PoeChatMacro
                 case "aim": return SetAim(f, rest);
                 case "clicks": return Clicks(h, rest);
                 case "clicked": return Clicked(f, rest);
+                case "panic": return Panic(f, rest);
                 case "committed": return Says(f, "HandoverActive", rest, "committed");
                 case "running": return Says(f, "HandoverRunning", rest, "running");
                 default: return "\"handover\" has no word \"" + what + "\"";
@@ -592,6 +755,22 @@ namespace PoeChatMacro
             string got = seam.ClickText;
             return string.Equals(got, rest, StringComparison.Ordinal) ? ""
                 : "the seam was asked to click \"" + got + "\", not \"" + rest + "\"";
+        }
+
+        // The panic key, as the UI really meets it. The key itself is polled with GetAsyncKeyState deep in
+        // the sender's wait (PoeInput.PanicKeyDown) and no suite can press it on this station - so what is
+        // driven here is the step after it: ChatSender.PanicCore has already silenced the typing and
+        // withdrawn the queue, and posts ShowStop(..., StopOrigin.Panic) to the UI thread. This calls that
+        // same UI-side method, on the UI thread, with the same origin. The seq is the live one; a panic is
+        // the one stop that is never dropped for being an older run's, which that call reads for itself.
+        private static string Panic(MainForm f, string rest)
+        {
+            if (rest.Length > 0) return "\"handover panic\" takes no argument, got \"" + rest + "\"";
+            return OnUi(f, delegate
+            {
+                ChatSender s = f.Sender;
+                E2EHarness.Call(f, "ShowStop", "Паника", s == null ? 0 : s.DesireSeq, (int)StopOrigin.Panic);
+            });
         }
 
         private static string Says(MainForm f, string predicate, string rest, string word)

@@ -95,6 +95,8 @@ namespace PoeChatMacro
         private bool handoverRunOnBefore;          // his run was on when we took it away
         private bool handoverSpamStopped;          // and the sender really was spamming
         private bool handoverFromButton;           // this run was started by "Hand over the party"
+        // ...with the automatic box CLEAR, which is the old button: promote and no more (Q6 read back).
+        private bool handoverPromoteOnly;
 
         // The last view, for the strip after the run itself is gone ("передано" until the next arm).
         private volatile HandoverView handoverLast;
@@ -202,9 +204,16 @@ namespace PoeChatMacro
             string settings = HandoverSettings.Ready(s);
             if (settings.Length > 0) return settings;
             if (eyes == null || !eyes.Available) return "чтение экрана выключено";
-            if (!inviteOn) return "автоинвайт выключен";
-            if (gameLogPath == null || gameLogPath.Trim().Length == 0) return "не задан лог игры";
-            if (chkManual != null && chkManual.Checked) return "включён режим \"по кнопке\"";
+            // The three rows below are about the AUTOMATIC run and nothing else: it hears the game's own
+            // replies out of Client.txt, it is armed by the invite engine's own round, and in "по кнопке"
+            // mode there is no round for it to hold. A promote-only press hears nothing and holds nothing -
+            // the old button worked with the log unset and in manual mode, and so does this.
+            if (!s.PromoteOnly)
+            {
+                if (!inviteOn) return "автоинвайт выключен";
+                if (gameLogPath == null || gameLogPath.Trim().Length == 0) return "не задан лог игры";
+                if (chkManual != null && chkManual.Checked) return "включён режим \"по кнопке\"";
+            }
             // Rows 7 and 10 are the only two about the REAL screen: the geometry the readers were measured
             // for (G#12's 1920x1080), and this window's own place in the picture - it is always-on-top by
             // default and opens centred, so it can sit over the very rows and notices a grab of ours reads.
@@ -248,13 +257,20 @@ namespace PoeChatMacro
             if (handoverThread != null && !handoverThread.IsAlive) handoverThread = null;
             if (HandoverRunning()) return;
             if (!autoHandover && !fromButton) { handoverLast = null; return; }
-            if (!runOn)
+
+            // The press with the box CLEAR is the old «передача лидерства» button: promote the runner and
+            // stop there. Q6 (a) answers the box TICKED ("the manual button does promote, say and leave"),
+            // so with it clear the program has to be what it was - and what it was needed no round running
+            // and knew nothing of a per-round latch. Both questions below are about the AUTOMATIC run: a
+            // handover holds his round, and K#9 is about re-arming a watch after a cancel.
+            bool promoteOnly = fromButton && !autoHandover;
+            if (!runOn && !promoteOnly)
             {
                 handoverLast = HandoverNotReady("круг не запущен - нажми Start");
                 if (fromButton) SayPromote("круг не запущен - нажми Start, передача держит круг");
                 return;
             }
-            if (!handoverRearmOk)
+            if (!handoverRearmOk && !promoteOnly)
             {
                 handoverLast = HandoverNotReady("жду, пока пати снова соберётся");
                 if (fromButton) SayPromote("передача уже отменялась в этом круге - жду, пока пати соберётся заново");
@@ -262,6 +278,7 @@ namespace PoeChatMacro
             }
 
             HandoverSettings s = HandoverSettingsNow();
+            s.PromoteOnly = promoteOnly;
             string missing = HandoverReady(s);
             if (missing.Length > 0)
             {
@@ -278,6 +295,7 @@ namespace PoeChatMacro
             handoverRunOnBefore = false;
             handoverSpamStopped = false;
             handoverFromButton = fromButton;
+            handoverPromoteOnly = promoteOnly;
             handoverRun = run;
             handoverLast = run.View;
             handoverHearing = true;
@@ -286,8 +304,10 @@ namespace PoeChatMacro
             t.IsBackground = true;
             t.Name = "handover";
             handoverThread = t;
-            J(Journal.Party, "handover armed (" + why + "): slots " + s.Slots
-                + ", next round " + (s.NextRound ? s.NextRoundMinutes + " min" : "off"));
+            J(Journal.Party, promoteOnly
+                ? "handover armed (" + why + "): promote only, the automatic box is clear"
+                : "handover armed (" + why + "): slots " + s.Slots
+                  + ", next round " + (s.NextRound ? s.NextRoundMinutes + " min" : "off"));
             try { t.Start(); }
             catch (Exception ex)
             {
@@ -301,16 +321,14 @@ namespace PoeChatMacro
 
         /// <summary>Any owner action that stops or restarts. Keyed by EVERY caller on HandoverRunning(), so
         /// a run that is only counting down to the next round is cancelled exactly like any other - a stop
-        /// means stop (OWNER-TIMER). Runs FIRST in its handler, before anything else of it.</summary>
+        /// means stop (OWNER-TIMER). Runs FIRST in its handler, before anything else of it.
+        ///
+        /// There is ONE of it, and no flag to get wrong. Whether the lines already queued come back is the
+        /// rule of M5 and nothing else: HandoverWithdraws below, the same three-line rule the controller's
+        /// own Cancelled uses. It was a `withdraw: false` parameter, and every caller but the window closing
+        /// took the default - so a Stop over a queued `/invite` left it in the queue and the sender typed it
+        /// AFTER the press, which is the very class of bug this whole branch was built to kill.</summary>
         private void CancelHandover(string why)
-        {
-            CancelHandover(why, false);
-        }
-
-        /// <summary>withdraw = take the lines already posted back as well. Before the click that is always
-        /// right; after it only the panic key and the window closing may (M5), because withdrawing the `%`
-        /// line and the `/leave` would leave him a plain member of the runner's party.</summary>
-        private void CancelHandover(string why, bool withdraw)
         {
             HandoverRun r = handoverRun;
             if (r == null) return;
@@ -320,8 +338,13 @@ namespace PoeChatMacro
                 ? HandoverWhy.Panic
                 : (string.Equals(why, "closing", StringComparison.OrdinalIgnoreCase)
                     ? HandoverWhy.Closing : HandoverWhy.StoppedByOwner);
+            HandoverView was = r.View;
+            bool withdraw = HandoverWithdraws(
+                was == null ? HandoverPhase.BeforeClick : was.Phase, reason);
             r.Cancel(reason, why);
 
+            // By TOKEN, here and in IHandoverWorld.Withdraw alike: the run is let go two lines below, so a
+            // withdraw that read `handoverRun` for its token would find nothing and take nothing.
             if (withdraw && sender != null) sender.Withdraw(r.Token, why);
 
             // The run is let go here, so his next Start can arm at once (V8) - which means its own view of
@@ -335,8 +358,20 @@ namespace PoeChatMacro
             handoverRearmOk = false;
             handoverCommitted = false;
             if (sender != null && wasCommitted) sender.SetHandoverCommitted(false);
-            J(Journal.Party, "handover cancelled: " + why);
+            J(Journal.Party, "handover cancelled: " + why
+                + (withdraw ? " (its queued lines are withdrawn)" : " (the lines already posted stand)"));
             RailChanged();
+        }
+
+        /// <summary>M5, as one rule both sides read: before the click EVERY cancel takes the run's queued
+        /// lines back, and after it only the panic key and the window closing may - withdrawing the `%` line
+        /// and the `/leave` once the runner is leader would leave the owner a plain member of the runner's
+        /// party. HandoverRun.Cancelled decides the controller's half the same way; this is the window's.
+        /// Static and pure so it can be read back in a test without a run, a sender or a window.</summary>
+        internal static bool HandoverWithdraws(HandoverPhase phase, HandoverWhy why)
+        {
+            if (phase == HandoverPhase.BeforeClick) return true;
+            return why == HandoverWhy.Panic || why == HandoverWhy.Closing;
         }
 
         // What the strip says after a cancel. The same three cases HandoverRun.Cancelled uses, and the same
@@ -490,6 +525,16 @@ namespace PoeChatMacro
             HandoverStep step = end == null ? HandoverStep.Failed : end.Step;
             if (step == HandoverStep.Done)
             {
+                // A promote-only press did not leave the party and may not have had a round at all, so it
+                // closes nothing: the old button promoted, said what the game confirmed, and that was that.
+                if (handoverPromoteOnly)
+                {
+                    handovers++;
+                    J(Journal.Party, "handover done by the button (#" + handovers + "): promote only");
+                    SayPromote("передал лидерство бегуну (#" + handovers + ") - игра подтвердила");
+                    RailChanged();
+                    return;
+                }
                 roundOpen = false;
                 handovers++;
                 J(Journal.Party, "handover done (#" + handovers + ")");
@@ -529,7 +574,13 @@ namespace PoeChatMacro
             screenSeen = -1;
             if (handoverSpamStopped && sender != null)
             {
-                if (sender.StartCycle(null)) J(Journal.Cycle, "resume: the handover gave the round back");
+                if (sender.StartCycle(null))
+                {
+                    // Same rule as ResumeMacro's: anything that puts the spam back to work borrows the
+                    // clipboard first, because the stop that preceded it gave the owner's back.
+                    StashClipboard();
+                    J(Journal.Cycle, "resume: the handover gave the round back");
+                }
                 else J(Journal.Cycle, "resume refused by the sender after the handover");
             }
             MirrorRun();
@@ -670,11 +721,13 @@ namespace PoeChatMacro
             return sender.Post(line, LineSource.Handover, r.Token);
         }
 
-        void IHandoverWorld.Withdraw(string why)
+        // The run's own token, never `handoverRun`: a give-up that follows a cancel runs when the window has
+        // already let that run go (CancelHandover, V8), and reading the current run for a token would make
+        // the withdraw a no-op in exactly that case. A token only ever matches the lines its own run posted.
+        void IHandoverWorld.Withdraw(object token, string why)
         {
-            HandoverRun r = handoverRun;
-            if (sender == null || r == null) return;
-            sender.Withdraw(r.Token, why);
+            if (sender == null) return;
+            sender.Withdraw(token, why);
         }
 
         InputLease IHandoverWorld.EnterInput(int timeoutMs)
