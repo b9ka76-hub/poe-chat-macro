@@ -77,9 +77,13 @@ namespace PoeChatMacro
         private int collectBackX, collectBackY;
         private bool collectHaveCursor;
 
-        // The party ledger this run walks. One place, so the invite paths and the panel can be pointed at
-        // the same object without this file knowing how they fill it.
-        private Ledger collectLedger;
+        // The party ledger this run walks is NOT kept here. It is the round's own one - payLedger in
+        // src\OverlayHost.cs, under payLock - which is what the invite paths fill and what the overlay's
+        // player list is built from. This file used to hold a second field of its own and only the
+        // handover ever set it, so after an ordinary round the bind found nothing to collect; and a copy
+        // of the round's ledger would have been worse, because a payment credited into the copy would
+        // never show up in the list he is watching. Reached through PayLedgerNow / PayLedgerIs /
+        // PayCredited / PayMarked, which are the only writers and all take payLock.
 
         // ============================================================ the predicate
 
@@ -118,13 +122,15 @@ namespace PoeChatMacro
             return off;
         }
 
-        internal Ledger CollectLedgerNow() { return collectLedger; }
+        internal Ledger CollectLedgerNow() { return PayLedgerNow(); }
 
-        /// <summary>Hand this file the ledger to collect on. The invite paths own the filling of it; this
-        /// file only walks it and writes back what the trades say.</summary>
+        /// <summary>Hand the program the ledger to collect on. The invite paths own the filling of it;
+        /// this file only walks it and writes back what the trades say. It writes THROUGH to the round's
+        /// own store, so a ledger taken over from a runner becomes the one the overlay's list shows as
+        /// well as the one the collector walks - one ledger, not two.</summary>
         internal void CollectLedgerIs(Ledger ledger)
         {
-            collectLedger = ledger;
+            PayLedgerIs(ledger);
             if (ledger != null) Ledger.Save(DecisionLogDir, ledger);
         }
 
@@ -188,17 +194,20 @@ namespace PoeChatMacro
             if (sender == null) return "нет своей печати";
             if (collectEyes == null) return "окно трейда ещё не читается";
             if (collectReader == null) return "предметы в трейде ещё не читаются";
-            Ledger l = collectLedger;
+            // The round's own ledger: after an ordinary round this is where the rows are.
+            Ledger l = PayLedgerNow();
             if (l == null || l.Count == 0) return "тетрадь пуста - некого собирать";
             if (l.Incomplete().Length == 0) return "все уже заплатили";
             if (!StillTheGame()) return "окна игры нет";
             return "";
         }
 
-        // Every row that still owes, in invite order, as a snapshot: the ledger itself stays here.
+        // Every row that still owes, in invite order, as a snapshot: the ledger itself stays in the one
+        // store. A row that LEFT THE AREA is in here - Ledger.Incomplete keeps it, because a party walks
+        // through rooms and a buyer comes back - and that is unchanged by this file.
         private CollectRow[] CollectRowsNow()
         {
-            Ledger l = collectLedger;
+            Ledger l = PayLedgerNow();
             if (l == null) return new CollectRow[0];
             LedgerRow[] rows = l.Incomplete();
             List<CollectRow> list = new List<CollectRow>();
@@ -472,30 +481,30 @@ namespace PoeChatMacro
         }
 
         // ------------------------------------------------- the ledger, on the UI thread only
+        //
+        // The collecting thread never touches the ledger itself: it posts here (PostCollect ->
+        // BeginInvoke) and these run on the UI thread. The read-modify-write happens inside payLock in
+        // src\OverlayHost.cs, so it cannot tear against the watcher thread's own PayInvited / PaySeen,
+        // and the row it changes is the row the overlay's list is built from - which is the whole point
+        // of a collection: the owner watches the list empty as the money comes in.
 
         private void CollectCredit(object arg)
         {
             object[] a = arg as object[];
-            if (a == null || collectLedger == null) return;
-            collectLedger = collectLedger.WithPayment((string)a[0], (int)a[1]);
-            Ledger.Save(DecisionLogDir, collectLedger);
+            if (a == null) return;
+            Ledger led = PayCredited((string)a[0], (int)a[1]);
+            if (led == null) return;
+            Ledger.Save(DecisionLogDir, led);
             RailChanged();
         }
 
         private void CollectMark(object arg)
         {
             object[] a = arg as object[];
-            if (a == null || collectLedger == null) return;
-            string name = (string)a[0];
-            switch ((PayState)a[1])
-            {
-                case PayState.Queued: collectLedger = collectLedger.WithQueued(name); break;
-                case PayState.RequestSent: collectLedger = collectLedger.WithRequestSent(name, DateTime.UtcNow); break;
-                case PayState.TradeOpen: collectLedger = collectLedger.WithTradeOpen(name); break;
-                case PayState.NoAnswer: collectLedger = collectLedger.WithNoAnswer(name); break;
-                default: return;
-            }
-            Ledger.Save(DecisionLogDir, collectLedger);
+            if (a == null) return;
+            Ledger led = PayMarked((string)a[0], (PayState)a[1]);
+            if (led == null) return;
+            Ledger.Save(DecisionLogDir, led);
             RailChanged();
         }
 

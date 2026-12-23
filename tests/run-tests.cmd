@@ -97,6 +97,7 @@ rem to the one above: three worktrees add suites to this script at the same time
 >>"%RSP2%" echo "tests\HaggleWiringTests.cs"
 >>"%RSP2%" echo "tests\WidgetsPageTests.cs"
 >>"%RSP2%" echo "tests\ActiveMessagesTests.cs"
+>>"%RSP2%" echo "tests\CollectLedgerWiringTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul

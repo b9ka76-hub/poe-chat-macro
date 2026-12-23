@@ -1150,9 +1150,10 @@ namespace PoeChatMacro
         /// without a runner's character - there would be no one to whisper.</summary>
         private void HandoverSendsTheLedger()
         {
-            // The round's own ledger - the one the invite paths really fill (OverlayHost PayInvited), which
-            // is where today's rows live; the collection's copy only if some later work has set one.
-            Ledger ledger = PayLedgerNow() ?? CollectLedgerNow();
+            // The round's own ledger - the one the invite paths really fill (OverlayHost PayInvited), and
+            // since there is only one store now it is the collection's as well: the "or the collection's
+            // copy" fallback that used to stand here can no longer name anything different.
+            Ledger ledger = PayLedgerNow();
             if (ledger == null) return;
             string runner = runnerChar == null ? "" : runnerChar.Trim();
             string[] lines = LedgerAskLines(ledger);

@@ -2064,6 +2064,70 @@ namespace PoeChatMacro
 
         internal Ledger PayLedgerNow() { lock (payLock) { return payLedger; } }
 
+        // ---- the collection's own door into the SAME store -------------------------------------
+        //
+        // The collection (src\MainForm.Collect.cs) used to keep a ledger field of its OWN, and the
+        // only thing that ever set it was the handover's take-over. So after an ordinary round the
+        // bind walked an empty notebook, answered "тетрадь пуста - некого собирать" and did nothing:
+        // the feature worked only for a party handed to him, which is the rarer case. There is one
+        // store now - payLedger, under payLock - and these three are how the collection reaches it.
+        //
+        // A COPY in a second field is exactly what is not done here. Two copies diverge the moment
+        // the collector credits a payment: the overlay's player list would go on showing the old
+        // amounts, and the owner watching the list empty is the whole point of a collection run.
+        //
+        // Each returns the ledger as it now stands, for the caller to persist, or null when there
+        // was nothing to change - the caller then saves nothing, exactly as it did before.
+
+        /// <summary>Replace the open ledger wholesale: the handover's take-over of somebody else's
+        /// round, and the archiving of a ledger just whispered to a runner.</summary>
+        internal Ledger PayLedgerIs(Ledger ledger)
+        {
+            lock (payLock)
+            {
+                // Another party's rows: the last reading of the panel was of the OTHER roster, so
+                // seating by it would anchor a row beside a stranger's portrait - the same reason
+                // PaySeen drops it. The SAME ledger archived (WithHandover) keeps its reading: same
+                // rows, same order, and dropping it there would blank the list he is still reading.
+                string had = payLedger == null ? null : payLedger.Id;
+                string got = ledger == null ? null : ledger.Id;
+                if (!string.Equals(had, got, StringComparison.OrdinalIgnoreCase)) payOrder = null;
+                payLedger = ledger;
+                return payLedger;
+            }
+        }
+
+        /// <summary>Credit divines to one row. Null when no ledger is open.</summary>
+        internal Ledger PayCredited(string name, int divines)
+        {
+            lock (payLock)
+            {
+                if (payLedger == null) return null;
+                payLedger = payLedger.WithPayment(name, divines);
+                return payLedger;
+            }
+        }
+
+        /// <summary>The four state marks the collecting loop sets. Null when no ledger is open, or
+        /// when the state is not one of those four.</summary>
+        internal Ledger PayMarked(string name, PayState state)
+        {
+            lock (payLock)
+            {
+                if (payLedger == null) return null;
+                switch (state)
+                {
+                    case PayState.Queued: payLedger = payLedger.WithQueued(name); break;
+                    case PayState.RequestSent:
+                        payLedger = payLedger.WithRequestSent(name, DateTime.UtcNow); break;
+                    case PayState.TradeOpen: payLedger = payLedger.WithTradeOpen(name); break;
+                    case PayState.NoAnswer: payLedger = payLedger.WithNoAnswer(name); break;
+                    default: return null;
+                }
+                return payLedger;
+            }
+        }
+
         // A round of his own gets a ledger of its own: last round's debts never ride along.
         private void PayNewRound(DateTime at)
         {
