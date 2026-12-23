@@ -498,7 +498,12 @@ namespace PoeChatMacro
             if (sink != null) sink(text);
             else SendChatLine(text, c);
             sentTotal++;
-            Post(text);
+            // Only while the run is still wanted. A line already in flight is allowed to finish
+            // after a stop (e2e 5a), but its echo used to be marshalled to the UI thread AFTER
+            // StopMacro had written WHY the round stopped - and overwrote it, so the owner was
+            // left looking at the advert and never learned the party was full. Nothing writes the
+            // status again, so the reason was lost for good, not merely late.
+            if (running) Post(text);
         }
 
         // Called from the watcher thread (Task 6). It only enqueues: the
