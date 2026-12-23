@@ -24,6 +24,10 @@ namespace PoeChatMacro
         // A runner's account is "Name#1234": about twenty characters, and still clear of its 188 px caption when
         // the section scrolls and the field steps left of the bar.
         private const int RunnerFieldW = 144;
+        // The underpaid-buyer reminder sits on its caption's row too, and that caption is the widest of them
+        // (155 px incl. the label's 2 px). With the bar out the row ends at 340, so 340 - 155 - Kit.Gap8 = 177 is
+        // all the room there is: 176, the widest field that cannot touch its own caption.
+        private const int RemindFieldW = 176;
         // The party line he types is a whole sentence, not a nick, and the field has to show its own default.
         // Measured 2026-12-23: "%лидер пати теперь {runner} - платим ему" inks 241 px in the box's own face
         // (IBM Plex Sans 9 pt) and a ShadInput insets 8 px each side, so the 144 px field showed
@@ -302,6 +306,12 @@ namespace PoeChatMacro
             // The automatic handover's own rows, beside the two above (handover design v5, section 9).
             BuildHandoverRows(s, ref y);
             BuildCollectRows(s, ref y);
+            // The reminder row came in two fields wide (192), which is honest at the section's own right edge
+            // (380) but not once the bar is out: PinPartyRight then pins it to 340, so it started at 148 and lay
+            // under its own 155 px caption ("Remind an underpaid buyer"). Same answer as the runner's account
+            // row above - a caption-sized field, not a full-width one: 340 - 155 - Kit.Gap8 = 177, so 176.
+            // Only the width is set here; PinPartyRight puts the left edge where the bar leaves room.
+            inpCollectRemind.Width = RemindFieldW;
 
             // Ticking "Hand it over by itself when the party is full" over five slots armed NOTHING: the
             // party holds six and the sixth seat is the runner's, so HandoverSettings.Ready refuses five and
@@ -459,6 +469,8 @@ namespace PoeChatMacro
             };
             PaneHint(inpIgnore, "one name per line");
             y += paneH + Kit.Gap12;
+
+            BuildHaggleRows(s, ref y);
 
             // ---- the vocabulary: his topics, his words, edited in one place. The badge is placed after the head
             // by the kit, so it can no longer sit on top of "nobody" (docs/REDESIGN.md section 13, bug 4).
