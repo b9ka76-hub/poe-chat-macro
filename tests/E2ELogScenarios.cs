@@ -62,6 +62,8 @@ namespace PoeChatMacro
         private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
         {
             {
+                // FIXED 2026-12-23: LogTail keeps one decoder across reads
+                // (ChatLog.cs, _utf8 beside _pending). Kept for the record.
                 "tail-splits-utf8",
                 "A line of the log that arrives in two reads loses the character the cut fell inside: LogTail.ReadNew "
                 + "decodes each read on its own (ChatLog.cs:467, Encoding.UTF8.GetString(buf, 0, read)) and only THEN "
@@ -74,6 +76,9 @@ namespace PoeChatMacro
                 + "starting again on every chunk"
             },
             {
+                // FIXED 2026-12-23: the tail tells one log from another by its
+                // opening bytes, not by its length (ChatLog.cs, LogTail.SameLog).
+                // Kept for the record.
                 "tail-skips-a-bigger-file",
                 "The tail only notices a replaced log when the new file is SHORTER: ReadNew rewinds to 0 on "
                 + "len < _pos (ChatLog.cs:454) and otherwise seeks straight to the place it left off "
@@ -91,11 +96,12 @@ namespace PoeChatMacro
         // The game writes its log a line at a time, but the tail reads whatever
         // has arrived when it looks, and a 300 ms poll lands in the middle of a
         // line often enough. ReadNew holds an unterminated tail for the next
-        // read - and decodes each read on its own before joining them, so the
-        // half character at the seam is already two U+FFFD by the time the
-        // pieces meet. "logsplit" waits until the tail really has read the
-        // first piece, so the two can never arrive together and leave this
-        // scenario proving nothing.
+        // read, and the character the cut fell inside with it: the decode is one
+        // decoder's, kept across the reads, so the half character waits in it
+        // instead of being spent on a U+FFFD before the pieces can meet.
+        // "logsplit" waits until the tail really has read the first piece, so
+        // the two can never arrive together and leave this scenario proving
+        // nothing.
         //
         // A Cyrillic name first, read whole, as the control: without it a
         // failure here would say nothing about the cut.
@@ -115,11 +121,11 @@ namespace PoeChatMacro
             "journal   DECIDE action=invite             within 4000",
             "typed     /invite *                        within 4000",
             "settle                                     within 4000",
-            "// either way one of his five slots is now spent - here, on nobody",
+            "// either way one of his five slots is now spent - here, on the buyer",
             "field     engine.InvitesSent = 2",
             "red:      count /invite * = 2",
             "count     /invite * = 1",
-            "known tail-splits-utf8: count /invite Покупатель1 = 1"
+            "count     /invite Покупатель1 = 1"
         };
 
         // ------------------------------------------------------------ tail 2
@@ -166,11 +172,12 @@ namespace PoeChatMacro
         // ------------------------------------------------------------ tail 3
         //
         // The other replacement: a file that is already bigger than the one it
-        // replaces. The tail does not rewind - only a shorter file makes it -
-        // so it reads on from the offset it held, and that offset now points
-        // into the middle of somebody else's log. Written here with a request
-        // on each side of that offset: the one past it is heard, the one in
-        // front of it is lost.
+        // replaces. Length alone says nothing here - only a SHORTER file makes
+        // a tail that watches the length rewind - so the file is told by its
+        // opening instead, and a log whose opening is not the one being read is
+        // read from its first line. Written here with a request on each side of
+        // the offset the tail held: both have to be heard, and the one in front
+        // of that offset is the one a length alone loses.
 
         private static readonly string[] ReplacedByABiggerFile =
         {
@@ -192,8 +199,8 @@ namespace PoeChatMacro
             "settle                                     within 6000",
             "red:      count /invite Buyer3 = 0",
             "count     /invite Buyer3 = 1",
-            "// the one in front of it never reaches the engine at all",
-            "known tail-skips-a-bigger-file: count /invite Buyer2 = 1"
+            "// and so is the one in front of it",
+            "count     /invite Buyer2 = 1"
         };
     }
 
@@ -541,9 +548,10 @@ namespace PoeChatMacro
             TestKit.Check((bytes[BetweenLetters] & 0xC0) != 0x80,
                 "byte " + BetweenLetters + " of the request starts one, so the step would refuse that k",
                 Hex(bytes[BetweenLetters]));
-            // Decoded in two pieces the way LogTail.ReadNew decodes them, the
-            // letter is lost; decoded whole it is not. This is the mechanism
-            // the scenario then proves through the real window.
+            // Decoded as two pieces, each on its own - a decode that starts
+            // again on every read - the letter is lost; decoded whole it is
+            // not. This is the mechanism the scenario then proves is gone,
+            // through the real window.
             string halves = Encoding.UTF8.GetString(bytes, 0, InsideALetter)
                 + Encoding.UTF8.GetString(bytes, InsideALetter, bytes.Length - InsideALetter);
             TestKit.Check(halves != Request && halves.IndexOf('\uFFFD') >= 0,

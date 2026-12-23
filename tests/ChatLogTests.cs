@@ -17,6 +17,9 @@ namespace PoeChatMacro
             ParseRunAndReopen();
             TailHoldsPartialLines();
             TailRereadsAfterShrink();
+            TailJoinsACharacterCutInTwo();
+            TailStartsAgainOnAnotherFile();
+            TailDropsAHalfCharacterWithTheFileItCameFrom();
             ReplayFixture();
             PartyFull();
             FeedChannels();
@@ -111,6 +114,19 @@ namespace PoeChatMacro
             }
         }
 
+        // Part of a line, as the game leaves it between two of its own writes.
+        private static void Append(string path, byte[] data, int from, int count)
+        {
+            using (FileStream fs = new FileStream(path, FileMode.Append, FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete))
+                fs.Write(data, from, count);
+        }
+
+        private static void Erase(string path)
+        {
+            try { File.Delete(path); } catch (IOException) { }
+        }
+
         private static void TailHoldsPartialLines()
         {
             string path = TempPath();
@@ -147,6 +163,103 @@ namespace PoeChatMacro
                     "a shrunken file is read from the top again");
             }
             finally { try { File.Delete(path); } catch (IOException) { } }
+        }
+
+        // tail-splits-utf8. The game writes its log a line at a time, but the
+        // tail reads whatever has arrived when it looks, and a 300 ms poll lands
+        // inside a character often enough. Decoded chunk by chunk, the character
+        // the cut fell inside is two U+FFFD before the pieces can be put back
+        // together - and a name read like that is not the name.
+        private static void TailJoinsACharacterCutInTwo()
+        {
+            string path = TempPath();
+            try
+            {
+                File.WriteAllText(path, "old\r\n");
+                LogTail tail = new LogTail(path);
+                TestKit.Eq(tail.ReadNew().Count, 0, "history is never replayed");
+
+                // The control: the same line, arriving whole.
+                const string Line = "@From Покупатель1: +";
+                Append(path, Line + "\r\n");
+                TestKit.Eq(TestKit.Join(tail.ReadNew()), Line,
+                    "a line outside ASCII that arrives whole comes back as it was written");
+
+                byte[] all = Encoding.UTF8.GetBytes(Line + "\r\n");
+                const int Cut = 7;          // "@From " is 6 bytes, then the lead byte of 'П'
+                TestKit.Ok((all[Cut] & 0xC0) == 0x80, "byte " + Cut + " of that line is inside a letter");
+                Append(path, all, 0, Cut);
+                TestKit.Eq(tail.ReadNew().Count, 0, "the piece with no newline is held back");
+                Append(path, all, Cut, all.Length - Cut);
+                TestKit.Eq(TestKit.Join(tail.ReadNew()), Line,
+                    "the two pieces make the line they were cut from, the letter at the seam included");
+            }
+            finally { Erase(path); }
+        }
+
+        // tail-skips-a-bigger-file. A replaced log is told by its opening and
+        // not by its length: the game's own rotation writes a SHORTER file, but
+        // a restored copy, a synced folder or a log put back by hand arrives
+        // already longer than the place the tail left off.
+        private static void TailStartsAgainOnAnotherFile()
+        {
+            string path = TempPath();
+            try
+            {
+                File.WriteAllText(path, "2026/12/23 10:00:00 111 ***** LOG FILE OPENING *****\r\n");
+                LogTail tail = new LogTail(path);
+                tail.ReadNew();
+                Append(path, "first\r\nsecond\r\n");
+                TestKit.Eq(TestKit.Join(tail.ReadNew()), "first|second", "the file it was given is tailed");
+
+                // The control, and the whole discrimination: a log that only
+                // GREW is the same log, and is never read again from the top.
+                Append(path, "third\r\n");
+                TestKit.Eq(TestKit.Join(tail.ReadNew()), "third",
+                    "a log that only grew is read on from the place it left off");
+
+                long was = new FileInfo(path).Length;
+                string[] fresh = { "2026/12/23 11:22:33 222 ***** LOG FILE OPENING *****",
+                                   "one", "two", "three", "four", "five", "six" };
+                File.WriteAllText(path, string.Join("\r\n", fresh) + "\r\n");
+                TestKit.Ok(new FileInfo(path).Length > was,
+                    "the replacement is longer than the place the tail stood at (" + was + ")");
+                TestKit.Eq(TestKit.Join(tail.ReadNew()), string.Join("|", fresh),
+                    "a log replaced by a BIGGER file is read from its first line");
+
+                // And the case nothing about the length can see at all.
+                long now = new FileInfo(path).Length;
+                string twin = (string.Join("\r\n", fresh) + "\r\n").Replace(" 222 ", " 333 ");
+                File.WriteAllText(path, twin);
+                TestKit.Eq(new FileInfo(path).Length, now, "the twin is the very same length");
+                TestKit.Eq(TestKit.Join(tail.ReadNew()), string.Join("|", fresh).Replace(" 222 ", " 333 "),
+                    "a log replaced by one of the SAME length is read from its first line too");
+            }
+            finally { Erase(path); }
+        }
+
+        // Where the two meet: half a character read out of one file must not be
+        // joined to the first character of the file that takes its place.
+        private static void TailDropsAHalfCharacterWithTheFileItCameFrom()
+        {
+            string path = TempPath();
+            try
+            {
+                File.WriteAllText(path, "2026/12/23 10:00:00 111 ***** LOG FILE OPENING *****\r\nfirst\r\n");
+                LogTail tail = new LogTail(path);
+                tail.ReadNew();
+
+                byte[] half = Encoding.UTF8.GetBytes("@From Покупатель1");
+                Append(path, half, 0, 7);           // through the lead byte of 'П'
+                TestKit.Eq(tail.ReadNew().Count, 0, "the unfinished line is held");
+
+                string[] fresh = { "2026/12/23 11:22:33 222 ***** LOG FILE OPENING *****",
+                                   "Покупатель2 one", "two", "three", "four", "five", "six" };
+                File.WriteAllText(path, string.Join("\r\n", fresh) + "\r\n");
+                TestKit.Eq(TestKit.Join(tail.ReadNew()), string.Join("|", fresh),
+                    "the half character went with the file it came from, not into the next one");
+            }
+            finally { Erase(path); }
         }
 
         private static void TailMissingFile()
