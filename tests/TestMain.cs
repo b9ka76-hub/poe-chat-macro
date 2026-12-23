@@ -53,6 +53,7 @@ namespace PoeChatMacro
             E2ELogScenarios.RunAll();
             E2ETelegramScenarios2.RunAll();
             E2EGatewayScenarios.RunAll();
+            E2ESenderScenarios.RunAll();
 
             Console.WriteLine();
             Console.WriteLine(TestKit.Fails == 0

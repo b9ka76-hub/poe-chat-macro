@@ -417,6 +417,10 @@ namespace PoeChatMacro
     //   gateway <what>                 the paid gateway, answered on 127.0.0.1: its own forms and its own
     //                                  reasons are documented in tests\E2EGatewayScenarios.cs, which no
     //                                  other area needs
+    //   tab <field> <n>                click item n of the selector in that field (E2ESenderScenarios.cs)
+    //   click <caption>                click the one visible, enabled control with that caption
+    //   hotkey start|stop|macro <n>    post WM_HOTKEY to the window, as Windows would
+    //   clipboard put|is <text>        this window station's clipboard
     //
     // "red: <step>" is the deliberately wrong expectation the scenario was
     // first run with; PCM_E2E_RED=1 runs it in place of the step after it, and
@@ -452,6 +456,8 @@ namespace PoeChatMacro
                                                    "bot" };
                                                      "refuse" };
                                                      "gateway" };
+                                                     // the sender area's own, implemented in E2ESenderScenarios.cs
+                                                     "tab", "click", "hotkey", "clipboard" };
 
         public bool Expects
         {
@@ -781,6 +787,11 @@ namespace PoeChatMacro
                 // one seam a scenario has to BUILD rather than only watch.
                 case "gateway":
                     return E2EGatewayScenarios.GatewayStep(h, st.Arg, out detail);
+                // The sender area's own steps, bodies in tests\E2ESenderScenarios.cs.
+                case "tab": detail = E2ESenderSteps.Tab(h, st.Arg); return detail.Length == 0;
+                case "click": detail = E2ESenderSteps.Click(h, st.Arg); return detail.Length == 0;
+                case "hotkey": detail = E2ESenderSteps.Hotkey(h, st.Arg); return detail.Length == 0;
+                case "clipboard": detail = E2ESenderSteps.Board(st.Arg); return detail.Length == 0;
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;
