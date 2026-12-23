@@ -45,6 +45,10 @@ namespace PoeChatMacro
         public StripChecks Checks;
         public FeedFilter Filter;
         public string MyName;
+        // Who has already been answered, so the host can work out what is still waiting at the top
+        // of the overlay (src\ActiveMessages.cs). A default state answers nobody, which is the right
+        // thing for a caller that knows nothing of the pinned list: everything waits.
+        public ActiveMessages Active;
         public PayView Pay;        // the player list beside the party panel; null = no list
     }
 
@@ -151,6 +155,7 @@ namespace PoeChatMacro
         private readonly List<OverlayLine> lines = new List<OverlayLine>();        // the feed: scrolls
         private readonly List<OverlayLine> stripLines = new List<OverlayLine>();   // the strip: pinned
         private readonly List<PayBlockLine> noteLines = new List<PayBlockLine>();  // the list's notice
+        private readonly List<StripItem> active = new List<StripItem>();           // the to-do list
         private List<StripItem> strip = new List<StripItem>();
 
         private int scroll;                  // pixels hidden above the first line
@@ -426,6 +431,27 @@ namespace PoeChatMacro
             Relayout();
         }
 
+        /// <summary>The strip's SECOND payload: the personal whispers nobody has answered yet, newest
+        /// first, pinned above the status facts. One row each - they are not packed left to right
+        /// like the facts, because a to-do list he has to read along a line is not a list - and never
+        /// more than ActiveMessages.Cap of them, enforced here as well as in the model: this cap is
+        /// the only thing between the to-do list and the feed it would otherwise cover, and the
+        /// window is the last place it can be held.</summary>
+        public void SetActive(List<StripItem> items)
+        {
+            active.Clear();
+            if (items != null)
+                for (int i = 0; i < items.Count && active.Count < ActiveMessages.Cap; i++)
+                    if (items[i] != null) active.Add(items[i]);
+            Relayout();
+        }
+
+        /// <summary>How many pinned active-message rows the strip is showing.</summary>
+        public int ActiveLineCount { get { return active.Count; } }
+
+        /// <summary>The i-th pinned active message, newest first.</summary>
+        public StripItem ActiveAt(int i) { return active[i]; }
+
         public int ContentHeight { get { return lines.Count * Kit.LineH + 2 * Pad; } }
 
         public int MaxScroll { get { return Math.Max(0, ContentHeight - ViewHeight); } }
@@ -462,6 +488,17 @@ namespace PoeChatMacro
             // there is nowhere else it could be, because without the calibration there is no anchor.
             if (pay.Shown && !pay.Anchored)
                 for (int i = 0; i < pay.Lines.Count; i++) noteLines.Add(pay.Lines[i]);
+
+            // His to-do list comes FIRST, above the status facts: the very top of the overlay is the
+            // one place he reads without looking for it, and the whole point of the list is that the
+            // answer is visible without scrolling or remembering. One row per message, never packed
+            // in with a fact - a buyer's name beside «пати 3/5» is not a to-do list.
+            for (int i = 0; i < active.Count; i++)
+            {
+                var one = new List<StripItem>();
+                one.Add(active[i]);
+                stripLines.Add(new OverlayLine { Kind = OverlayLineKind.Strip, Items = one });
+            }
 
             foreach (List<StripItem> one in OverlayModel.Wrap(strip, Measure, w, Kit.Gap12))
                 stripLines.Add(new OverlayLine { Kind = OverlayLineKind.Strip, Items = one });
@@ -1317,6 +1354,7 @@ namespace PoeChatMacro
             OverlayState s = read();
             lastPay = s.Pay;
             window.SetStrip(OverlayModel.Items(s.Facts, s.Checks ?? StripChecks.Default));
+            window.SetActive(Pinned(s));
             // The chips are a VIEW of the same two values the strip and the feed are built from, so
             // a tick changed anywhere - here, the Widgets page, a profile load - shows on them.
             window.SetChips(s.Filter, s.Checks);
@@ -1407,6 +1445,21 @@ namespace PoeChatMacro
                     rowKeys.Add(RowKey.Of(line));
                 }
             window.SetRows(views, rowKeys);
+            // The SAME whisper, in the second place, in the same breath: a line that reached the feed
+            // and not the top would be exactly the bug this feature is for. Reload is what a new chat
+            // line calls (the feed's own Changed), so the pinned list cannot wait for the next
+            // half-second refresh to notice it.
+            window.SetActive(Pinned(s));
+        }
+
+        // What belongs at the top right now: the personal whispers nobody has answered, newest first,
+        // capped at five. Read off the feed's own snapshot and the answered men the state carries, so
+        // the payload is decided HERE - where the view is built - and a suite can assert on it without
+        // a window on his screen. The FEED is not touched: nothing is ever taken out of it because it
+        // was answered, and the pinned copy is a copy.
+        private List<StripItem> Pinned(OverlayState s)
+        {
+            return ActiveMessages.Items(feed.Snapshot(), s.Active);
         }
 
         // ---- the buttons (Ф3) -------------------------------------------------------------------
@@ -1550,6 +1603,15 @@ namespace PoeChatMacro
         private void Note(long id, string text)
         {
             if (window != null) window.SetNote(id, text);
+        }
+
+        /// <summary>The note the PROGRAM writes on a row, in the same words his own click writes
+        /// there. Until this existed only a click could mark a row, so an invite the program sent
+        /// itself left the row bare and two whispers looked identical while one was already handled.
+        /// The caller is on the UI thread: MainForm marshals.</summary>
+        public void SetNote(long id, string text)
+        {
+            Note(id, text);
         }
 
         private FeedLine LineById(long id)
@@ -1872,6 +1934,9 @@ namespace PoeChatMacro
 
             if (action == "skip")
             {
+                // [x] is his own way of taking a man off the top when he does not intend to answer
+                // (design, goal 3). It is one of the four things that count as answered.
+                MarkAnswered(name, "[x]");
                 J(Journal.App, "overlay: пропущено " + name);
                 return "";
             }
@@ -1885,6 +1950,8 @@ namespace PoeChatMacro
                 if (string.IsNullOrEmpty(text)) return "пустой ответ";
                 J(Journal.Say, name + ": " + text);
                 PostChatLine("@" + name + " " + text);
+                // A reply he typed himself is an answer: the man leaves the top of the overlay.
+                MarkAnswered(name, "ответ руками");
                 said = "ответ отправлен";
             }
 
@@ -1905,6 +1972,63 @@ namespace PoeChatMacro
             J(Journal.Invite, "overlay [+] " + name + ": " + outcome);
             string note = InviteEngine.HandText(outcome, sent, slots);
             return said.Length > 0 ? said + "; " + note : note;
+        }
+
+        // ---- the top of the overlay: his to-do list (design 2026-12-23) -------------------------
+        //
+        // THE ONE SEAM. Everything that counts as answering a man goes through MarkAnswered, and
+        // nothing else may decide it: the manual path (OverlayDid - his reply, his [x]) and the
+        // automatic one (ApplyInviteAction, cases Invite and Say - the program's own reply and the
+        // program's own invite, including the one the Telegram card asks for) both call it, so a
+        // third caller added later cannot quietly forget the top of the overlay.
+        //
+        // It clears the MAN, not the line: two whispers from one player and one reply, and both
+        // leave the top. «Отвечаешь человеку, а не строчке.» The FEED is untouched - both lines stay
+        // in it, in the order they arrived, because the feed is history and he reads it as a log.
+        private readonly object activeLock = new object();
+        private ActiveMessages activeMessages = ActiveMessages.Empty;
+
+        /// <summary>Who has been answered, for the overlay's own view. Under the lock: the seam is
+        /// called from the watcher's thread as well as the UI's.</summary>
+        internal ActiveMessages ActiveMessagesNow
+        {
+            get { lock (activeLock) { return activeMessages; } }
+        }
+
+        /// <summary>This man has been answered - by a reply he typed, a reply the program sent, an
+        /// invite (his or automatic), or his own [x] - so every whisper of his leaves the top of the
+        /// overlay. `why` is for the journal only. Thread-safe and repaint-free: the window is
+        /// rebuilt from this on the rail's own half-second refresh (Shell.cs) and on the next feed
+        /// change, both of which are on the UI thread where the window may be touched.</summary>
+        internal void MarkAnswered(string name, string why)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            lock (activeLock)
+            {
+                ActiveMessages next = activeMessages.WithAnswered(name);
+                if (ReferenceEquals(next, activeMessages)) return;      // already answered
+                activeMessages = next;
+            }
+            J(Journal.App, "снято сверху: " + name + " - " + (string.IsNullOrEmpty(why) ? "ответ" : why));
+        }
+
+        /// <summary>The note the PROGRAM writes on a feed row, marshalled onto the UI thread:
+        /// ApplyInviteAction runs on the watcher's thread and the window's relayout is the UI's. With
+        /// no handle yet - a form a suite built but never showed - it is written straight through,
+        /// because there is no message loop to queue it on and nothing to race with.</summary>
+        private void NoteOnRow(long id, string text)
+        {
+            if (id <= 0 || string.IsNullOrEmpty(text)) return;
+            if (IsDisposed || !IsHandleCreated) { NoteOnRowNow(id, text); return; }
+            try { BeginInvoke(new Action<long, string>(NoteOnRowNow), id, text); }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        private void NoteOnRowNow(long id, string text)
+        {
+            if (overlay == null || !overlay.Open) return;
+            overlay.SetNote(id, text);
         }
 
         // What the program would have answered itself: the topic's own answer, the same one the auto
@@ -2143,6 +2267,9 @@ namespace PoeChatMacro
             // Widgets page drew nothing at all. A copy, so the painter cannot write back onto his.
             s.Filter = feedFilter != null ? feedFilter.Copy() : FeedFilter.AllOn();
             s.MyName = characterName ?? "";
+            // Who has already been answered. The host turns this plus a feed snapshot into the rows
+            // pinned at the top - the one place that decides the strip's second payload.
+            s.Active = ActiveMessagesNow;
 
             StripFacts f = new StripFacts();
             double elapsed = -1.0;

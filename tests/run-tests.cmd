@@ -41,6 +41,9 @@ rem stage 2: the program takes the trades (same design, section 11)
 set NEW=%NEW% "src\Collector.cs"
 rem the overlay over the game chat (docs\overlay\HANDOFF.md)
 set NEW=%NEW% "src\OverlayHost.cs"
+rem the active messages pinned to the top of the overlay
+rem (docs\superpowers\specs\2026-12-23-active-messages-design.md)
+set NEW=%NEW% "src\ActiveMessages.cs"
 rem the overlay's player list, beside the party (ONE-OVERLAY.md; payment design 9)
 set NEW=%NEW% "src\PayPanelModel.cs" "src\PayList.cs"
 rem the automatic party handover: the one sender (handover design v5, 10.1)
@@ -93,6 +96,7 @@ rem to the one above: three worktrees add suites to this script at the same time
 >>"%RSP2%" echo "tests\TradeItemTests.cs"
 >>"%RSP2%" echo "tests\HaggleWiringTests.cs"
 >>"%RSP2%" echo "tests\WidgetsPageTests.cs"
+>>"%RSP2%" echo "tests\ActiveMessagesTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul

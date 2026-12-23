@@ -990,6 +990,31 @@ namespace PoeChatMacro
                 read.Gateway ? "gw" : "wl", read.Failed, read.TookSec, what));
         }
 
+        // The note an AUTOMATIC invite writes on its feed row, in exactly the words his own click
+        // writes there - InviteEngine.HandText is the one vocabulary, so the two can never drift
+        // apart - with the haggler's real number after them when he was not charged the asking price.
+        // Reads "позван 3/5", and "позван 3/5 за 3д" for a haggler.
+        internal static string InviteNote(int sent, int slots, int priceDiv)
+        {
+            string note = InviteEngine.HandText(InviteEngine.HandOutcome.Invited, sent, slots);
+            if (priceDiv > 0)
+                note += " за " + priceDiv.ToString(CultureInfo.InvariantCulture) + "д";
+            return note;
+        }
+
+        // The same, with the round's own counters read off the engine. Called from
+        // ApplyInviteAction, which its callers run OUTSIDE engineLock on purpose.
+        private string AutoInviteNote(int priceDiv)
+        {
+            int sent, slots;
+            lock (engineLock)
+            {
+                sent = engine == null ? 0 : engine.InvitesSent;
+                slots = engine == null ? Settings.DefaultSlots : engine.Config.Slots;
+            }
+            return InviteNote(sent, slots, priceDiv);
+        }
+
         // The engine's actions, turned into app behaviour. Invite and Say are
         // chat lines; NeedsAnswer is the owner's problem and only the Invites
         // tab shows it (Task 6); StopCycle stops the spam macro.
@@ -1007,11 +1032,21 @@ namespace PoeChatMacro
                     // the price being asked - or at the price he was actually promised - before
                     // anything is typed.
                     PayInvited(a.Name, DateTime.UtcNow, a.PriceDiv);
+                    // The row note his own [+] writes, written by the PROGRAM too. Until this, an
+                    // automatic invite journalled, paid and posted the line and left the feed row
+                    // bare, so two whispers looked identical while one was already handled - the gap
+                    // he found. The id travels ON THE ACTION, so a player who wrote twice gets the
+                    // note on the message that actually caused the invite.
+                    NoteOnRow(a.FeedId, AutoInviteNote(a.PriceDiv));
+                    // The deal is done, so the man leaves the top of the overlay. THE ONE SEAM.
+                    MarkAnswered(a.Name, "позван");
                     PostChatLine(a.Text);
                     break;
                 case ActionKind.Say:
                     J(Journal.Say, a.Name + ": " + a.Text);
                     PostChatLine("@" + a.Name + " " + a.Text);
+                    // The program answered him itself, so there is nothing left for him to answer.
+                    MarkAnswered(a.Name, "ответ скриптом");
                     break;
                 case ActionKind.NeedsAnswer:
                     AskOnPhone(a);

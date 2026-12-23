@@ -25,22 +25,32 @@ namespace PoeChatMacro
         // was invited at three when he asks four.
         public string Why;
 
+        // The FEED line that caused this action, so the note the program writes lands on the message
+        // that really caused the invite and not on whichever line happens to carry the same name - a
+        // player who wrote twice has two rows, and guessing between them is the bug. Zero means "no
+        // row": an invite by hand, where the click already knows its own row, or an action nothing
+        // reads a row from.
+        public long FeedId;
+
         public InviteAction(ActionKind kind, string name, string text)
+            : this(kind, name, text, 0, "", 0L)
         {
-            Kind = kind;
-            Name = name;
-            Text = text;
-            PriceDiv = 0;
-            Why = "";
         }
 
         public InviteAction(ActionKind kind, string name, string text, int priceDiv, string why)
+            : this(kind, name, text, priceDiv, why, 0L)
+        {
+        }
+
+        public InviteAction(ActionKind kind, string name, string text, int priceDiv, string why,
+                            long feedId)
         {
             Kind = kind;
             Name = name;
             Text = text;
             PriceDiv = priceDiv;
             Why = why == null ? "" : why;
+            FeedId = feedId;
         }
     }
 
@@ -550,7 +560,7 @@ namespace PoeChatMacro
             }
 
             if (NoRoom) Remember(name);
-            else SendInvite(name, acts, now);
+            else SendInvite(name, acts, now, 0, "", line.FeedId);
         }
 
         // Somebody offered less than the asking price. Design section 6.
@@ -582,7 +592,7 @@ namespace PoeChatMacro
             }
 
             if (NoRoom) { Remember(line.Name); return; }
-            SendInvite(line.Name, acts, now, d.PriceDiv, d.Reason);
+            SendInvite(line.Name, acts, now, d.PriceDiv, d.Reason, line.FeedId);
         }
 
         // Writes a name onto "Waiting for a slot", newest last, without
@@ -677,16 +687,14 @@ namespace PoeChatMacro
             Queue.Clear();
         }
 
-        private void SendInvite(string name, List<InviteAction> acts, DateTime now)
-        {
-            SendInvite(name, acts, now, 0, "");
-        }
-
         // priceDiv: 0 for an ordinary invite - the ledger charges the asking
         // price, as it always has. A taken haggler carries HIS number, and that
         // is the one the row and the collection use.
+        //
+        // feedId: the overlay row this invite answers, carried on the action so
+        // the note goes onto the message that caused it. 0 where there is none.
         private void SendInvite(string name, List<InviteAction> acts, DateTime now,
-            int priceDiv, string why)
+            int priceDiv, string why, long feedId)
         {
             // Somebody who was written down and asked again is being dealt
             // with now, so he leaves the list.
@@ -705,7 +713,7 @@ namespace PoeChatMacro
             if (!Has(_invitedEver, name)) _invitedEver.Add(name);
             InvitesSent++;
 
-            acts.Add(new InviteAction(ActionKind.Invite, name, "/invite " + name, priceDiv, why));
+            acts.Add(new InviteAction(ActionKind.Invite, name, "/invite " + name, priceDiv, why, feedId));
 
             // The cap counts invites sent, not arrivals: the fifth one also
             // stops the spam cycle and lets the owner take over. Unless the
@@ -937,7 +945,9 @@ namespace PoeChatMacro
             if (Same(_lastInvited, name) && _streak >= InviteConfig.ReinviteCap)
                 return HandOutcome.ReinviteCap;
             if (NoRoom) return HandOutcome.PartyFull;
-            SendInvite(name, acts, now);
+            // No feed id: the click already knows its own row and the host writes the note on it
+            // from HandText, so carrying one here would write the same note twice.
+            SendInvite(name, acts, now, 0, "", 0L);
             return HandOutcome.Invited;
         }
 
