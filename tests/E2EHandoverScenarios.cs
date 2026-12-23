@@ -478,12 +478,24 @@ namespace PoeChatMacro
         // takes a caption only while the control is VISIBLE and enabled, so H8 would have to switch to
         // Settings -> Party and screen in the middle of a committed run, and the scenario would be partly
         // about page navigation rather than about the cancel. The assertions below are untouched either way.
+        //
+        // And H8 ARMS through the box too, where its siblings write the field. That is not symmetry for its
+        // own sake: the box is only ever put in step with the field where it is built
+        // (src\MainForm.Handover.cs:1189, and a profile load rebuilds the page), the harness refuses to open
+        // with the automatic handover on (tests\E2EHarness.cs:257), and ShadCheck.Checked raises
+        // CheckedChanged only on a CHANGE (src\Controls.cs:572). So a scenario that armed by writing
+        // `autoHandover` left the box standing at False, and its "untick" wrote False over False: no change,
+        // no handler, no cancel - the run walked on and the queued `/invite` was typed the moment the lease
+        // was released. Ticking the box here fires the same handler, and before Start it arms nothing
+        // (ArmHandover returns at "круг не запущен", src\MainForm.Handover.cs:267); btnStart arms the run,
+        // exactly as in H1-H7.
 
         private static readonly string[] TheBoxClearedMidRun =
         {
             "handover  eyes on",
             "handover  rows 0",
-            "set       autoHandover = true",
+            "set       chkAutoHandover.Checked = True",
+            "field     autoHandover = True",
             "press     btnStart",
             "typed     /trade 1 en                                within 8000",
             "hold",
