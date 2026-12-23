@@ -126,7 +126,7 @@ namespace PoeChatMacro
         private static readonly Dictionary<string, string> Bugs = new Dictionary<string, string>
         {
             {
-                "menu-calibration",
+                "menu-calibration",          // FIXED 2026-12-23; kept for the record
                 "Calibrate takes a frame the COUNTER refuses and measures a panel in it anyway, so a press with a "
                 + "window of the game's own over the panel saves a geometry that is not the panel's. Measured on "
                 + "party-member-context-menu-social-1920x1080.png: PartyPanel.Count, given the geometry the "
@@ -137,7 +137,13 @@ namespace PoeChatMacro
                 + "12-22 guard does not catch this one: the game IS the window in front. The sibling frame "
                 + "(the same menu, no social panel) is refused, so refusing is in reach - what is missing is a "
                 + "calibration that stops where the counter stops (MainForm.ScreenParty.cs CalibratePanel; "
-                + "PartyPanel.Calibrate vs PartyPanel.Count)"
+                + "PartyPanel.Calibrate vs PartyPanel.Count). FIXED: Calibrate now asks its own counter about "
+                + "the shape it measured, on the very pixels it measured it on, and refuses what the counter "
+                + "cannot use - a full panel that runs off the strip the grab hands back (this frame: the fifth "
+                + "row's bottom line at y 995 of 900) or a frame the counter reads as covered. The owner gets "
+                + "\"Нашёл строки, но это не панель пати - закрой окна и меню поверх неё и откалибруй заново\" "
+                + "with Describe's why=offstrip / why=covered after it, and nothing is saved "
+                + "(PartyPanel.Unusable; PartyPanelTests \"a calibration stops where the counter stops\")"
             }
         };
 
@@ -188,9 +194,10 @@ namespace PoeChatMacro
             "// the social panel behind the menu: the poll finds a HOLE in the run and refuses to believe the frame,",
             "// which is what keeps the last count instead of reporting that somebody left",
             "frame-read party-member-context-menu-social-1920x1080.png panel-at = unreadable",
-            "// a calibration pressed on that very frame should stop where the counter stopped. It does not:",
-            "// it measures something else (the step below prints what) and saves it for the round to count by.",
-            "known menu-calibration: frame-read party-member-context-menu-social-1920x1080.png panel-shape = refused"
+            "// and a calibration pressed on that very frame stops where the counter stopped: it measures the",
+            "// social panel's own boxes (row 399, pitch 120), asks its own counter about them, and refuses -",
+            "// a full party at that pitch would end past the bottom of the strip the grab hands back.",
+            "frame-read party-member-context-menu-social-1920x1080.png panel-shape = refused"
         };
 
         // ------------------------------------------------------------------ S4
@@ -294,9 +301,14 @@ namespace PoeChatMacro
             "// it has said its piece and goes quiet for the rest of the stretch",
             "field      screenQuiet = True",
             "mark",
-            "// four more polls, two seconds apart: not one more journal line, not one more pin",
-            "red:       grabs 40                                 within 12000",
-            "grabs      5                                        within 12000",
+            "// four more polls, two seconds apart: not one more journal line, not one more pin.",
+            "// The program needs 4 x ScreenEveryMs = 8 s of polling for this, and the limit used to be",
+            "// 12 s - four WinForms timer ticks with 4 s of slack between them, which is the machine and",
+            "// not the program: with other agents building and running, a tick is late and the scenario",
+            "// went red for a reason that proves nothing. Waiting longer can only make the \"nojournal\"",
+            "// line under it stricter, never looser, so the limit is three times the program's own 8 s.",
+            "red:       grabs 40                                 within 24000",
+            "grabs      5                                        within 24000",
             "nojournal  SCREEN capture failed",
             "// no count was believed, the round is untouched and nobody was invited",
             "field      screenSeen = -1",
