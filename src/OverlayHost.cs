@@ -1439,11 +1439,21 @@ namespace PoeChatMacro
 
         private void PayInvited(string name, DateTime at)
         {
+            PayInvited(name, at, 0);
+        }
+
+        // priceDiv: what this buyer was actually promised, when it is not the asking price - a
+        // haggler the rule took at his own offer (design section 6). Zero means the asking price,
+        // which is every other invite. The row carries the number he owes, so the overlay's list
+        // and the collection ask him for THAT and not for the advertised one.
+        private void PayInvited(string name, DateTime at, int priceDiv)
+        {
+            int price = priceDiv > 0 ? priceDiv : PayPrice();
             lock (payLock)
             {
                 // An invite before a Start (the plate flow, or his own) still belongs somewhere.
                 if (payLedger == null) payLedger = Ledger.Begin(null, at);
-                payLedger = payLedger.WithInvite(name, PayPrice(), JoinWay.Engine, at);
+                payLedger = payLedger.WithInvite(name, price, JoinWay.Engine, at);
             }
         }
 

@@ -915,6 +915,16 @@ namespace PoeChatMacro
             return sent ? "sent " + (who ?? "") : "refused: " + (who ?? "");
         }
 
+        // One journal line per taken haggle: who, what he offered, what the
+        // asking price was, and the reason the rule gave for taking him.
+        internal static string HaggleDetail(string who, int offeredDiv, int askDiv, string why)
+        {
+            return "haggle " + (who ?? "")
+                + " at " + offeredDiv.ToString(CultureInfo.InvariantCulture)
+                + " div (asking " + askDiv.ToString(CultureInfo.InvariantCulture) + ") - "
+                + (string.IsNullOrEmpty(why) ? "no reason given" : why);
+        }
+
         private static bool QueueHolds(InviteEngine e, string name)
         {
             if (e == null || string.IsNullOrEmpty(name)) return false;
@@ -940,7 +950,10 @@ namespace PoeChatMacro
 
                 mine = true;
                 if (a.Kind == ActionKind.Invite)
-                    parts.Add("invite " + sent + "/" + slots);
+                    parts.Add("invite " + sent + "/" + slots
+                        + (a.PriceDiv > 0
+                            ? " at " + a.PriceDiv.ToString(CultureInfo.InvariantCulture) + "d"
+                            : ""));
                 else if (a.Kind == ActionKind.Say)
                     parts.Add(Classifier.IsCyrillic(line.Text) ? "answer ru" : "answer en");
                 else if (a.Kind == ActionKind.NeedsAnswer)
@@ -986,9 +999,14 @@ namespace PoeChatMacro
             {
                 case ActionKind.Invite:
                     J(Journal.Invite, InviteDetail(true, a.Name));
+                    // Why somebody was taken at three when he asks four, in the decider's own
+                    // words, beside the name and the number he was promised (design section 6).
+                    if (a.PriceDiv > 0)
+                        J(Journal.Invite, HaggleDetail(a.Name, a.PriceDiv, PayPrice(), a.Why));
                     // The overlay's player list is fed from the round itself: a row per invite, at
-                    // the price being asked, before anything is typed.
-                    PayInvited(a.Name, DateTime.UtcNow);
+                    // the price being asked - or at the price he was actually promised - before
+                    // anything is typed.
+                    PayInvited(a.Name, DateTime.UtcNow, a.PriceDiv);
                     PostChatLine(a.Text);
                     break;
                 case ActionKind.Say:
