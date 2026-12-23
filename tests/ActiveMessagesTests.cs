@@ -79,6 +79,8 @@ namespace PoeChatMacro
             Run("Active: the line id travels on the action, not guessed from the name",
                 TheLineIdTravelsOnTheAction);
             Run("Active: two whispers from one player both leave on one answer", OneAnswerClearsTheMan);
+            Run("Active: a man who wrote three times takes ONE row, and it says so",
+                OneRowPerManHoweverTalkative);
             Run("Active: a sixth whisper does not put the strip over five rows", TheCapIsFiveAndQueues);
             Run("Active: a global line with his name never reaches the top", GlobalNeverReachesTheTop);
             Run("Active: the feed keeps every line regardless", TheFeedKeepsEveryLine);
@@ -176,6 +178,14 @@ namespace PoeChatMacro
                 TestKit.Eq(w.ActiveLineCount, 0, "cleared again");
                 host.Refresh();
                 TestKit.Eq(w.ActiveLineCount, 1, "and the rail's half-second Refresh pins it too");
+
+                // The top is a to-do list, not a view of the feed: unticking «@вх» to quiet the feed
+                // does NOT empty it (his decision, 2026-12-23). A to-do list that vanishes because of
+                // a tick box is the worse failure.
+                SetF(f, "feedFilter", FeedFilter.AllOn().WithWhispersIn(false));
+                Call(f, "RefreshOverlay");
+                TestKit.Eq(FeedRowsAbout(w, Buyer), 0, "unticked, it is out of the scrolling feed");
+                TestKit.Eq(w.ActiveLineCount, 1, "but still pinned at the top, waiting for an answer");
             }
             finally { f.Dispose(); }
         }
@@ -231,7 +241,7 @@ namespace PoeChatMacro
                 FeedLine first = Whisper(feed, Buyer, "привет, это ещё актуально");
                 FeedLine asked = Whisper(feed, Buyer, "+");
                 Call(f, "RefreshOverlay");
-                TestKit.Eq(w.ActiveLineCount, 2, "both of his whispers are waiting at the top");
+                TestKit.Eq(w.ActiveLineCount, 1, "he wrote twice and takes ONE row at the top");
 
                 // The engine's own invite, carrying the line that caused it.
                 Call(f, "ApplyInviteAction", new InviteAction(ActionKind.Invite, Buyer,
@@ -311,7 +321,10 @@ namespace PoeChatMacro
                 Whisper(feed, Buyer, "ты тут?");
                 Whisper(feed, Other, "+");
                 Call(f, "RefreshOverlay");
-                TestKit.Eq(w.ActiveLineCount, 3, "three whispers are waiting, two of them his");
+                TestKit.Eq(w.ActiveLineCount, 2,
+                    "three whispers, two men, two rows - he wrote twice and takes one");
+                TestKit.Ok(Mentions(Pinned(w), Buyer) && Mentions(Pinned(w), Other),
+                    "both men are up there   [" + string.Join(" / ", Pinned(w).ToArray()) + "]");
 
                 // A reply he typed himself, through the overlay's own field.
                 Call(f, "OverlayDid", Buyer, "reply", "да, пиши");
@@ -319,6 +332,8 @@ namespace PoeChatMacro
 
                 TestKit.Eq(w.ActiveLineCount, 1,
                     "one answer took BOTH of his messages off the top");
+                TestKit.Ok(!Mentions(Pinned(w), Buyer),
+                    "nothing of his is left up there, not even his older line");
                 TestKit.Ok(Mentions(Pinned(w), Other),
                     "and the other man is still waiting   [" + string.Join(" / ", Pinned(w).ToArray()) + "]");
 
@@ -326,6 +341,59 @@ namespace PoeChatMacro
                 Call(f, "OverlayDid", Other, "skip", null);
                 Call(f, "RefreshOverlay");
                 TestKit.Eq(w.ActiveLineCount, 0, "and his [x] clears the last one");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // One row per MAN, not per whisper - decision 4 carried through to the display. Pinning each
+        // LINE was the first build of this: one talkative buyer writing three times took three of the
+        // five slots and the other four people were not seen at all.
+        private static void OneRowPerManHoweverTalkative()
+        {
+            ChatFeed feed;
+            OverlayChatWindow w;
+            MainForm f = Opened(out feed, out w);
+            try
+            {
+                Whisper(feed, Buyer, "привет");
+                Whisper(feed, Buyer, "это ещё актуально");
+                FeedLine newest = Whisper(feed, Buyer, "+ беру");
+                Whisper(feed, Other, "сколько");
+                Call(f, "RefreshOverlay");
+
+                TestKit.Eq(w.ActiveLineCount, 2,
+                    "four whispers from two men make two rows, not four");
+
+                // The model is where the rule lives: one entry per man, with the count on it.
+                List<ActiveMan> men = ActiveMessages.Pick(feed.Snapshot(), f.ActiveMessagesNow);
+                TestKit.Eq(men.Count, 2, "the model hands out one entry per man");
+                int his = men[0].Line.Name == Buyer ? 0 : 1;
+                TestKit.Eq(men[his].Count, 3, "and counts the three whispers he really sent");
+                TestKit.Eq(men[his].Line.Id, newest.Id,
+                    "the row carries his NEWEST whisper: what he most recently wants");
+                TestKit.Eq(men[1 - his].Count, 1, "the man who wrote once has a count of one");
+
+                // What the row says. His own word for a whisper, and nothing at all at one.
+                string talkative = "";
+                string quiet = "";
+                for (int i = 0; i < w.ActiveLineCount; i++)
+                {
+                    string text = w.ActiveAt(i).Text;
+                    if (text.IndexOf(Buyer, StringComparison.Ordinal) >= 0) talkative = text;
+                    if (text.IndexOf(Other, StringComparison.Ordinal) >= 0) quiet = text;
+                }
+                TestKit.Ok(talkative.IndexOf("3 dm", StringComparison.Ordinal) >= 0,
+                    "his row says he wrote three times   [" + talkative + "]");
+                TestKit.Ok(talkative.IndexOf("+ беру", StringComparison.Ordinal) >= 0,
+                    "and shows the newest of the three");
+                TestKit.Ok(quiet.IndexOf("dm", StringComparison.Ordinal) < 0,
+                    "a man who wrote once gets no «1 dm» clutter   [" + quiet + "]");
+
+                // And the whole man leaves on one answer, which is the rule this came from.
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.Say, Buyer, "4 дива"));
+                Call(f, "RefreshOverlay");
+                TestKit.Eq(w.ActiveLineCount, 1, "one answer clears his row and all three whispers");
+                TestKit.Eq(FeedRowsAbout(w, Buyer), 3, "while all three stay in the feed");
             }
             finally { f.Dispose(); }
         }
@@ -350,13 +418,13 @@ namespace PoeChatMacro
                 Call(f, "RefreshOverlay");
 
                 TestKit.Eq(w.ActiveLineCount, ActiveMessages.Cap,
-                    "six whispers, five pinned rows");
+                    "six men, five pinned rows");
                 TestKit.Eq(ActiveMessages.Cap, 5, "and five is his number");
 
                 // Both halves hold the cap on their own, because the cap is the only thing between
                 // the to-do list and the feed it would cover - the model, for whoever asks it next:
                 TestKit.Eq(ActiveMessages.Pick(feed.Snapshot(), f.ActiveMessagesNow).Count,
-                    ActiveMessages.Cap, "the model hands out five, whatever is waiting");
+                    ActiveMessages.Cap, "the model hands out five MEN, whatever is waiting");
                 // and the window, which is the last place it can be held:
                 var six = new List<StripItem>();
                 for (int i = 0; i < 6; i++)
@@ -378,7 +446,7 @@ namespace PoeChatMacro
                 for (int i = 0; i < w.StripLineCount; i++)
                     if (w.StripLineAt(i).Items[0].Key != ActiveMessages.Key) facts++;
                 TestKit.Eq(w.StripLineCount - facts, ActiveMessages.Cap,
-                    "exactly five lines of the strip are pinned messages");
+                    "exactly five lines of the strip are pinned men");
                 TestKit.Ok(w.StripHeight < w.ClientSize.Height,
                     "and the header still leaves a feed to read   [" + w.StripHeight
                     + " of " + w.ClientSize.Height + "]");

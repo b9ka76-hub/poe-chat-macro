@@ -51,6 +51,19 @@ yet. It empties itself as the program works. The feed below is unchanged history
    they contain his character name.
 4. **Answering clears the man, not the line.** Two whispers from one player and one
    reply: both leave the top. «Отвечаешь человеку, а не строчке.»
+5. **One pinned row per man, not per whisper** (2026-12-23, «мы это обсуждали что
+   одна строчка на человека» → «да»). A man who wrote three times takes ONE of the
+   five slots, and his row says he wrote three times; the row carries his newest
+   whisper. This is decision 4 carried through to the display — if an answer clears
+   the man, the thing being listed is the man. The first build pinned each LINE and
+   he corrected it: one talkative buyer would take three slots of five and the other
+   four people would not be seen at all. The cap therefore counts MEN: five
+   different people, however talkative.
+6. **The top ignores the feed filter** (2026-12-23, «Второе. Верхний список не
+   подчиняется фильтру ленты» → «да»). He can untick «@вх» to quiet the feed and the
+   to-do list stays. The top is a to-do list, not a view of the feed, and a to-do
+   list that empties itself because of a tick box is the worse failure — he would
+   not know it had.
 
 ## Constraints
 
@@ -83,8 +96,10 @@ yet. It empties itself as the program works. The feed below is unchanged history
   (`OverlayHost.OverlayDid`) and the automatic one (`ApplyInviteAction`, cases
   `Invite` and `Say`) go through it. A single seam, so a third caller added later
   cannot forget.
-- **The cap:** five, newest first; the rest wait their turn and appear as the top
-  empties. The number is a named constant, not a literal at the use site.
+- **The cap:** five MEN (decision 5), newest first; the rest wait their turn and
+  appear as the top empties. The number is a named constant, not a literal at the
+  use site, and it is held twice — in the model and again in the window — because it
+  is the only thing between the to-do list and the feed it would otherwise cover.
 - **Also in this change, same cause:** the automatic invite must write the row note
   the manual one writes. Today `ApplyInviteAction` journals, calls `PayInvited` and
   posts the line, but leaves the feed row unmarked — the gap he found. The note the
@@ -99,8 +114,15 @@ yet. It empties itself as the program works. The feed below is unchanged history
 - Where in the strip the active lines sit relative to the status facts, and how a
   pinned line is drawn differently from an ordinary one (he has not asked for a
   particular look; follow the overlay's existing grammar).
+  _Built as:_ above the status facts, one row each, `! <ник> <сообщение>` with the
+  nick inked, the message dimmed and the `!` in the Await role the strip already
+  uses for a thing waiting on him.
 - Whether the cap drops the oldest or queues it — queueing is the reading of
   «самые старые внизу списка» taken literally, and is preferred.
+  _Built as:_ queued.
+- How a repeat is worded on a man's one row (decision 5). _Built as:_ `3 dm` after
+  the message, in his own word for a whisper, and nothing at all when he wrote
+  once — «1 dm» on every row is clutter he did not ask for.
 - The tests. Each one is watched failing first, with the production hook disabled,
   and the failure is quoted. At minimum: a whisper appears in both places; the
   program's own reply takes it off the top; an automatic invite takes it off the

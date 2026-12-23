@@ -11,22 +11,52 @@
 // Nothing here knows a font, a colour or a window: it is a value and three pure functions, so the
 // suite proves every rule of the list without a window on his screen while he is selling.
 //
-// Four of his decisions live in this file (2026-12-23, each confirmed in his own «да»):
+// Six of his decisions live in this file (2026-12-23, each confirmed in his own «да»):
 //   * ANSWERED is any of: a reply he typed, a reply the program sent itself, an invite (his or
 //     automatic), or his own [x]. If the program invited the man, the deal is done.
-//   * AT MOST FIVE at a time, the oldest at the bottom. Past five the rest WAIT rather than being
-//     thrown away, and appear as the top empties - a strip that ate the feed would be worse than no
-//     list at all, because he sells by reading the feed.
-//   * PERSONAL WHISPERS ONLY. Global and trade never reach the top, even when they carry his
-//     character name: the strip must never show a line he did not personally receive.
 //   * ANSWERING CLEARS THE MAN, NOT THE LINE. Two whispers from one player and one reply: both
 //     leave. «Отвечаешь человеку, а не строчке» - so what is remembered here is a NAME.
+//   * ONE ROW PER MAN, not per whisper - the same rule, carried through to the display. A man who
+//     wrote three times takes ONE of the five slots and his row says he wrote three times. Pinning
+//     each LINE was the first build of this and he corrected it: one talkative buyer would take
+//     three slots of five and the other four people would not be seen at all.
+//   * AT MOST FIVE MEN at a time, the oldest at the bottom. Past five the rest WAIT rather than
+//     being thrown away, and appear as the top empties - a strip that ate the feed would be worse
+//     than no list at all, because he sells by reading the feed.
+//   * PERSONAL WHISPERS ONLY. Global and trade never reach the top, even when they carry his
+//     character name: the strip must never show a line he did not personally receive.
+//   * THE TOP IGNORES THE FEED FILTER. He can untick «@вх» to quiet the feed and the to-do list
+//     stays: the top is a to-do list, not a view of the feed, and a to-do list that empties itself
+//     because of a tick box is the worse failure.
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace PoeChatMacro
 {
+    /// <summary>One man waiting at the top: his NEWEST unanswered whisper, which is the thing he
+    /// most recently wants, and how many unanswered whispers he has in the feed. Count is at least
+    /// 1 and is what the row shows when he wrote more than once.</summary>
+    internal struct ActiveMan
+    {
+        public readonly FeedLine Line;
+        public readonly int Count;
+
+        public ActiveMan(FeedLine line, int count)
+        {
+            Line = line;
+            Count = count;
+        }
+
+        /// <summary>The same man with one more whisper counted. A new value: nothing here is ever
+        /// written over in place.</summary>
+        public ActiveMan Again()
+        {
+            return new ActiveMan(Line, Count + 1);
+        }
+    }
+
     /// <summary>Who has already been answered, and - with a feed snapshot - what is still waiting.
     /// Immutable, like every other model in this program: an answer makes a new value, so a paint
     /// half done never sees the list change under its hands.</summary>
@@ -86,15 +116,20 @@ namespace PoeChatMacro
             return new ActiveMessages(next.ToArray());
         }
 
-        /// <summary>The lines still waiting for an answer, NEWEST FIRST and at most Cap of them, off
-        /// a feed snapshot (which is oldest first). The rest wait: they are not dropped, and the
-        /// next call hands one of them over as soon as a man above it is answered.</summary>
-        public static List<FeedLine> Pick(FeedLine[] snapshot, ActiveMessages answered)
+        /// <summary>The MEN still waiting for an answer, NEWEST FIRST and at most Cap of them, off a
+        /// feed snapshot (which is oldest first). One entry per man, carrying his newest whisper and
+        /// how many he has waiting. The men past the cap wait: they are not dropped, and the next
+        /// call hands one of them over as soon as a man above is answered.
+        ///
+        /// The whole snapshot is walked even once the cap is reached - a sixth man is skipped, but a
+        /// second whisper from a man already on the list still has to be COUNTED, and his older lines
+        /// are further back.</summary>
+        public static List<ActiveMan> Pick(FeedLine[] snapshot, ActiveMessages answered)
         {
-            var picked = new List<FeedLine>();
+            var picked = new List<ActiveMan>();
             if (snapshot == null) return picked;
             ActiveMessages done = answered ?? Empty;
-            for (int i = snapshot.Length - 1; i >= 0 && picked.Count < Cap; i--)
+            for (int i = snapshot.Length - 1; i >= 0; i--)
             {
                 FeedLine line = snapshot[i];
                 if (line == null) continue;
@@ -102,15 +137,27 @@ namespace PoeChatMacro
                 // line he was written, and the trade channel would fill the strip with spam.
                 if (line.Channel != FeedChannel.WhisperIn) continue;
                 if (done.IsAnswered(line.Name)) continue;
-                picked.Add(line);
+
+                int at = IndexOfMan(picked, line.Name);
+                if (at >= 0) { picked[at] = picked[at].Again(); continue; }
+                // One row per man: a sixth MAN waits his turn, however talkative anybody above is.
+                if (picked.Count >= Cap) continue;
+                picked.Add(new ActiveMan(line, 1));
             }
             return picked;
         }
 
-        /// <summary>The strip's second payload: one item per waiting whisper, newest first.</summary>
+        private static int IndexOfMan(List<ActiveMan> men, string name)
+        {
+            for (int i = 0; i < men.Count; i++)
+                if (string.Equals(men[i].Line.Name, name, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+
+        /// <summary>The strip's second payload: one item per waiting MAN, newest first.</summary>
         public static List<StripItem> Items(FeedLine[] snapshot, ActiveMessages answered)
         {
-            List<FeedLine> picked = Pick(snapshot, answered);
+            List<ActiveMan> picked = Pick(snapshot, answered);
             var items = new List<StripItem>(picked.Count);
             for (int i = 0; i < picked.Count; i++) items.Add(ItemOf(picked[i]));
             return items;
@@ -119,15 +166,24 @@ namespace PoeChatMacro
         /// <summary>One pinned row, in the overlay's existing grammar: the Await role is what the
         /// strip already uses for a thing waiting on him («вопросы 3»), the nick is inked and what he
         /// said is dimmed behind it. He asked for no particular look, so nothing new is invented.
+        ///
+        /// A man who wrote more than once has the count after his message, in the strip's own
+        /// «dm» vocabulary - «3 dm», his own word for a whisper everywhere else in this window. A man
+        /// who wrote ONCE gets no number at all: «1 dm» on every row is clutter he did not ask for.
         /// </summary>
-        public static StripItem ItemOf(FeedLine line)
+        public static StripItem ItemOf(ActiveMan man)
         {
-            if (line == null) throw new ArgumentNullException("line");
+            if (man.Line == null) throw new ArgumentException("an active man has a line", "man");
             var runs = new List<Run>();
             runs.Add(new Run("!", RunRole.Await));
-            runs.Add(new Run(line.Name, RunRole.Ink));
-            string said = Short(line.Text);
+            runs.Add(new Run(man.Line.Name, RunRole.Ink));
+            string said = Short(man.Line.Text);
             if (said.Length > 0) runs.Add(new Run(said, RunRole.Dim));
+            if (man.Count > 1)
+            {
+                runs.Add(new Run(man.Count.ToString(CultureInfo.InvariantCulture), RunRole.Ledger));
+                runs.Add(new Run("dm", RunRole.Dim));
+            }
             return new StripItem(Key, runs.ToArray());
         }
 
