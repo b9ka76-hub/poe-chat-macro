@@ -135,44 +135,6 @@ namespace PoeChatMacro
             TestKit.Ok(p.IndexOf("Only the label", StringComparison.Ordinal) >= 0,
                 "the prompt forbids free text");
 
-            // --- the price in the prompt is the LIVE asking price --------------
-            // The word list reads Classifier.AskPriceDiv for every whisper while
-            // the prompt used to name a hard-coded 3, so with the gateway on the
-            // two deciders disagreed on the same whisper at the same setting:
-            // measured 2026-12-23, at an ask of 4 the word list called
-            // «за 3 дивана» a haggle while the prompt still told the model the
-            // ask was 3 - which labels the same line BUY and invites a haggler
-            // at once. One number rules (design section 6).
-            double askBefore = Classifier.AskPriceDiv;
-            try
-            {
-                Classifier.AskPriceDiv = 4.0;
-                string four = Classifier.BuildPrompt();
-                TestKit.Ok(four.IndexOf("asking price of 4 divine orbs", StringComparison.Ordinal) >= 0,
-                    "the prompt names the price the asking field holds");
-                TestKit.Ok(four.IndexOf("asking price of 3 divine orbs", StringComparison.Ordinal) < 0,
-                    "and never the number that used to be written into it");
-                TestKit.Eq(Classifier.ByWords("за 3 дивана").Label, ChatLabel.Haggle,
-                    "control: at an ask of 4 the word list calls «за 3 дивана» a haggle");
-
-                // The advert prints "2.5", not "2.50": the prompt prints it the
-                // same way, through the one formatter both use.
-                Classifier.AskPriceDiv = 2.5;
-                TestKit.Ok(Classifier.BuildPrompt()
-                        .IndexOf("asking price of 2.5 divine orbs", StringComparison.Ordinal) >= 0,
-                    "half a divine is written the way the advert writes it");
-
-                // A field that was never read must not print an empty price.
-                Classifier.AskPriceDiv = 0.0;
-                TestKit.Ok(Classifier.BuildPrompt()
-                        .IndexOf("asking price of 3 divine orbs", StringComparison.Ordinal) >= 0,
-                    "an unread price falls back to the shipped one, not to nothing");
-            }
-            finally { Classifier.AskPriceDiv = askBefore; }
-            TestKit.Ok(Classifier.BuildPrompt()
-                    .IndexOf("asking price of 3 divine orbs", StringComparison.Ordinal) >= 0,
-                "and the shipped price is still 3");
-
             // --- the response reader picks the content, not the envelope -------
             TestKit.Eq(Classifier.FirstChoiceContent(
                 "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"QUESTION:LEVEL\"}}]}"),

@@ -19,7 +19,6 @@ namespace PoeChatMacro
         {
             PaddingSurvivesASave();
             AWeakYesCanBePutOff();
-            EnglishWordsAreNotItemLinks();
             TestKit.Suite("Classifier");
 
             // --- BUY: how buyers actually write (17 measured phrases) -------
@@ -265,42 +264,6 @@ namespace PoeChatMacro
             Buy("иду");
             NotBuy("не иду");
             NotBuy("я иду спать");
-        }
-
-        // The selling list read its base-type words as plain fragments, and
-        // selling is tried BEFORE the buy and question rules, so an English
-        // whisper with one of them inside an ordinary word - bring, during,
-        // sharing, wandering - was labelled "somebody selling to me" and met
-        // with pure silence: no invite, no answer, not even a row on "Needs an
-        // answer". Measured 2026-12-23: "+ can you bring me through?" -> Junk,
-        // rule=selling, entry='ring'. A letters-only entry is now the word, or
-        // the word with its plural s - no padding, because padding on a long
-        // entry is noise everywhere else in this file (see Clean).
-        public static void EnglishWordsAreNotItemLinks()
-        {
-            TestKit.Suite("Classifier: bring / during / sharing are not item links");
-
-            Buy("+ can you bring me through?");
-            Buy("+ i was wandering if you can take me");
-            Question("are you sharing the carry?", TopicId.Other);
-
-            // ...and the words still do the job the list is there for: somebody
-            // linking an item is selling to him, not buying from him. The last
-            // one is the shape that must survive - the item name at the very end
-            // of the line, which a padded " ring " would have missed.
-            Junk("selling Prismatic Ring for 2 div");
-            Junk("wts Opal Wand 5 div");
-            Junk("Exile's Pilfering Ring");
-            Junk("+ Prismatic Ring");
-            // A stem still catches the plural a base type is written in.
-            Junk("wts Astral Gloves");
-            Junk("Divine Orb Perfect Jeweller's Orb");
-
-            Vocabulary saved = Vocabulary.Default().Copy().Repaired();
-            TestKit.Eq(Classifier.ByWords(saved, null, "+ can you bring me through?").Label,
-                ChatLabel.Buy, "a saved vocabulary reads the same whisper the same way");
-            TestKit.Eq(Classifier.ByWords(saved, null, "selling Prismatic Ring for 2 div").Label,
-                ChatLabel.Junk, "and a real item link too");
         }
 
         public static void PaddingSurvivesASave()

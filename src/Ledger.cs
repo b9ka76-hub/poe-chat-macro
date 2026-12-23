@@ -64,10 +64,9 @@ namespace PoeChatMacro
         private readonly int _attempts;
         private readonly DateTime _invitedAt;
         private readonly JoinWay _way;
-        private readonly bool _tradeDone;
 
         private LedgerRow(string name, int price, int paid, PayState state,
-                          int attempts, DateTime invitedAt, JoinWay way, bool tradeDone)
+                          int attempts, DateTime invitedAt, JoinWay way)
         {
             _name = name;
             _price = price;
@@ -76,7 +75,6 @@ namespace PoeChatMacro
             _attempts = attempts;
             _invitedAt = invitedAt;
             _way = way;
-            _tradeDone = tradeDone;
         }
 
         // The name as the game wrote it the first time we saw it. Compared
@@ -91,31 +89,12 @@ namespace PoeChatMacro
         public DateTime InvitedAt { get { return _invitedAt; } }
         public JoinWay Way { get { return _way; } }
 
-        // A trade with this player happened, whatever it was worth. Kept apart
-        // from the sum on purpose (the owner's answer, 2026-12-23): "never send
-        // him another trade" and "has paid in full" are two different facts. A
-        // man who traded and is still 2 of 4 keeps saying «2/4 недоплатил», and
-        // the 2 div he still owes reach the debtors file - he is simply never
-        // asked for another trade.
-        public bool TradeDone { get { return _tradeDone; } }
-
-        // The invite was made and nothing has been seen of the player since -
-        // not in the party, not in the zone, not on a trade. A man who never
-        // came never owed anything, so such a row is not a debtor (the owner's
-        // answer, 2026-12-23): the program stops inviting him, and that is all.
-        public bool NeverCame { get { return _state == PayState.Invited; } }
-
         // Nothing more is owed: the money is in, or a trade the program saw
-        // but could not read the amount of closed it with nothing paid.
+        // but could not read closed it. Both are "stop asking this player".
         public bool Complete
         {
             get { return _state == PayState.Traded || (_price > 0 && _paid >= _price); }
         }
-
-        // Nothing more will be ASKED of this player. Wider than Complete: a row
-        // that part-paid and then traded still owes, and still says so, but the
-        // collector must never send it a second trade request.
-        public bool AsksNothingMore { get { return Complete || _tradeDone; } }
 
         public int Left { get { return _price - _paid > 0 ? _price - _paid : 0; } }
 
@@ -136,15 +115,12 @@ namespace PoeChatMacro
             if (n == null) return null;
             if (price < 1) return null;
             if (way < JoinWay.Engine || way > JoinWay.Trade) return null;
-            return new LedgerRow(n, price, 0, PayState.Invited, 0, Storable(at), way, false);
+            return new LedgerRow(n, price, 0, PayState.Invited, 0, Storable(at), way);
         }
 
-        // Only for Load, which has already read the stored fields. The trade
-        // mark is stored with the row: without it a restart would forget that
-        // this player has already traded and the collector would send him a
-        // second request, which is the one thing he must never get.
+        // Only for Load, which has already read the stored fields.
         internal static LedgerRow Restore(string name, int price, int paid, PayState state,
-                                          int attempts, DateTime at, JoinWay way, bool tradeDone)
+                                          int attempts, DateTime at, JoinWay way)
         {
             string n = Clean(name);
             if (n == null) return null;
@@ -153,7 +129,7 @@ namespace PoeChatMacro
             if (price < 1 || paid < 0 || attempts < 0) return null;
             if (state < PayState.Invited || state > PayState.Traded) return null;
             if (way < JoinWay.Engine || way > JoinWay.Trade) return null;
-            return new LedgerRow(n, price, paid, state, attempts, at, way, tradeDone);
+            return new LedgerRow(n, price, paid, state, attempts, at, way);
         }
 
         private static string Clean(string name)
@@ -174,28 +150,13 @@ namespace PoeChatMacro
         public LedgerRow WithState(PayState state)
         {
             if (state == _state) return this;
-            return new LedgerRow(_name, _price, _paid, state, _attempts, _invitedAt, _way, _tradeDone);
+            return new LedgerRow(_name, _price, _paid, state, _attempts, _invitedAt, _way);
         }
 
         public LedgerRow WithAttempt()
         {
             return new LedgerRow(_name, _price, _paid, PayState.RequestSent,
-                _attempts + 1, _invitedAt, _way, _tradeDone);
-        }
-
-        // A trade happened against this row. The mark always goes on; the STATE
-        // changes only when there is no sum to show for it. A row with divines
-        // on it keeps saying what they are - «2/4 недоплатил» while it is short,
-        // «✓ 4/4» once it is paid - and only a row with nothing read at all says
-        // «✓ трейд», which is the stage-1 "a trade we could not read" the
-        // program is allowed to state. Before this the mark settled the row
-        // outright: an underpaid player showed a tick, left the queue and never
-        // reached the debtors file (the owner's answer, 2026-12-23).
-        public LedgerRow WithTraded()
-        {
-            PayState state = _paid > 0 ? _state : PayState.Traded;
-            if (_tradeDone && state == _state) return this;
-            return new LedgerRow(_name, _price, _paid, state, _attempts, _invitedAt, _way, true);
+                _attempts + 1, _invitedAt, _way);
         }
 
         // divines > 0 only; the state follows the sum, never the other way.
@@ -213,7 +174,7 @@ namespace PoeChatMacro
             PayState state = Complete
                 ? _state
                 : ((_price > 0 && paid >= _price) ? PayState.Paid : PayState.Underpaid);
-            return new LedgerRow(_name, _price, paid, state, _attempts, _invitedAt, _way, _tradeDone);
+            return new LedgerRow(_name, _price, paid, state, _attempts, _invitedAt, _way);
         }
     }
 
@@ -225,11 +186,7 @@ namespace PoeChatMacro
         public const int StaleMinutes = 60;
 
         private const string FileName = "ledger-open.txt";
-        // 2: the row line gained the trade mark and the file gained its end
-        // line. A version-1 file reads as no ledger, which is what it is now -
-        // nothing in a shipped build ever wrote one (this class has no caller
-        // yet), so there is nothing to migrate.
-        private const int Version = 2;
+        private const int Version = 1;
 
         private readonly string _id;
         private readonly DateTime _started;
@@ -265,38 +222,15 @@ namespace PoeChatMacro
                 1, false, new LedgerRow[0]);
         }
 
-        private const string Base36 = "0123456789abcdefghijklmnopqrstuvwxyz";
-
         // Two lower-case base-36 characters off the minute: short enough for a
-        // chat line, and it repeats only every 1296 minutes (21.6 h), so no two
-        // ledgers of one evening collide through the wrap.
-        //
-        // They DO collide inside one minute, and that is a real case: a handover
-        // archives a ledger and the next round's first invite can follow in the
-        // same minute (his after-handover timer allows it at 0 minutes). A caller
-        // that still holds an open id passes it as `avoid` and gets the next slot
-        // instead. Seeding from the seconds was the other way out and is worse:
-        // it would wrap every 21.6 minutes, which breaks the evening promise
-        // this one keeps.
+        // chat line, and two ledgers of one evening never share one.
         public static string MakeId(DateTime at)
         {
-            return MakeId(at, null);
-        }
-
-        public static string MakeId(DateTime at, string avoid)
-        {
+            const string Alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
             long minutes = at.Ticks / TimeSpan.TicksPerMinute;
             int n = (int)(minutes % (36 * 36));
             if (n < 0) n += 36 * 36;
-            string id = Two(n);
-            if (avoid != null && string.Equals(id, avoid.Trim(), StringComparison.OrdinalIgnoreCase))
-                id = Two((n + 1) % (36 * 36));
-            return id;
-        }
-
-        private static string Two(int n)
-        {
-            return new string(new char[] { Base36[n / 36], Base36[n % 36] });
+            return new string(new char[] { Alphabet[n / 36], Alphabet[n % 36] });
         }
 
         public LedgerRow[] Rows()
@@ -332,43 +266,19 @@ namespace PoeChatMacro
             return left.ToArray();
         }
 
-        // Who the collector may still ask: rows that owe AND have not already
-        // traded. Incomplete() answers "who owes", which is what the panel and
-        // the debtors file want; this answers "who gets a trade request", which
-        // is never the same question for a row that part-paid and then traded.
-        public LedgerRow[] ToAsk()
-        {
-            List<LedgerRow> ask = new List<LedgerRow>();
-            for (int i = 0; i < _rows.Length; i++)
-                if (!_rows[i].AsksNothingMore) ask.Add(_rows[i]);
-            return ask.ToArray();
-        }
-
-        // There is nobody left to ask. An empty ledger is not finished - there
-        // was nothing to collect, and the panel has nothing to say. It is ToAsk
-        // and not Incomplete, or a row that traded while still short would keep
-        // the collection open for ever on a player nobody may ask again.
+        // Every row is complete. An empty ledger is not finished - there was
+        // nothing to collect, and the panel has nothing to say.
         public bool Finished
         {
-            get { return _rows.Length > 0 && ToAsk().Length == 0; }
+            get { return _rows.Length > 0 && Incomplete().Length == 0; }
         }
 
-        // What goes to the debtors file when this ledger closes. Three kinds of
-        // row are not debts:
-        //   * every row of a handed-over ledger - "unknown" is not "did not
-        //     pay" (section 8);
-        //   * a row that is complete - it owes nothing;
-        //   * a player who was invited and never came. The program stops
-        //     inviting him and that is all; a man who never joined never owed
-        //     anything (the owner's answer, 2026-12-23).
-        // A row that traded while still short IS here, with what it still owes.
+        // What goes to the debtors file when this ledger closes. A handed-over
+        // ledger returns none: "unknown" is not "did not pay" (section 8).
         public LedgerRow[] Debtors()
         {
             if (_handedOver) return new LedgerRow[0];
-            List<LedgerRow> owing = new List<LedgerRow>();
-            for (int i = 0; i < _rows.Length; i++)
-                if (!_rows[i].Complete && !_rows[i].NeverCame) owing.Add(_rows[i]);
-            return owing.ToArray();
+            return Incomplete();
         }
 
         // Whole minutes since the ledger began; 0 if the clock went backwards.
@@ -489,12 +399,13 @@ namespace PoeChatMacro
 
         private static LedgerRow ToAttempt(LedgerRow r) { return r.WithAttempt(); }
 
-        // ANSWERED (2026-12-23): a trade mark on a row that is already UNDERPAID
-        // is a second part payment whose amount we could not read, not a
-        // settlement. He is never sent another trade - that is the mark - but
-        // the row keeps saying «2/4 недоплатил» and the 2 div still reach the
-        // debtors file. See LedgerRow.WithTraded.
-        private static LedgerRow ToTraded(LedgerRow r) { return r.WithTraded(); }
+        // OPEN QUESTION (the owner has not answered it yet): what a Traded mark
+        // should do to a row that is already UNDERPAID - does the trade settle
+        // the rest, or is it a second part payment whose amount we could not
+        // read? Until he says, the mark wins and the row counts as complete,
+        // which is what stage 1 did; it is the only branch here that may need
+        // to change when the answer comes.
+        private static LedgerRow ToTraded(LedgerRow r) { return r.WithState(PayState.Traded); }
 
         private static Func<LedgerRow, LedgerRow> Pay(int divines)
         {
@@ -541,13 +452,6 @@ namespace PoeChatMacro
         // folder is read-only is worse than one that misses a save. The file is
         // rewritten whole every time, so it always holds exactly the open
         // ledger. Returns false instead of throwing.
-        //
-        // Written to a temp file and then moved over the live one, because the
-        // one File.WriteAllText this used to be could be interrupted half way
-        // and leave a SHORTER party on disk - rows silently gone, and at some
-        // cut lengths a remnant that reports Finished == true, which is the
-        // panel's "collection done" standing over the rows that were deleted
-        // (measured 2026-12-23). A move either happens or does not.
         public static bool Save(string dir, Ledger ledger)
         {
             if (string.IsNullOrEmpty(dir) || ledger == null) return false;
@@ -570,49 +474,18 @@ namespace PoeChatMacro
                       .Append('\t').Append(r.Attempts.ToString(CultureInfo.InvariantCulture))
                       .Append('\t').Append(r.InvitedAt.Ticks.ToString(CultureInfo.InvariantCulture))
                       .Append('\t').Append(((int)r.Way).ToString(CultureInfo.InvariantCulture))
-                      .Append('\t').Append(r.TradeDone ? "1" : "0")
                       .Append("\r\n");
                 }
-                // The last line says the file ends here. A file cut short loses
-                // it, and Load then refuses the remnant instead of reading it as
-                // a smaller party.
-                sb.Append(EndLine).Append("\r\n");
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                return WriteWhole(FileFor(dir), sb.ToString());
+                File.WriteAllText(FileFor(dir), sb.ToString(), new UTF8Encoding(false));
+                return true;
             }
             catch (Exception) { return false; }
         }
 
-        private const string EndLine = "end";
-
-        // Write to a temp file beside the real one, then move it over. Nothing
-        // ever sees a half-written ledger: either the old file or the new one.
-        // (Debtors.Save does the same for its own file; the two classes share no
-        // helper because they share no file.)
-        private static bool WriteWhole(string path, string text)
-        {
-            string tmp = path + ".tmp";
-            try
-            {
-                File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(tmp, path, null, true);
-                else File.Move(tmp, path);
-                return true;
-            }
-            catch (Exception)
-            {
-                try { if (File.Exists(tmp)) File.Delete(tmp); }
-                catch (Exception) { }
-                return false;
-            }
-        }
-
-        // Null when there is no file, when the head line is not ours, when the
-        // file does not end where it says it does, or when the folder cannot be
-        // read. A single unreadable ROW is dropped and the rest of the party is
-        // kept: losing one row beats losing the evening - but a file that was
-        // CUT SHORT is refused outright, because a shorter party is not a
-        // smaller truth, it is a lie about who still owes.
+        // Null when there is no file, when the head line is not ours, or when
+        // the folder cannot be read. A single unreadable ROW is dropped and the
+        // rest of the party is kept: losing one row beats losing the evening.
         public static Ledger Load(string dir)
         {
             if (string.IsNullOrEmpty(dir)) return null;
@@ -622,10 +495,6 @@ namespace PoeChatMacro
                 if (!File.Exists(path)) return null;
                 string[] lines = File.ReadAllLines(path, new UTF8Encoding(false));
                 if (lines.Length == 0) return null;
-
-                int last = lines.Length - 1;
-                while (last > 0 && lines[last].Trim().Length == 0) last--;
-                if (lines[last].Trim() != EndLine) return null;
 
                 string[] head = lines[0].Split('\t');
                 if (head.Length < 6 || head[0] != "ledger") return null;
@@ -656,7 +525,7 @@ namespace PoeChatMacro
         {
             if (line == null) return null;
             string[] f = line.Split('\t');
-            if (f.Length < 9 || f[0] != "row") return null;
+            if (f.Length < 8 || f[0] != "row") return null;
             int price, paid, state, attempts, way;
             long ticks;
             if (!int.TryParse(f[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out price)) return null;
@@ -667,7 +536,7 @@ namespace PoeChatMacro
             if (!int.TryParse(f[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out way)) return null;
             if (ticks < 0 || ticks > DateTime.MaxValue.Ticks) return null;
             return LedgerRow.Restore(f[1], price, paid, (PayState)state, attempts,
-                new DateTime(ticks, DateTimeKind.Utc), (JoinWay)way, f[8] == "1");
+                new DateTime(ticks, DateTimeKind.Utc), (JoinWay)way);
         }
     }
 }

@@ -258,24 +258,8 @@ namespace PoeChatMacro
             }
 
             return "кинул " + mine.Count.ToString(CultureInfo.InvariantCulture)
-                 + " " + Times(mine.Count) + ", последний " + day
+                 + " раза, последний " + day
                  + ", долг " + OwedDiv(rows, name).ToString(CultureInfo.InvariantCulture) + " div";
-        }
-
-        // «2 раза», «5 раз», «11 раз», «21 раз», «22 раза». The count used to be
-        // pasted in front of a hard-coded «раза», so from the fifth debt on the
-        // note he reads while deciding whether to invite somebody said «кинул 5
-        // раза» - and with MaxPerName = 20 the wrong form covered 5 through 20.
-        // This is the rule PayPanelModel.Unattributed already uses two files
-        // away, for its own word.
-        private static string Times(int n)
-        {
-            int hundred = n % 100;
-            int ten = n % 10;
-            if (hundred >= 11 && hundred <= 14) return "раз";
-            if (ten == 1) return "раз";
-            if (ten >= 2 && ten <= 4) return "раза";
-            return "раз";
         }
 
         // ---------------------------------------------------------- the file
@@ -287,48 +271,22 @@ namespace PoeChatMacro
 
         // Best effort, like the journal: a debtor list that stops a round
         // because a folder is read-only is worse than no debtor list.
-        //
-        // This file is the ONLY copy of a debt - unlike the journal next door,
-        // which is append-only - so the write is made twice over:
-        //   * to a temp file first, then moved over the live one, so a write
-        //     that is interrupted leaves the old list whole instead of half of
-        //     the new one;
-        //   * the list it replaces is kept as debtors.txt.bak, so an overwrite
-        //     he did not mean (or that a program did not mean) can be undone by
-        //     hand with the file he can already read in Notepad.
         public static bool Save(string dir, IList<DebtorRow> rows)
         {
             if (string.IsNullOrEmpty(dir)) return false;
-            string path = FileIn(dir);
-            string tmp = path + ".tmp";
             try
             {
                 string text = Render(rows);
                 lock (_file)
                 {
                     if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                    File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                    if (File.Exists(path)) File.Replace(tmp, path, path + ".bak", true);
-                    else File.Move(tmp, path);
+                    File.WriteAllText(FileIn(dir), text, new UTF8Encoding(false));
                 }
                 return true;
             }
-            catch (Exception)
-            {
-                try { lock (_file) { if (File.Exists(tmp)) File.Delete(tmp); } }
-                catch (Exception) { }
-                return false;
-            }
+            catch (Exception) { return false; }
         }
 
-        // The list in the file, or NULL when the file is there and could not be
-        // read. The two are not the same thing and used to answer the same way:
-        // an empty list said both "nobody owes anything" and "a scan, an editor
-        // or a second copy of the program is holding the file". A caller that
-        // believed the empty one and saved afterwards replaced every debt in the
-        // file with whatever it had just added (measured 2026-12-23). Nothing to
-        // read - no folder, no file - is still an empty list, because a first run
-        // owes nobody an error.
         public static List<DebtorRow> Load(string dir)
         {
             if (string.IsNullOrEmpty(dir)) return new List<DebtorRow>();
@@ -341,7 +299,7 @@ namespace PoeChatMacro
                     return Parse(File.ReadAllLines(path, Encoding.UTF8));
                 }
             }
-            catch (Exception) { return null; }
+            catch (Exception) { return new List<DebtorRow>(); }
         }
 
         // The owner's "clear the list". Nothing to clear is success too.

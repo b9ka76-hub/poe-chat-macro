@@ -17,7 +17,6 @@ namespace PoeChatMacro
             Duplicates();
             Membership();
             Payments();
-            TradedIsNotPaidInFull();
             Stickiness();
             Attribution();
             Rounds();
@@ -25,7 +24,6 @@ namespace PoeChatMacro
             Handover();
             FileRoundTrip();
             FileHostile();
-            FileIsWrittenWholeOrNotAtAll();
         }
 
         private static Ledger Three()
@@ -158,89 +156,6 @@ namespace PoeChatMacro
             TestKit.Ok(traded.Row("Corvethil").Complete, "it still completes the row");
         }
 
-        // A trade mark on a row that has ALREADY part-paid. The owner's answer
-        // (2026-12-23, on record in handoff\STATE.md and in the overlay notes):
-        // the two facts are separate. He is never sent another trade - that part
-        // stays - but his row keeps saying what it is, «2/4 недоплатил» and not a
-        // tick, it stays in the debtors file with the 2 div he still owes, and
-        // the sum is never invented. Before this, the mark settled the row: the
-        // panel showed «✓ трейд», the row left Incomplete() and the 2 div never
-        // reached debtors.txt.
-        private static void TradedIsNotPaidInFull()
-        {
-            TestKit.Suite("Ledger: a trade mark does not settle an underpaid row");
-
-            Ledger part = Three().WithJoined("Berenkar", T0.AddMinutes(1)).WithPayment("Berenkar", 2);
-            Ledger traded = part.WithTraded("Berenkar");
-            LedgerRow r = traded.Row("Berenkar");
-
-            TestKit.Eq(r.Paid, 2, "the sum that was read is the sum that stands");
-            TestKit.Eq(r.Price, 4, "against the price he was invited at");
-            TestKit.Eq(r.State, PayState.Underpaid, "the row still says underpaid, not traded");
-            TestKit.Ok(!r.Complete, "2 of 4 is not paid in full");
-            TestKit.Eq(PayPanelModel.StateText(new PayRowView(r.Name, r.Price, r.Paid, r.State)),
-                "2/4 недоплатил", "and the panel says it in his own words");
-
-            TestKit.Eq(traded.Debtors().Length, 1, "he is the one debtor of this ledger");
-            TestKit.Eq(traded.Debtors()[0].Name, "Berenkar", "by name");
-            TestKit.Eq(traded.Debtors()[0].Left, 2, "owing the 2 div that never came");
-
-            // ...and the half that stays: he is never sent another trade.
-            TestKit.Ok(r.TradeDone, "the trade itself is on record");
-            TestKit.Ok(r.AsksNothingMore, "so nothing more is ASKED of him");
-            LedgerRow[] ask = traded.ToAsk();
-            for (int i = 0; i < ask.Length; i++)
-                TestKit.Ok(ask[i].Name != "Berenkar", "and he is not in the queue of who to ask");
-            TestKit.Eq(ask.Length, 2, "the two who have not traded still are");
-            TestKit.Eq(traded.Incomplete().Length, 3, "while the ledger still knows he owes");
-
-            // A round can still end: Finished asks who is left to ASK, not who
-            // is left owing, or a traded-and-short row would hold collection
-            // open for ever on a player nobody may ask again.
-            Ledger shortOne = Ledger.Begin("k6", T0)
-                .WithInvite("Dornavel", 4, JoinWay.Engine, T0)
-                .WithJoined("Dornavel", T0.AddMinutes(1))
-                .WithPayment("Dornavel", 2)
-                .WithTraded("Dornavel");
-            TestKit.Ok(shortOne.Finished, "nobody left to ask, so the round is over");
-            TestKit.Eq(shortOne.Incomplete().Length, 1, "though the 2 div are still owed");
-            TestKit.Eq(shortOne.Debtors().Length, 1, "and he closes the ledger as a debtor");
-
-            // The mark survives a restart, or the collector would send him the
-            // second trade request the moment the program came back.
-            string dir = Temp();
-            try
-            {
-                TestKit.Ok(Ledger.Save(dir, traded), "the ledger saves");
-                Ledger back = Ledger.Load(dir);
-                TestKit.Ok(back != null, "and loads");
-                TestKit.Ok(back.Row("Berenkar").TradeDone, "with the trade mark kept");
-                TestKit.Eq(back.Row("Berenkar").State, PayState.Underpaid, "and the state it had");
-                TestKit.Eq(back.Debtors().Length, 1, "still one debtor after a restart");
-            }
-            finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
-
-            // Paying the rest afterwards still closes it properly.
-            Ledger rest = traded.WithPayment("Berenkar", 2);
-            TestKit.Eq(rest.Row("Berenkar").State, PayState.Paid, "the last 2 div pay it off");
-            TestKit.Ok(rest.Row("Berenkar").Complete, "and the row is complete");
-            TestKit.Eq(rest.Debtors().Length, 0, "with nobody left owing anything");
-
-            // A row with nothing read on it is the stage-1 case and is unchanged:
-            // the program could not read the amount, so it says «✓ трейд» and
-            // never accuses him of a debt it cannot defend.
-            Ledger blind = Three().WithJoined("Corvethil", T0.AddMinutes(1)).WithTraded("Corvethil");
-            TestKit.Eq(blind.Row("Corvethil").State, PayState.Traded, "nothing read, nothing claimed");
-            TestKit.Eq(blind.Row("Corvethil").Paid, 0, "and no divines invented");
-            TestKit.Ok(blind.Row("Corvethil").Complete, "it still settles the row");
-            TestKit.Eq(blind.Debtors().Length, 0, "and makes no debtor");
-
-            // A row that paid in full keeps its own sum on the panel: a trade
-            // mark on top of it must not hide «✓ 4/4» behind «✓ трейд».
-            Ledger full = Three().WithPayment("Berenkar", 4).WithTraded("Berenkar");
-            TestKit.Eq(full.Row("Berenkar").State, PayState.Paid, "a paid row keeps saying paid");
-        }
-
         // Completion is sticky. Every check here fails if the guard in
         // Ledger.Replace (or the one in LedgerRow.WithPayment) is taken out:
         // a player who has paid being asked again is the wrong-player class of
@@ -273,8 +188,7 @@ namespace PoeChatMacro
             TestKit.Eq(late.Row("Corvethil").Paid, 1, "a late divine on a traded row is recorded");
             TestKit.Eq(late.Row("Corvethil").State, PayState.Traded, "the trade mark survives it");
             TestKit.Ok(late.Row("Corvethil").Complete, "so the row is still complete");
-            TestKit.Eq(late.Debtors().Length, 0,
-                "and nobody is a debtor: he traded, and the other two never came");
+            TestKit.Eq(late.Debtors().Length, 2, "and the player is not a debtor");
 
             // Over-payment on a paid row keeps Paid, not Underpaid.
             Ledger more = paid.WithPayment("Astramira", 1);
@@ -339,26 +253,10 @@ namespace PoeChatMacro
 
             Ledger l = Three().WithPayment("Astramira", 3).WithPayment("Berenkar", 2);
             LedgerRow[] owing = l.Debtors();
-            TestKit.Eq(owing.Length, 1, "the paid row is not a debtor");
+            TestKit.Eq(owing.Length, 2, "the paid row is not a debtor");
             TestKit.Eq(owing[0].Name, "Berenkar", "the underpaid row is");
             TestKit.Eq(owing[0].Paid, 2, "with what it did pay");
-
-            // A man who was invited and never came owes nothing: the program
-            // stops inviting him and that is all (the owner's answer,
-            // 2026-12-23). Corvethil above has the invite and nothing else.
-            TestKit.Eq(l.Row("Corvethil").State, PayState.Invited, "he never answered the invite");
-            TestKit.Ok(l.Row("Corvethil").NeverCame, "so the row says he never came");
-            for (int i = 0; i < owing.Length; i++)
-                TestKit.Ok(owing[i].Name != "Corvethil", "and he is not written to the debtors file");
-
-            // Once he has been seen in the party, an unpaid round IS a debt.
-            LedgerRow[] joined = l.WithJoined("Corvethil", T0.AddMinutes(2)).Debtors();
-            TestKit.Eq(joined.Length, 2, "a player who came and paid nothing is a debtor");
-            TestKit.Eq(joined[1].Name, "Corvethil", "and it is him");
-            // Leaving the zone after joining does not take the debt away either.
-            TestKit.Eq(l.WithJoined("Corvethil", T0.AddMinutes(2))
-                        .WithLeft("Corvethil", T0.AddMinutes(3)).Debtors().Length, 2,
-                "nor does walking out after he was seen");
+            TestKit.Eq(owing[1].Name, "Corvethil", "and the one who paid nothing");
 
             TestKit.Eq(Ledger.Begin("k7", T0).Debtors().Length, 0, "an empty ledger owes nothing");
 
@@ -382,23 +280,6 @@ namespace PoeChatMacro
             TestKit.Ok(!Ledger.MakeId(T0).Equals(Ledger.MakeId(T0.AddMinutes(7))),
                 "two ledgers of one evening do not share an id");
             TestKit.Eq(Ledger.MakeId(T0).Length, 2, "the id is short enough for a chat line");
-
-            // The id is the minute's, so two ledgers begun inside ONE minute
-            // used to share it - a handover archiving and the next round's first
-            // invite, which his after-handover timer allows at 0 minutes
-            // (review 45, 2026-12-23: T0, +30 s and +59 s all gave the same two
-            // characters). A caller that still holds an open id says so.
-            string open = Ledger.MakeId(T0);
-            TestKit.Eq(Ledger.MakeId(T0.AddSeconds(59)), open, "the plain id is still the minute's");
-            TestKit.Ok(Ledger.MakeId(T0.AddSeconds(30), open) != open,
-                "a second ledger of the same minute does not take the open one's id");
-            TestKit.Eq(Ledger.MakeId(T0.AddSeconds(30), open).Length, 2, "and is still two characters");
-            TestKit.Eq(Ledger.MakeId(T0, "zz"), open, "an id that does not collide is left alone");
-            TestKit.Eq(Ledger.MakeId(T0, null), open, "nothing to avoid, nothing to change");
-            TestKit.Eq(Ledger.MakeId(T0, open.ToUpperInvariant()), Ledger.MakeId(T0.AddSeconds(30), open),
-                "case does not hide a collision");
-            Ledger next = Ledger.Begin(Ledger.MakeId(T0.AddSeconds(30), open), T0.AddSeconds(30));
-            TestKit.Ok(next.Id != open, "so the next round's ledger carries an id of its own");
         }
 
         // ------------------------------------------------------------ file
@@ -456,63 +337,6 @@ namespace PoeChatMacro
             finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
         }
 
-        // The ledger used to be rewritten by one File.WriteAllText straight over
-        // the live file, so a crash inside it left a HALF-WRITTEN party that
-        // read back as a shorter one - and at some cut lengths the remnant
-        // reported Finished == true, which is the panel's "collection done" head
-        // line standing over the rows that were deleted. Measured 2026-12-23
-        // (review 29): a 150-byte file cut to 80 and 75 bytes read as 1 of 3 rows
-        // with finished=TRUE. The save now writes a temp file and replaces, and
-        // the reader refuses a file that does not end where it should.
-        private static void FileIsWrittenWholeOrNotAtAll()
-        {
-            TestKit.Suite("Ledger: the file is written whole or not at all");
-
-            string dir = Temp();
-            try
-            {
-                Ledger l = Three().WithJoined("Astramira", T0.AddMinutes(1));
-                TestKit.Ok(Ledger.Save(dir, l), "control: the ledger is written");
-                string path = Ledger.FileFor(dir);
-                TestKit.Eq(Ledger.Load(dir).Count, 3, "control: and read back whole");
-                TestKit.Ok(!File.Exists(path + ".tmp"), "no temp file is left beside it");
-
-                // A cut file either reads as no ledger at all or as the whole
-                // party - never as a smaller one. (Losing the last newline alone
-                // loses no data, and that one is allowed to load.)
-                byte[] whole = File.ReadAllBytes(path);
-                int refused = 0;
-                for (int cut = whole.Length - 1; cut > 0; cut -= 7)
-                {
-                    byte[] part = new byte[cut];
-                    Array.Copy(whole, part, cut);
-                    File.WriteAllBytes(path, part);
-                    Ledger back = Ledger.Load(dir);
-                    if (back == null) refused++;
-                    TestKit.Ok(back == null || back.Count == 3,
-                        "cut to " + cut + " of " + whole.Length
-                            + " bytes: no ledger or the whole party, never a smaller one");
-                }
-                TestKit.Ok(refused > 0, "and a cut file is what gets refused");
-
-                // A save that cannot replace the file leaves what is on disk
-                // alone - the old party, not a mangled one.
-                File.WriteAllBytes(path, whole);
-                using (FileStream hold = new FileStream(path, FileMode.Open,
-                           FileAccess.Read, FileShare.None))
-                {
-                    TestKit.Ok(!Ledger.Save(dir, Ledger.Begin("m9", T0)
-                            .WithInvite("Dornavel", 3, JoinWay.Hand, T0)),
-                        "a save it cannot complete says so");
-                }
-                Ledger kept = Ledger.Load(dir);
-                TestKit.Ok(kept != null, "and the ledger on disk still loads");
-                TestKit.Eq(kept.Count, 3, "with every row it had");
-                TestKit.Ok(!File.Exists(path + ".tmp"), "and no half-written file is left behind");
-            }
-            finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
-        }
-
         private static void FileHostile()
         {
             TestKit.Suite("Ledger: a file that makes no sense loses nothing else");
@@ -529,14 +353,9 @@ namespace PoeChatMacro
                 File.WriteAllText(Ledger.FileFor(dir), "this is not a ledger\r\n");
                 TestKit.Ok(Ledger.Load(dir) == null, "a foreign file reads as no ledger");
 
-                // A whole file - it ends where it says it does - whose head line
-                // is nonsense: the head is what is refused here, not the length.
                 File.WriteAllText(Ledger.FileFor(dir),
-                    "ledger\t2\tk7\tnot-a-number\t1\t0\r\nend\r\n");
+                    "ledger\t1\tk7\tnot-a-number\t1\t0\r\n");
                 TestKit.Ok(Ledger.Load(dir) == null, "a broken head line reads as no ledger");
-                File.WriteAllText(Ledger.FileFor(dir),
-                    "ledger\t1\tk7\t0\t1\t0\r\nend\r\n");
-                TestKit.Ok(Ledger.Load(dir) == null, "and so does a file of the previous version");
 
                 // One unreadable row must not cost the rest of the party.
                 Ledger l = Three();
@@ -551,7 +370,7 @@ namespace PoeChatMacro
 
                 // A stored price of 0 could never complete either, so the row
                 // is dropped like any other one that cannot be defended.
-                lines[2] = "row\tBerenkar\t0\t0\t0\t0\t0\t0\t0";
+                lines[2] = "row\tBerenkar\t0\t0\t0\t0\t0\t0";
                 File.WriteAllLines(Ledger.FileFor(dir), lines);
                 Ledger zero = Ledger.Load(dir);
                 TestKit.Ok(zero != null, "a 0-price row does not cost the file");

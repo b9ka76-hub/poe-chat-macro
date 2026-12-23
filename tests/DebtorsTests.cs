@@ -24,61 +24,7 @@ namespace PoeChatMacro
             PayLater();
             ClearAndForget();
             FileRoundTrip();
-            AReadThatFailedIsNotAnEmptyList();
             Privacy();
-        }
-
-        // This file is the ONLY copy of a debt - unlike the journal next door,
-        // which is append-only. A read that failed used to be indistinguishable
-        // from "no debts" (both an empty list), so a scan holding the file for a
-        // second, or his own editor open on it, and then any Add + Save, left
-        // the file holding the one new row with every real debt gone. Measured
-        // 2026-12-23 (review 29): Load -> 0 debts, then Add + Save -> 1 debt,
-        // the two real ones deleted.
-        private static void AReadThatFailedIsNotAnEmptyList()
-        {
-            TestKit.Suite("Debtors: a file that cannot be read is not 'no debts'");
-
-            string dir = Temp();
-            try
-            {
-                List<DebtorRow> xs = Three();
-                TestKit.Ok(Debtors.Save(dir, xs), "control: the list is written");
-                TestKit.Eq(Debtors.Load(dir).Count, 3, "control: and read back whole");
-
-                string path = Debtors.FileIn(dir);
-                using (FileStream hold = new FileStream(path, FileMode.Open,
-                           FileAccess.Read, FileShare.None))
-                {
-                    TestKit.Ok(Debtors.Load(dir) == null,
-                        "a read that failed answers null, never an empty list");
-                    TestKit.Ok(!Debtors.Save(dir, Debtors.Add(null, "Quillrest", Day, 4, 0)),
-                        "and a save it cannot complete says so");
-                }
-                TestKit.Eq(Debtors.Load(dir).Count, 3, "the three real debts are still on disk");
-                TestKit.Ok(!File.Exists(path + ".tmp"), "and no half-written file is left behind");
-
-                // The save is temp-then-replace, and the list it replaced stays
-                // beside it: an overwrite he did not mean can be undone by hand.
-                TestKit.Ok(Debtors.Save(dir, Debtors.Add(null, "Quillrest", Day, 4, 0)),
-                    "a later save goes through");
-                TestKit.Eq(Debtors.Load(dir).Count, 1, "and the file holds the new list");
-                TestKit.Ok(File.Exists(path + ".bak"), "with the list it replaced kept beside it");
-                TestKit.Eq(File.Exists(path + ".bak")
-                        ? Debtors.Parse(File.ReadAllLines(path + ".bak")).Count : -1, 3,
-                    "holding the three rows that were there before");
-
-                // Nothing to read is still an empty list, not a refusal: a first
-                // run has no file and owes nobody an error.
-                string empty = Temp();
-                try
-                {
-                    TestKit.Ok(Debtors.Load(empty) != null, "a folder with no file is not a failure");
-                    TestKit.Eq(Debtors.Load(empty).Count, 0, "it is an empty list");
-                }
-                finally { try { Directory.Delete(empty, true); } catch (Exception) { } }
-            }
-            finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
         }
 
         private static string Temp()
@@ -226,28 +172,6 @@ namespace PoeChatMacro
             TestKit.Eq(Debtors.Note(Three(), "Zapvolt"),
                 "кинул 2 раза, последний 25.12, долг 6 div",
                 "several rounds: how many, the last day, the whole debt");
-
-            // Russian counts the word: 2-4 «раза», 5 and up «раз». The count was
-            // pasted in front of a hard-coded «раза», so from the fifth debt on
-            // the line he reads while deciding whether to invite somebody said
-            // «кинул 5 раза» (review 46, 2026-12-23). PayPanelModel.Unattributed
-            // already does this job correctly two files away.
-            TestKit.Eq(Debtors.Note(Many("Quillrest", 5), "quillrest"),
-                "кинул 5 раз, последний 27.12, долг 20 div", "five debts: «5 раз»");
-            TestKit.Eq(Debtors.Note(Many("Quillrest", 3), "Quillrest"),
-                "кинул 3 раза, последний 25.12, долг 12 div", "three: «3 раза»");
-            TestKit.Eq(Debtors.Note(Many("Quillrest", 4), "Quillrest"),
-                "кинул 4 раза, последний 26.12, долг 16 div", "four: «4 раза»");
-            TestKit.Eq(Debtors.Note(Many("Quillrest", 11), "Quillrest"),
-                "кинул 11 раз, последний 02.01, долг 44 div", "eleven: «11 раз»");
-        }
-
-        // n dated debts of 4 div under one name, a day apart from Day.
-        private static List<DebtorRow> Many(string name, int n)
-        {
-            List<DebtorRow> xs = null;
-            for (int i = 0; i < n; i++) xs = Debtors.Add(xs, name, Day.AddDays(i), 4, 0);
-            return xs;
         }
 
         // ------------------------------------------------------------ paying later
