@@ -160,7 +160,12 @@ namespace PoeChatMacro
         private readonly bool[] _on;
 
         public static readonly StripChecks AllOff = new StripChecks(new bool[OverlayModel.StripOrder.Count]);
-        public static readonly StripChecks Default = AllOff.WithParty(true).WithRound(true);
+        // Handover is ON by default and costs nothing while it is Off: the item
+        // is given only once a handover is really going on (OverlayModel.HandoverItem),
+        // and he watches the game, not this window - a handover stuck on "жду
+        // бегуна" that says so nowhere is a round standing still in silence.
+        public static readonly StripChecks Default =
+            AllOff.WithParty(true).WithRound(true).WithHandover(true);
 
         private StripChecks(bool[] on)
         {
@@ -239,6 +244,16 @@ namespace PoeChatMacro
         public bool LastEventJoined;
         public bool HasLastEvent;
         public TimeSpan LastEventAgo;
+
+        // The handover (auto-handover design 7.1). A default StripFacts reads
+        // HandoverStep.Off, which is the table's "item hidden" - so a strip
+        // built by somebody who knows nothing of the handover claims nothing.
+        public HandoverStep HandoverStep;
+        public HandoverWhy HandoverWhy;
+        public string HandoverNotReady;         // "" unless NotReady
+        public bool HandoverWaitingForGame;     // the lines wait for the game window
+        public double HandoverSeconds;          // seconds in this step, for "жду бегуна 0:42"
+        public int HandoverNextRoundIn;         // seconds left on the countdown, <= 0 = none
     }
 
     internal static class OverlayModel
@@ -291,8 +306,11 @@ namespace PoeChatMacro
             if (c.Gateway) items.Add(GatewayItem(f.Gateway));
             if (c.Today) items.Add(TodayItem(f));
             if (c.LastEvent && f.HasLastEvent) items.Add(LastEventItem(f));
-            // Handover: its words are not agreed yet, so it is never given,
-            // whatever its checkbox says. Add it here once they are.
+            if (c.Handover)
+            {
+                StripItem handover = HandoverItem(f);
+                if (handover != null) items.Add(handover);
+            }
             return items;
         }
 
@@ -370,6 +388,111 @@ namespace PoeChatMacro
         {
             return Item(KeyLastEvent, Dim(f.LastEventJoined ? "зашёл" : "вышел"),
                         new Run(f.LastEventName, RunRole.Ink), Ledger(Ago(f.LastEventAgo)), Dim("назад"));
+        }
+
+        // ------------------------------------------------------ the handover
+
+        // The one item of the handover, section 7.1's table in the owner's words.
+        // null means "no item at all", which is the table's own first row: with
+        // the box clear, or no runner's character, there is nothing to say.
+        //
+        // The waiting steps carry their own m:ss, because "жду бегуна" with no
+        // number beside it is the state he cannot tell from a hung program -
+        // and the strip is the only thing he looks at while he is in the game.
+        public static StripItem HandoverItem(StripFacts f)
+        {
+            switch (f.HandoverStep)
+            {
+                case HandoverStep.Off:
+                    return null;
+                case HandoverStep.NotReady:
+                    return Item(KeyHandover, Dim("передача"),
+                                new Run(Missing(f.HandoverNotReady), RunRole.Await));
+                case HandoverStep.Watching:
+                    return Waiting(f, "ждёт полную пати", false);
+                case HandoverStep.Checking:
+                    return Waiting(f, "проверяет пати", false);
+                case HandoverStep.Committing:
+                    return Waiting(f, "держит круг", false);
+                case HandoverStep.Inviting:
+                    return Waiting(f, "зову бегуна", true);
+                case HandoverStep.RunnerComing:
+                    return Waiting(f, "жду бегуна", true);
+                case HandoverStep.Promoting:
+                    return Waiting(f, "передаю лидерку", true);
+                case HandoverStep.Leader:
+                    return Waiting(f, "жду подтверждения лидерки", true);
+                case HandoverStep.Announcing:
+                    return Waiting(f, "пишу в пати", true);
+                case HandoverStep.Leaving:
+                    return Waiting(f, "выхожу из пати", true);
+                case HandoverStep.Done:
+                    return Item(KeyHandover, new Run("передано", RunRole.Live));
+                case HandoverStep.NextRoundWaiting:
+                    if (f.HandoverNextRoundIn > 0)
+                        return Item(KeyHandover, Dim("следующий набор через"),
+                                    Ledger(Mmss(TimeSpan.FromSeconds(f.HandoverNextRoundIn))));
+                    return Item(KeyHandover, Dim("следующий набор сейчас"));
+                default:
+                    return Item(KeyHandover, new Run("не вышло: " + WhyWords(f.HandoverWhy), RunRole.Fault));
+            }
+        }
+
+        private static string Missing(string notReady)
+        {
+            string s = notReady == null ? "" : notReady.Trim();
+            return s.Length > 0 ? s : "не готова";
+        }
+
+        // A step that is waiting: its words, its clock, and - while the lines
+        // sit in the queue with the game behind another window - the one thing
+        // that explains why nothing moves.
+        private static StripItem Waiting(StripFacts f, string words, bool clock)
+        {
+            var runs = new List<Run>();
+            runs.Add(f.HandoverWaitingForGame ? new Run("жду окно игры", RunRole.Await) : Dim(words));
+            if (clock || f.HandoverWaitingForGame)
+                runs.Add(Ledger(Mmss(TimeSpan.FromSeconds(Math.Max(0.0, f.HandoverSeconds)))));
+            return new StripItem(KeyHandover, runs.ToArray());
+        }
+
+        // The closed list of section 7: every reason has its words, and a reason
+        // nobody wrote words for still reads as a failure rather than as English.
+        public static string WhyWords(HandoverWhy why)
+        {
+            switch (why)
+            {
+                case HandoverWhy.StoppedByOwner:
+                case HandoverWhy.StoppedByOwnerAfterClick:
+                case HandoverWhy.Panic:
+                case HandoverWhy.Closing: return "остановлено";
+                case HandoverWhy.RunStopped: return "круг остановлен";
+                case HandoverWhy.NoSeat: return "нет места в пати";
+                case HandoverWhy.PartyChanged: return "пати изменилась";
+                case HandoverWhy.InviteNotTyped: return "игра не впереди";
+                case HandoverWhy.RunnerOffline: return "бегун не в игре";
+                case HandoverWhy.NoSuchRunner: return "нет такого ника";
+                case HandoverWhy.RunnerBusy: return "бегун уже в пати";
+                case HandoverWhy.RunnerIgnoresYou: return "бегун тебя игнорит";
+                case HandoverWhy.CrossplayBlocked: return "кроссплей выключен";
+                case HandoverWhy.PartyFullForRunner: return "пати полная для бегуна";
+                case HandoverWhy.RunnerDidNotJoin: return "бегун не пришёл";
+                case HandoverWhy.NamesUnreadable:
+                case HandoverWhy.NoticesNotReadable: return "нет читалки";
+                case HandoverWhy.RunnerNotOnPanel: return "бегун не найден";
+                case HandoverWhy.MenuNotOpened:
+                case HandoverWhy.WrongMenu: return "меню не открылось";
+                case HandoverWhy.PromoteNotFound: return "нет кнопки лидерки";
+                case HandoverWhy.InputBusy: return "мышь и клавиатура заняты";
+                case HandoverWhy.RateLimited: return "игра не принимает строки";
+                case HandoverWhy.NotLeader: return "ты не лидер пати";
+                case HandoverWhy.NotInParty: return "ты не в пати";
+                case HandoverWhy.LeaderNotConfirmed: return "нет подтверждения лидерки";
+                case HandoverWhy.WrongLeader: return "лидер не бегун";
+                case HandoverWhy.NotAnnounced: return "строка в пати не ушла";
+                case HandoverWhy.DidNotLeave: return "не вышел из пати";
+                default: return "передача не подтвердилась";
+            }
         }
 
         private static StripItem Item(string key, params Run[] runs) { return new StripItem(key, runs); }
