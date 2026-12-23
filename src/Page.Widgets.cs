@@ -23,6 +23,7 @@
 // arithmetic as PinPartyRight in Page.SettingsMore.cs:320).
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
@@ -47,12 +48,63 @@ namespace PoeChatMacro
         internal int OverlayScale { get { return overlayScale; } }
 
         public const int GlassMin = 20, GlassMax = 100;     // below 20 % the feed cannot be read at all
+
+        // Kept as the OUTER bounds a profile's percent is clamped to (Settings.NormaliseInvite): a file
+        // written when this was a free 70-200 % box still loads, and is then snapped to the nearest step.
         public const int ScaleMin = 70, ScaleMax = 200;
+
+        // The three steps of amendment O7/O22 (D2): 8 / 9 / 10.5 pt on 16 / 18 / 21 px rows. The window
+        // scales ONE number - a percent of the feed's normal 9 pt - so the steps are stored as the percent
+        // that lands exactly on each point size: 8/9 = 89 %, 9/9 = 100 %, 10.5/9 = 117 %. The font is what
+        // O7 is about ("a step that clips is dropped, not squeezed"), so the font is what the percent is
+        // chosen for; the Large row comes out 21 px, not the amendment's 20, until the window takes a step
+        // instead of a percent (OverlayWindow.SetScale is another file - see `needs` in the report).
+        public const int ScaleSmall = 89, ScaleMedium = 100, ScaleLarge = 117;
+
+        internal static readonly string[] FeedSizeNames = { "Small", "Medium", "Large" };
+        private static readonly int[] FeedSizePercents = { ScaleSmall, ScaleMedium, ScaleLarge };
+        private static readonly float[] FeedSizePoints = { 8f, 9f, 10.5f };
+
+        /// <summary>The percent a step is drawn at; anything outside the three steps is Medium.</summary>
+        internal static int FeedSizePercent(int index)
+        {
+            return index < 0 || index >= FeedSizePercents.Length ? ScaleMedium : FeedSizePercents[index];
+        }
+
+        /// <summary>The step a saved percent belongs to: the nearest one, so a 150 % from the free-percent
+        /// box reads as Large instead of being thrown away. A 0 (never set) is Medium.</summary>
+        internal static int FeedSizeIndex(int percent)
+        {
+            if (percent <= 0) return 1;
+            int best = 1, bestGap = int.MaxValue;
+            for (int i = 0; i < FeedSizePercents.Length; i++)
+            {
+                int gap = Math.Abs(FeedSizePercents[i] - percent);
+                if (gap >= bestGap) continue;
+                bestGap = gap;
+                best = i;
+            }
+            return best;
+        }
+
+        /// <summary>The point size the feed is drawn at on a step (D2: 8 / 9 / 10.5).</summary>
+        internal static float FeedSizePt(int index)
+        {
+            return index < 0 || index >= FeedSizePoints.Length ? 9f : FeedSizePoints[index];
+        }
+
+        /// <summary>One feed row at a step, in pixels - the same arithmetic OverlayWindow.ScaledLineH does.</summary>
+        internal static int FeedSizeRow(int index)
+        {
+            int h = Kit.LineH * FeedSizePercent(index) / 100;
+            return h < 8 ? 8 : h;
+        }
 
         private ShadCheck chkOverlayWidgets;
         private ShadCheck chkFeedMine, chkFeedOut, chkFeedIn, chkFeedOthers;
         private ShadSelect selFeedChannel;
-        private ShadNumeric numGlass, numScale;
+        private ShadNumeric numGlass;
+        private ShadSegmented segFeedSize;
         private ShadInput inpCharName;
 
         private static readonly string[] FeedChannels = { "Trade", "Global" };
@@ -68,6 +120,91 @@ namespace PoeChatMacro
 
         private NavList widgetsNav;
         private Panel[] widgetPanels;
+
+        // ---------------------------------------------------------------- what he has taught the parser
+        //
+        // Ф4 point "отмена" and amendment O23. The layer itself is this form's: the overlay teaches a word,
+        // this page lists what was taught and takes any of it back in ONE click. An unwise word that cannot
+        // be removed is a classifier spoiled for good, so the row's button does the whole undo itself - no
+        // dialog, no second press.
+        internal const string TaughtEmptyNote = "Здесь появятся слова, которым ты научил разбор в оверлее.";
+        public const int TaughtRowsVisible = 4;                  // O23: "at least four rows are visible"
+
+        private TaughtEntry[] taughtLayer = new TaughtEntry[0];
+        private ShadCard taughtWell;
+        private Label lblTaughtEmpty;
+        private ShadScroll widgetsScroll;
+
+        /// <summary>The layer, by copy: what the classifier is to check before the model (Ф4).</summary>
+        internal TaughtEntry[] TaughtLayerNow { get { return (TaughtEntry[])taughtLayer.Clone(); } }
+
+        /// <summary>The layer as a profile stores it. CaptureSettings has one line to add for it - see the
+        /// report's `needs`; until it does, a taught word lives for the session only.</summary>
+        internal TaughtRecord[] TaughtSaved { get { return Taught.Save(taughtLayer); } }
+
+        /// <summary>Teach one word or pair. Returns what the layer did with it (already there / the other
+        /// side was taught before), which is what the overlay tells him.</summary>
+        internal TaughtAdd TeachWord(TaughtEntry entry)
+        {
+            TaughtAdd outcome;
+            taughtLayer = Taught.Add(taughtLayer, entry, out outcome);
+            if (outcome == TaughtAdd.Added)
+            {
+                J(Journal.App, "taught " + TaughtSideWord(entry.Side) + " (" + taughtLayer.Length + " in all)");
+                ShowTaught();
+                SaveQuietly();
+            }
+            return outcome;
+        }
+
+        /// <summary>Take one taught word back - the whole undo, in one call, for one click.</summary>
+        internal bool UntaughtWord(TaughtEntry entry)
+        {
+            int was = taughtLayer.Length;
+            taughtLayer = Taught.Remove(taughtLayer, entry);
+            if (taughtLayer.Length == was) return false;
+            J(Journal.App, "taught word taken back (" + taughtLayer.Length + " left)");
+            ShowTaught();
+            SaveQuietly();
+            return true;
+        }
+
+        /// <summary>His own word for a side, as the rows and the journal say it.</summary>
+        private static string TaughtSideWord(TaughtSide side)
+        {
+            if (side == TaughtSide.Buy) return "покупает";
+            if (side == TaughtSide.Junk) return "мусор";
+            if (side == TaughtSide.Thanks) return "спасибо";
+            return "продаёт мне";
+        }
+
+        // The pane, rebuilt from the layer: a row a word, its side beside it, and an Undo button that
+        // removes exactly that row. Rebuilt whole, because a list that keeps stale rows is the same bug
+        // as a check box nothing reads.
+        private void ShowTaught()
+        {
+            if (taughtWell == null) return;
+            var old = new List<Control>();
+            foreach (Control c in taughtWell.Controls) if (c != lblTaughtEmpty) old.Add(c);
+            foreach (Control c in old) { taughtWell.Controls.Remove(c); c.Dispose(); }
+
+            lblTaughtEmpty.Visible = taughtLayer.Length == 0;
+            int undoW = Kit.ButtonW("Undo", KitButton.Text);
+            int y = 0;
+            for (int i = 0; i < taughtLayer.Length; i++)
+            {
+                TaughtEntry e = taughtLayer[i];
+                Kit.Value(taughtWell, e.Words + "  -  " + TaughtSideWord(e.Side), Kit.Gap8, y,
+                          taughtWell.Width - undoW - 3 * Kit.Gap8);
+                ShadButton undo = Kit.Button(taughtWell, "Undo", KitButton.Text,
+                                             taughtWell.Width - undoW - Kit.Gap8, y, undoW);
+                TaughtEntry mine = e;                       // the row's own entry, not the loop's variable
+                undo.Click += delegate { UntaughtWord(mine); };
+                y += Kit.RowH;
+            }
+            taughtWell.Height = Math.Max(TaughtRowsVisible, taughtLayer.Length) * Kit.RowH;
+            if (widgetsScroll != null) widgetsScroll.AfterLayoutMeasured(Kit.PadY);
+        }
 
         // ---------------------------------------------------------------- the page
 
@@ -131,13 +268,14 @@ namespace PoeChatMacro
         // right edge stepped left of the bar's column if the bar is needed. All three sections fit their
         // 398 px today, so the bar stays hidden and nothing moves; a row added later cannot push a control
         // out of reach.
-        private static void SealWidgetSection(Panel s, Control[] pinned)
+        private static ShadScroll SealWidgetSection(Panel s, Control[] pinned)
         {
             ShadScroll bar = Ui.Scroll(s);
             bar.AfterLayoutMeasured(Kit.PadY);
             int edge = ShadScroll.Needed(bar.ContentHeight, bar.ViewHeight) ? bar.Left - Kit.Gap4 : Kit.SectionW;
-            if (pinned == null) return;
+            if (pinned == null) return bar;
             foreach (Control c in pinned) c.Left = edge - c.Width;
+            return bar;
         }
 
         // ------------------------------------------------------------------ Оверлей
@@ -233,8 +371,30 @@ namespace PoeChatMacro
                 "Глобал - пожарный шланг: порядка пятнадцати строк в минуту. "
                 + "Трейд спокойнее. Галочка выше включает эти чужие строки, "
                 + "этот выбор говорит, из какого они канала.", 440);
+            y += Kit.FormPitch + Kit.Gap8;
 
-            SealWidgetSection(s, new Control[] { selFeedChannel });
+            // ---- what the overlay has been taught, and the click that takes it back (O23). It lives with
+            // the feed and not with the window: a taught word changes how a LINE is classified, which is
+            // what this section is about.
+            Kit.Head(s, "Learned", x, y);
+            y += Kit.HeadH + Kit.Gap4;
+
+            taughtWell = new ShadCard
+            {
+                Location = new Point(x, y),
+                Size = new Size(Kit.SectionW, TaughtRowsVisible * Kit.RowH),
+                DrawBorder = true
+            };
+            s.Controls.Add(taughtWell);
+            lblTaughtEmpty = Kit.Note(taughtWell, TaughtEmptyNote, Kit.Gap8, 0,
+                                      taughtWell.Width - 2 * Kit.Gap8, Kit.RowH);
+            lblTaughtEmpty.ForeColor = Theme.P.Faint;
+            y = Kit.Bottom(taughtWell) + Kit.Gap4;
+            ShowTaught();
+
+            // The bar belongs to the SECTION, never to the page (docs/REDESIGN.md section 5). ShowTaught
+            // re-measures it, because a row added to the well is what makes the section outgrow its 398 px.
+            widgetsScroll = SealWidgetSection(s, new Control[] { selFeedChannel });
         }
 
         // ------------------------------------------------------------------ Окно
@@ -255,10 +415,26 @@ namespace PoeChatMacro
             numGlass.ValueChanged += delegate { overlayGlass = numGlass.Value; PushGlassAndScale(); };
             y += Kit.FormPitch;
 
-            Kit.Caption(s, "Feed text size (%)", x, y);
-            numScale = Kit.Numeric(s, fieldX, y, Kit.FieldW, ScaleMin, ScaleMax, 10);
-            numScale.Value = overlayScale;
-            numScale.ValueChanged += delegate { overlayScale = numScale.Value; PushGlassAndScale(); };
+            // Three steps, not a free percent (O7): on an "awkward" percent the Cyrillic descenders of
+            // «у р ц щ» are cut, and he finds that with his eyes. WidgetsPageTests measures the face's own
+            // ink box against each step's row - and against a row one pixel shorter, which must not fit.
+            Control sizeCaption = Kit.Caption(s, "Feed text size", x, y);
+            y = Kit.Bottom(sizeCaption) + Kit.Gap4;
+            // On its own row, not against the right edge: three captions in a track are wider than a field,
+            // and with its help bubble beside it the row would end under the scrollbar's column.
+            segFeedSize = Kit.Segmented(s, FeedSizeNames, x, y);
+            segFeedSize.SelectedIndex = FeedSizeIndex(overlayScale);
+            segFeedSize.SelectedChanged += delegate
+            {
+                int pick = FeedSizePercent(segFeedSize.SelectedIndex);
+                if (pick == overlayScale) return;
+                overlayScale = pick;
+                PushGlassAndScale();
+            };
+            Kit.Help(s, segFeedSize,
+                "Три шага, как в брифе: Small 8 pt, Medium 9 pt, Large 10.5 pt. "
+                + "Свободного процента больше нет - на \"неудобном\" проценте "
+                + "хвосты у, р, ц, щ режутся.", 420);
             y += Kit.FormPitch;
 
             // The bubble on the caption, for the reason given in BuildWidgetsFeed.
@@ -279,7 +455,7 @@ namespace PoeChatMacro
                 "Возвращает окно на чат игры: x 160-701, y 560-829 - чат при "
                 + "минимальной высоте и мелком шрифте.", 420);
 
-            SealWidgetSection(s, new Control[] { numGlass, numScale, inpCharName });
+            SealWidgetSection(s, new Control[] { numGlass, inpCharName });
         }
 
         // The profile into the form's fields. The four flags are stored INVERTED (Settings.FeedHide*), so a
@@ -292,7 +468,22 @@ namespace PoeChatMacro
             feedFilter = new FeedFilter(!cfg.FeedHideMine, !cfg.FeedHideWhispersOut,
                                         !cfg.FeedHideWhispersIn, !cfg.FeedHideOthers, others);
             overlayGlass = Settings.Clamp(cfg.OverlayGlass, GlassMin, GlassMax, 100);
-            overlayScale = Settings.Clamp(cfg.OverlayScale, ScaleMin, ScaleMax, 100);
+            // Clamped to the outer bounds a free-percent profile could hold, then snapped onto a step.
+            overlayScale = FeedSizePercent(FeedSizeIndex(Settings.Clamp(cfg.OverlayScale, ScaleMin, ScaleMax, 100)));
+            taughtLayer = Taught.Load(TaughtRecordsOf(cfg));
+        }
+
+        // The taught layer out of a profile. Read by name, because the field it lives in belongs to another
+        // agent's file this sprint (`Settings.Taught`, see the report's `needs`): with the field in, a load
+        // brings his words back; without it, the layer starts empty and nothing throws.
+        private static TaughtRecord[] TaughtRecordsOf(Settings cfg)
+        {
+            if (cfg == null) return new TaughtRecord[0];
+            FieldInfo fi = typeof(Settings).GetField("Taught",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (fi == null || fi.FieldType != typeof(TaughtRecord[])) return new TaughtRecord[0];
+            TaughtRecord[] rs = fi.GetValue(cfg) as TaughtRecord[];
+            return rs ?? new TaughtRecord[0];
         }
 
         private ShadCheck FilterCheck(Panel page, string caption, int x, ref int y, bool on)
@@ -333,7 +524,8 @@ namespace PoeChatMacro
                 chkOverlayWidgets.Checked = overlayOn;
             ShowFilter();
             if (numGlass != null && numGlass.Value != overlayGlass) numGlass.Value = overlayGlass;
-            if (numScale != null && numScale.Value != overlayScale) numScale.Value = overlayScale;
+            if (segFeedSize != null) segFeedSize.SelectedIndex = FeedSizeIndex(overlayScale);
+            ShowTaught();
             if (inpCharName != null && inpCharName.Text != (characterName ?? ""))
                 inpCharName.Text = characterName ?? "";
         }

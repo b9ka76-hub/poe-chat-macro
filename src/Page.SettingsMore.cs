@@ -56,6 +56,32 @@ namespace PoeChatMacro
         // Where that sentence is written. Empty until the box is ticked over a bigger number.
         private Label lblHandoverSlots;
 
+        // The first missing row of 7.1, written where he presses: "" when nothing is missing, so an empty
+        // line is "ready" and not "no idea".
+        private Label lblHandoverMissing;
+        internal const string HandoverMissingPrefix = "Не хватает: ";
+
+        /// <summary>Re-read what the automatic handover still lacks and write it under the rows. Called by
+        /// every control of the handover and by a profile load; no grab, no thread, no side effect.</summary>
+        internal void ShowHandoverMissing()
+        {
+            if (lblHandoverMissing == null) return;
+            string missing = "";
+            if (autoHandover)
+            {
+                missing = HandoverReady(HandoverSettingsNow());
+                if (missing.Length == 0)
+                {
+                    // Armed and watching: the run's own reason (the round is not started, the party has to
+                    // gather again) is the one he needs then.
+                    HandoverView v = HandoverNow();
+                    if (v != null && v.Step == HandoverStep.NotReady) missing = v.NotReady ?? "";
+                }
+            }
+            string text = missing.Length == 0 ? "" : HandoverMissingPrefix + missing;
+            if (lblHandoverMissing.Text != text) lblHandoverMissing.Text = text;
+        }
+
         private static int NoteLineH(Font f)
         {
             return TextRenderer.MeasureText("Ag", f, new Size(int.MaxValue, int.MaxValue), NoteFlags).Height;
@@ -307,6 +333,22 @@ namespace PoeChatMacro
                     + ": the automatic handover was ticked");
                 ArmHandover("slots lowered to " + HandoverMaxSlots, false);
             };
+
+            // "Чего не хватает - написано под кнопками и в строке пати в оверлее" (the box's own bubble,
+            // src\MainForm.Handover.cs). It was written in the decision feed alone: he ticked the box,
+            // nothing happened, and the reason was nowhere he was looking. This is the "под кнопками" half -
+            // the same first missing row HandoverReady names, under the handover's own rows, refreshed by
+            // every control that can change the answer. (The party strip's half is Shell.cs' ReadRail, which
+            // has no NotReady branch at all - one line of `needs` in the report.)
+            lblHandoverMissing = Kit.Note(s, "", 0, y, slotsNoteW, Kit.RowH);
+            y = Kit.Bottom(lblHandoverMissing) + Kit.Gap4;
+            chkAutoHandover.CheckedChanged += delegate { ShowHandoverMissing(); };
+            if (inpRunnerChar != null) inpRunnerChar.Inner.TextChanged += delegate { ShowHandoverMissing(); };
+            if (inpRunner != null) inpRunner.Inner.TextChanged += delegate { ShowHandoverMissing(); };
+            if (chkPromote != null) chkPromote.CheckedChanged += delegate { ShowHandoverMissing(); };
+            if (numSlots != null) numSlots.ValueChanged += delegate { ShowHandoverMissing(); };
+            SettingsLoaded += delegate { ShowHandoverMissing(); };
+            ShowHandoverMissing();
 
 
             // The bar measures the rows above; FitScreenNote sizes the note and tells the bar what that did.

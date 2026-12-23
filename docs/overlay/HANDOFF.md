@@ -207,6 +207,33 @@ contract `docs/REDESIGN.md` there):
 - Not yet verified live anywhere in this project: clicks, wheel and dragging in a non-activating window.
   First live check of Ф2: click `[+]` with the game in front → the journal shows the game still in front.
 
+### 7.1 The live acceptance of §6 pp. 5–7, written out (2026-12-23)
+
+Still UNVERIFIED — nothing below has been run. No agent may run it: it needs his game in front, his mouse
+and his eyes. It is written out so that the whole thing is ten minutes of his time and not an afternoon of
+ours, and so that a failure says which layer failed instead of "the overlay does not work".
+
+Before anything: a test instance, never the released one — build it from the branch, give it **other
+Start/Stop keys** (F10/F11, so the live run's F8/F9 stay his), leave Telegram off, leave the auto-invite
+off, and open it in his **borderless-windowed** game (exclusive full screen cannot be drawn over, §7). He
+runs each step in the hideout, with nobody in the party.
+
+| # | §6 | What he does | The pass, observable | If it fails |
+|---|---|---|---|---|
+| 5 | p. 5 | With the game in front, click `[+]` on a whisper row | The row's own text changes to the invite's and the journal line for the click is followed by `still the game` — the game is NOT minimised and the next spam line still goes out | The non-activating window takes the focus: the whole remote is dead (`WS_EX_NOACTIVATE` / `MA_NOACTIVATE`, `src/OverlayHost.cs`), and nothing else in Ф3 is worth building until it is fixed |
+| 6 | p. 6 | Click `[↩]`, type one word, press Enter | The field takes the keyboard, the line is printed in the game's chat AFTER the game comes back to the front, and the journal shows the hold and the release paired | Keyboard reached the game instead of the field (the field is the one thing that may take focus, G4), or printing started before the game was in front |
+| 7 | p. 7 | While the overlay sits over the chat, press Calibrate (a party read) | Two things at once: the overlay blinks out of the grab and back (the shield, `src/OverlayShield.cs`), and the read still finds the party rows it found with the overlay closed | The window is in its own picture: the count goes wrong exactly while the overlay is open — the shield's wait or the capture exclusion is not working |
+
+The positive control for step 7, which is what makes it a measurement and not a look: run the SAME
+calibration twice, once with the overlay closed and once with it open over the chat, and compare the two
+readings. Equal readings with the overlay open prove the shield; a difference names it. Without the closed
+reading beside it, "the count looks right" proves nothing.
+
+What an agent may do instead, and what it cannot: the window's own refusals, its placement ban and the
+shield's bookkeeping are pinned offline (`OverlayHostTests`, `OverlayWindowTests`, `SeamTests`). Whether a
+click, a wheel notch or a drag really lands in a non-activating window over HIS game cannot be learnt from
+this machine without his session — that is the one thing on this list that is his to press.
+
 ## 8. The party strip, complete
 
 A second overlay window above the party list. The owner's minimum: how many are in the party and how long
@@ -241,6 +268,28 @@ and the mono face stands a quarter taller there. `OverlayChatWindow.FaceOf` now 
 advance as before, so no item wraps that did not wrap before and the colour law is untouched
 («вопросы 1» stays `Await`, «Работает» stays `Live`). Pinned by OverlayHostTests "the party strip is one
 optical size", which carries its own control and fails on the old pairing by 2 px.
+
+## 8.1 The Widgets page, as it stands after 2026-12-23
+
+- **The feed size is three steps, not a percent** (O7/O22, D2). `Small` / `Medium` / `Large` =
+  8 / 9 / 10.5 pt, stored as the percent that lands on each point size (89 / 100 / 117) because the window
+  scales one number. A profile written against the old free 70–200 % box snaps onto the nearest step, so no
+  saved value is thrown away. **The Large ROW comes out 21 px, not the amendment's 20**: one percent drives
+  the face and the row together, and the face is what O7 is about. The 20 px row needs
+  `OverlayWindow.SetScale` to take a STEP instead of a percent — that file is another agent's this sprint.
+  The clipping the amendment forbids is measured, not eyeballed: `WidgetsPageTests` measures the face's own
+  ascender + descender box at each step against that step's row, with the same ink against a one-pixel
+  shorter row as the control.
+- **`Learned`** (O23) is on the page: a `Well` pane of four visible rows, each the taught word, its side in
+  his words, and an `Undo` text button that removes exactly that row in ONE click. Its empty state is the
+  amendment's sentence. The layer lives on the form (`TaughtLayerNow`, `TeachWord`, `UntaughtWord`) and is
+  what Ф4 is to check before the model.
+- **The page has a scrollbar.** It grew past its 398 px when the filters landed: everything under them —
+  the channel, the window's own settings, the name, `Reset position` — was drawn where no bar could reach
+  it. One `Ui.Scroll(page)`, the same bar every long section uses.
+- Still open here: a taught word survives a profile load but NOT a save — `Settings` has no `Taught` field
+  and `CaptureSettings` no line for it (both outside the Widgets agent's files; the exact lines are in that
+  agent's `needs`). Until they land a taught word lives for the session.
 
 ## 9. Open questions
 

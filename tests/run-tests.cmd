@@ -92,6 +92,7 @@ rem Each new suite goes on a LINE OF ITS OWN in the response file, not appended
 rem to the one above: three worktrees add suites to this script at the same time.
 >>"%RSP2%" echo "tests\TradeItemTests.cs"
 >>"%RSP2%" echo "tests\HaggleWiringTests.cs"
+>>"%RSP2%" echo "tests\WidgetsPageTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul
