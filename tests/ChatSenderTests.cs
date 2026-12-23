@@ -13,7 +13,7 @@ namespace PoeChatMacro
     // fake's, no clipboard, no screen, no window. Every name is invented
     // (Runner1, Buyer2...), never a player name.
     //
-    // The tests are numbered as 10.1 numbers them; the fix-round tests 24-35 each
+    // The tests are numbered as 10.1 numbers them; the fix-round tests 24-37 each
     // name the verifier's finding they pin.
     internal static class ChatSenderTests
     {
@@ -58,6 +58,8 @@ namespace PoeChatMacro
             PanicIsOneSection();
             ThePrimitivesKeepTheirPromises();
             TheAutomaticNextRoundIsAnOwnerStartThatCannotUndoAPanic();
+            APendingStopWakesTheWaitOnceAndThenTheLoopWaitsAgain();
+            AStartIsNeverSwallowedByTheExit();
         }
 
         // ================================================================ the host
@@ -83,6 +85,8 @@ namespace PoeChatMacro
             public ManualResetEvent TypeHolds;    // Type waits on it before returning
             public string ThrowOn;                // Type throws for this text
             public Action InFrontHook;            // runs inside InFront: between the focus read and the commit
+            public Action SleepHook;              // runs inside the FIRST Sleep of a wait, once
+            public Action AliveOffHook;           // runs inside AliveChanged(false), once: the exit's own window
 
             public readonly List<string> Calls = new List<string>();
             public readonly List<string> Lines = new List<string>();      // text|fromJob
@@ -91,6 +95,7 @@ namespace PoeChatMacro
             public readonly List<string> Journals = new List<string>();
             public readonly List<string> Spans = new List<string>();      // typing spans, for the overlap detector
             public int Wakes, Idles, Pools, AliveOn, AliveOff, StopPendings, Borrows, GiveBacks, Threads;
+            public int Sleeps;                    // how often the sender really waited (tests 36-37)
             public readonly List<Thread> Started = new List<Thread>();
 
             private long tick;
@@ -102,6 +107,9 @@ namespace PoeChatMacro
 
             public void Sleep(int ms)
             {
+                lock (sync) Sleeps++;
+                Action k = SleepHook;
+                if (k != null) { SleepHook = null; k(); }
                 if (RealTime) { Thread.Sleep(ms); return; }
                 lock (sync) Clock = Clock.AddMilliseconds(ms);
             }
@@ -160,7 +168,13 @@ namespace PoeChatMacro
             public void PostWake() { lock (sync) { Wakes++; Calls.Add("PostWake"); } }
             public void PostIdleAfterHold() { lock (sync) { Idles++; Calls.Add("Idle"); } }
             public void AdvancePool() { lock (sync) { Pools++; Calls.Add("AdvancePool"); } }
-            public void AliveChanged(bool alive) { lock (sync) { if (alive) AliveOn++; else AliveOff++; } }
+            public void AliveChanged(bool alive)
+            {
+                lock (sync) { if (alive) AliveOn++; else AliveOff++; }
+                if (alive) return;
+                Action k = AliveOffHook;
+                if (k != null) { AliveOffHook = null; k(); }
+            }
             public void StopPendingChanged() { lock (sync) StopPendings++; }
 
             public bool StartThread(ThreadStart body)
@@ -1579,6 +1593,108 @@ namespace PoeChatMacro
             s5.StartCycle(C0(), true);
             s5.RunOnePass();
             TestKit.Eq(string.Join(",", h5.StepList), "0/1/0", "while the next round really opens at step 0");
+        }
+
+        // ================================================================ 36 (finding 1)
+
+        // The pass loop must WAIT. A pending stop is an EDGE for a wait, never a
+        // level: it ends the wait that is running when it arrives, and the pass that
+        // follows waits again. A Cycle that cannot consume the flag in its next pass
+        // - the game is away, so the engine line it picks is refused at the gate -
+        // otherwise runs flat out with no sleep at all.
+        //
+        // The measurement is host.Sleep, the only thing a wait does, counted over a
+        // fixed number of passes, and the same run without the pending stop is its
+        // control.
+        private static void APendingStopWakesTheWaitOnceAndThenTheLoopWaitsAgain()
+        {
+            TestKit.Suite("ChatSender 36 (finding 1): a pending stop wakes the wait once, it does not spin the pass loop");
+
+            string stopped = SpinRun(true), control = SpinRun(false);
+            TestKit.Ok(control != "0 sleeps, the clock moved 0 ms",
+                "control: with no stop pending the loop really waits   [" + control + "]");
+            TestKit.Eq(stopped, control,
+                "with an engine stop standing it waits exactly as much   [" + stopped + "]");
+
+            // A stop that ARRIVES under a wait still ends it at once: the fix must
+            // not have muted the wake. The hook fires inside the first slice.
+            Host h2; ChatSender s2 = New(out h2);
+            h2.Loose = false; h2.Strict = false;
+            s2.StartCycle(C0());
+            h2.SleepHook = delegate() { s2.EngineStop("Party full."); };
+            s2.RunOnePass();
+            TestKit.Eq(h2.Sleeps, 1, "a stop that arrives under the wait ends it after that one slice");
+
+            Host h2c; ChatSender s2c = New(out h2c);
+            h2c.Loose = false; h2c.Strict = false;
+            s2c.StartCycle(C0());
+            s2c.RunOnePass();
+            TestKit.Eq(h2c.Sleeps, ChatSender.NotInFrontRetryMs / ChatSender.SliceMs,
+                "control: the same wait with no stop under it runs its whole length");
+
+            // And one that lands between the pass's decision and the wait's own
+            // latch: wakeStamp was bumped BEFORE the wait read it, so only the flag's
+            // own edge can end this one. InFront is that window.
+            Host h3; ChatSender s3 = New(out h3);
+            h3.Loose = false; h3.Strict = false;
+            s3.StartCycle(C0());
+            h3.InFrontHook = delegate() { s3.EngineStop("Party full."); };
+            s3.RunOnePass();
+            TestKit.Eq(h3.Sleeps, 0, "a stop that lands before the wait begins is seen by it, not slept through");
+            TestKit.Ok(s3.StopPending, "and it is still pending for the pass that follows");
+        }
+
+        // A Cycle with an engine line queued and the game not in front, run for a
+        // fixed number of passes. Returns what the sender actually did about waiting.
+        private static string SpinRun(bool stop)
+        {
+            Host h = new Host();
+            h.Cfg = Steps(1);
+            h.Loose = false; h.Strict = false;              // the game is not in front
+            ChatSender s = new ChatSender(h);
+            s.StartCycle(C0());
+            s.Post("/invite Buyer2", LineSource.Engine, null);
+            if (stop) s.EngineStop("Party full.");
+            Pump(s, 12);
+            return h.Sleeps + " sleeps, the clock moved "
+                 + (int)(h.Clock - T0).TotalMilliseconds + " ms";
+        }
+
+        // ================================================================ 37 (finding 2)
+
+        // e2e 5c as an invariant of this core (5.6): a Start pressed while the old
+        // sender is leaving is never swallowed. The exit writes alive = false in the
+        // SAME senderLock section that decided to leave, so a Start either lands
+        // before it - and the live sender adopts it at its next pass - or after it,
+        // and launches a sender of its own. AliveChanged(false) is that section's
+        // near side seen from outside: the pass has decided, holds no lock, and has
+        // not returned. Split the write out of the section and a Start landing here
+        // reads a sender that is still alive, declines to launch, and is lost.
+        private static void AStartIsNeverSwallowedByTheExit()
+        {
+            TestKit.Suite("ChatSender 37 (finding 2): a Start that lands as the sender leaves is never swallowed");
+
+            Host h; ChatSender s = New(out h);
+            s.FakeAlive(SenderJob.Hold);                    // a sender exists, nothing to do
+            int threads = h.Threads;
+            h.AliveOffHook = delegate() { s.StartCycle(C0()); };
+            TestKit.Eq(s.RunOnePass(), SenderPass.Exited, "the old sender's pass leaves");
+            TestKit.Ok(s.Now().Alive, "the Start that landed as it left launched a sender - it was not swallowed");
+            TestKit.Eq(h.Threads - threads, 1, "exactly one, and the Start itself started it");
+            TestKit.Ok(s.Spamming, "the Cycle it asked for is the desire");
+            s.RunOnePass();
+            TestKit.Eq(string.Join(",", h.StepList), "0/1/0", "and the round it opened types its step 0");
+
+            // Control: the same leaving pass with no Start in that window leaves
+            // nothing alive and starts no thread - the three readings above are not
+            // things a pass does anyway.
+            Host h2; ChatSender s2 = New(out h2);
+            s2.FakeAlive(SenderJob.Hold);
+            int threads2 = h2.Threads;
+            TestKit.Eq(s2.RunOnePass(), SenderPass.Exited, "control: the same pass without the Start leaves too");
+            TestKit.Ok(!s2.Now().Alive, "control: and nothing is alive after it");
+            TestKit.Eq(h2.Threads - threads2, 0, "control: no thread was started");
+            TestKit.Eq(string.Join(",", h2.StepList), "", "control: and nothing was typed");
         }
     }
 }

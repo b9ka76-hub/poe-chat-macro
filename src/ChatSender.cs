@@ -233,6 +233,7 @@ namespace PoeChatMacro
             public string MacroText;
             public int MacroDelayMs;
             public int Seq;
+            public bool StopSeen;                 // stopPending as this pass left it
             public bool JobLine;                  // a step or a macro line
             public bool Advance;                  // the pass's own step: move the cursor after it
             public bool ForceJob;                 // DrainAll: today's DrainInbox path
@@ -864,34 +865,46 @@ namespace PoeChatMacro
             Plan p = new Plan();
             lock (senderLock)
             {
-                // 1. adopt, at the TOP of a pass
-                if (adoptedSeq != desireSeq)
-                {
-                    job = desireKind == SenderJob.None ? SenderJob.Hold : desireKind;
-                    if ((desireKind == SenderJob.Cycle || desireKind == SenderJob.Lap) && desireHasCursor)
-                        cursor = desireCursor;
-                    if (desireKind == SenderJob.Macro) { macro = desireMacro; macroIndex = 0; }
-                    if (desireKind == SenderJob.Lap) lapWrapped = false;
-                    engineWindow = false;
-                    nextAt = now;
-                    adoptedSeq = desireSeq;
-                }
-
-                // 2. prune the whole list, not only its head
-                lock (lineLock) PruneLocked(now);
-
-                // 3. suspended or closing: give the clipboard back at once, then leave
-                if (suspended || closing)
-                {
-                    if (borrowed) { p.What = PlanAct.GiveBack; return p; }
-                    return Settle(p, cfg, now);
-                }
-
-                // 4. by job
-                if (job == SenderJob.Cycle || job == SenderJob.Lap) return Spam(p, cfg, now);
-                if (job == SenderJob.Macro) return MacroPass(p, cfg, now);
-                return Holding(p, cfg, now);
+                Plan r = Route(p, cfg, now);
+                // The pending stop AS THIS PASS LEAVES IT. A wait ends early on the
+                // flag CHANGING under it, never on its mere level: one EngineStop
+                // wakes the loop exactly once, and the pass that follows - which in
+                // a Macro or a Hold cannot consume the flag - waits again instead of
+                // spinning with no sleep at all (5.5).
+                r.StopSeen = stopPending;
+                return r;
             }
+        }
+
+        private Plan Route(Plan p, SenderConfig cfg, DateTime now)      // under senderLock
+        {
+            // 1. adopt, at the TOP of a pass
+            if (adoptedSeq != desireSeq)
+            {
+                job = desireKind == SenderJob.None ? SenderJob.Hold : desireKind;
+                if ((desireKind == SenderJob.Cycle || desireKind == SenderJob.Lap) && desireHasCursor)
+                    cursor = desireCursor;
+                if (desireKind == SenderJob.Macro) { macro = desireMacro; macroIndex = 0; }
+                if (desireKind == SenderJob.Lap) lapWrapped = false;
+                engineWindow = false;
+                nextAt = now;
+                adoptedSeq = desireSeq;
+            }
+
+            // 2. prune the whole list, not only its head
+            lock (lineLock) PruneLocked(now);
+
+            // 3. suspended or closing: give the clipboard back at once, then leave
+            if (suspended || closing)
+            {
+                if (borrowed) { p.What = PlanAct.GiveBack; return p; }
+                return Settle(p, cfg, now);
+            }
+
+            // 4. by job
+            if (job == SenderJob.Cycle || job == SenderJob.Lap) return Spam(p, cfg, now);
+            if (job == SenderJob.Macro) return MacroPass(p, cfg, now);
+            return Holding(p, cfg, now);
         }
 
         private Plan Spam(Plan p, SenderConfig cfg, DateTime now)      // under senderLock
@@ -1034,12 +1047,12 @@ namespace PoeChatMacro
                     GiveBackUnderGate();
                     return SenderPass.GaveBack;
                 case PlanAct.Wait:
-                    WaitUntil(p.Until, p.Seq);
+                    WaitUntil(p.Until, p.Seq, p.StopSeen);
                     return p.Ended ? SenderPass.JobEnded : SenderPass.Waited;
                 default:
                     NotNow why = RunGate(p, cfg);
                     if (why == NotNow.NoGame || why == NotNow.Held)
-                        WaitUntil(host.Now.AddMilliseconds(NotInFrontRetryMs), p.Seq);
+                        WaitUntil(host.Now.AddMilliseconds(NotInFrontRetryMs), p.Seq, p.StopSeen);
                     if (why == NotNow.None) return SenderPass.Typed;
                     return p.Ended ? SenderPass.JobEnded : SenderPass.NotNow;
             }
@@ -1061,7 +1074,13 @@ namespace PoeChatMacro
         // WAIT in slices, ending early on anything the pass should re-decide for: a
         // desire change, suspended, closing, the panic key, a new Handover/Direct
         // post, a pending stop, a ReleaseTyping.
-        private void WaitUntil(DateTime until, int seq0)
+        //
+        // stop0 is the flag as the pass left it (Plan.StopSeen), so the pending stop
+        // is an EDGE here and not a level: a stop that ARRIVES under the wait ends it
+        // at once, and one that was already standing - which a Macro or a Hold pass
+        // cannot consume - lets the wait run, instead of returning with no sleep and
+        // turning the pass loop into a spin (verifier's finding 1).
+        private void WaitUntil(DateTime until, int seq0, bool stop0)
         {
             lock (senderLock) waitStamp = wakeStamp;
             while (true)
@@ -1071,7 +1090,8 @@ namespace PoeChatMacro
                 if (host.PanicDown()) { PanicCore("sender, in a wait"); return; }
                 lock (senderLock)
                 {
-                    if (desireSeq != seq0 || suspended || closing || stopPending) return;
+                    if (desireSeq != seq0 || suspended || closing) return;
+                    if (stopPending && !stop0) return;
                     if (wakeStamp != waitStamp) return;
                 }
                 double left = (until - now).TotalMilliseconds;
