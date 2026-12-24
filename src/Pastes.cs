@@ -64,9 +64,11 @@ namespace PoeChatMacro
         /// a constant behind his back - the box overrides it and his own "" is "never fire". English
         /// first (the client the lines were datamined from), then the Russian ones.
         ///
-        /// The Russian six are NOT verbatim: they came back as a retelling of the page, not as the
-        /// client's own strings, so they are fragments of a paraphrase and are the first thing to
-        /// replace from a real Russian Client.txt. The English six are verbatim, "forseen" included.
+        /// BOTH sixes are verbatim (2026-12-24): the owner supplied poe2db's own table in English
+        /// and then in Russian, and all six Russian fragments turned out to match the client's real
+        /// strings word for word - they were written from a retelling and the retelling was right.
+        /// The English six keep GGG's own typo, "forseen". The owner's own client is ENGLISH; the
+        /// Russian six are carried for whoever plays on a Russian one.
         ///
         /// Every one of them is unique to `ZarokhBoss_Death` - none is in `ZarokhHourglassHideout`
         /// or in `ZarokhBoss_Knockdown` (see the header).</summary>

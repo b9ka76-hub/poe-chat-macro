@@ -643,7 +643,33 @@ namespace PoeChatMacro
             "The hour grows late.",
             "Eternity awaits you.",
             "Time distorts.",
-            "Your fate binds you."
+            "Your fate binds you.",
+            // The Russian hideout has its own eight, and they are not translations of the four
+            // above - a list cut safely in English is not thereby safe in Russian.
+            "Мне ведомо, что было и что будет.",
+            "Оковы судьбы не сорвать, но ты можешь попытаться.",
+            "Хочешь повернуть вспять реку времени? Такое тебе не по силам.",
+            "Час уже поздний.",
+            "Ты связан судьбой.",
+            "Время искажается.",
+            "Время течёт во всех направлениях.",
+            "Вечность ждёт тебя."
+        };
+
+        // The worst of the near-misses: `ZarokhBoss_TimeTrialFail` and `_TimeTrialRunningOut`. The
+        // boss is ALIVE and the owner has just FAILED the trial - the one moment when "можно
+        // заходить" would be a lie to a paying party. Two of these talk about sand and about time
+        // running out, which is exactly what the death fragments talk about.
+        private static readonly string[] TrialLines =
+        {
+            "Time... has run out.",
+            "As was foretold.",
+            "The sand runs low...",
+            "Your time is almost up...",
+            "Время вышло.",
+            "Как и было предречено.",
+            "Песок заканчивается...",
+            "Время почти вышло..."
         };
 
         // And the knockdown group, which opens on the same "Ugh" as the first death line: the boss is
@@ -651,7 +677,9 @@ namespace PoeChatMacro
         private static readonly string[] KnockdownLines =
         {
             "Ugh... a temporary setback!",
-            "Ugh!"
+            "Ugh!",
+            "Ха... Временные трудности!",
+            "Это... ничего не изменит..."
         };
 
         private static void TheShippedFragmentsFireOnEveryDeathLine()
@@ -683,6 +711,9 @@ namespace PoeChatMacro
             for (int i = 0; i < KnockdownLines.Length; i++)
                 TestKit.Ok(!Pastes.Hits(KnockdownLines[i], Pastes.Triggers(Pastes.BossLinesDefault)),
                     "and neither is a knockdown: " + KnockdownLines[i]);
+            for (int i = 0; i < TrialLines.Length; i++)
+                TestKit.Ok(!Pastes.Hits(TrialLines[i], Pastes.Triggers(Pastes.BossLinesDefault)),
+                    "and a FAILED trial is not a kill: " + TrialLines[i]);
 
             // Control: the very same call DOES fire on the death line, so the four steps above are a
             // real silence and not a matcher that says no to everything.
