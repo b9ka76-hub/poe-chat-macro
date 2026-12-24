@@ -129,7 +129,11 @@ namespace PoeChatMacro
           // 2026-12-22 by landing in JUNK. It is only safe here, behind
           // the two-word limit: as a fragment it sits inside
           // "индивидуальный", and "я иду спать" is not a buy.
-          "иду" };
+          "иду",
+          // The English agreements, behind the same two-word limit. A
+          // "not sure" or a "no deal" is a refusal, which is what the
+          // English words in NegatedStart below are for.
+          "yep", "yeah", "sure", "deal", "конечно" };
 
         public static Vocabulary Default()
         {
@@ -196,6 +200,28 @@ namespace PoeChatMacro
                 "зови", "зовит",   // "зови", "позови", "зовите", "позовите"
                 "прими", "принима",   // "прими", "принимай"
                 "кидай", "кинь",
+                // Imperatives that ask to be taken along, in the case forms
+                // people actually type. "возми" is the spelling without the
+                // soft sign, which is how half of them write it.
+                "возьми", "возми", "возьмит", "забери",
+                // Asking to come with, rather than to be taken.
+                "присоедин", "запрыг",
+                // Promising to pay. The bare "плачу" is NOT here on purpose:
+                // it is the same spelling as "я плачу" in the laughing sense,
+                // which turns up in chat far more often than a payment does.
+                "заплачу", "оплачу", "оплачива",
+                // The English half of the same intents. The Russian list has
+                // carried them since the first measurement; these were the
+                // plain English ways of asking that still reached nobody.
+                // Not the bare "join" and not the bare "run me": measured
+                // against ordinary English chat, "join" alone read "i will
+                // join later" and "join a guild first" as requests, and
+                // "run me" alone read "that run me cost 5 div". Each one
+                // carries the word that makes it a request instead.
+                "i join", "join pls", "join plz", "join please",
+                "take me", "count me", "sign me", "carry me", "run me through",
+                "need carry", "lf carry", "i want in", "im in", "i'm in",
+                "lets go", "let's go",
                 // His advert asks buyers to link currency, so the link is the request.
                 "orb", "divine", "exalt", "annul", "дивайн"
             };
@@ -546,9 +572,49 @@ namespace PoeChatMacro
         public const string ListSelling = "Selling to me";
         public const string ListWeak = "Weak yes (built in)";
 
+        // The rule name a verdict carries when the line matched nothing at
+        // all and fell through to silence, and the one a line read on the
+        // other keyboard layout carries. Both are public so a test can pin
+        // which path answered without reading the private rules.
+        public const string RuleDefault = "default";
+        public const string RuleLayout = "buy-layout";
+
+        // The rules, then - only for a line that matched NOTHING - the same
+        // rules again over the line read on the other keyboard layout.
+        //
+        // Three things keep the second reading from inventing buyers:
+        //   * it runs only on rule "default", so no line that already has a
+        //     verdict can have it changed, junk and thanks least of all;
+        //   * only a Buy is taken from it. A flipped line that reads as a
+        //     question or an insult is mojibake coincidence, not a buyer;
+        //   * the flip is a second CANDIDATE, never a correction: the
+        //     original text is what the rest of the program carries on with.
+        private static WhyWords Core(Vocabulary voc, string text)
+        {
+            WhyWords v = ReadOnce(voc, text);
+            if (v.Rule != RuleDefault) return v;
+
+            // A line the buy lists turned down matched "nothing" only because
+            // it was turned down, and re-reading it on the other layout walks
+            // straight back in: "не хочу" flips to "yt [jxe", whose "jxe" is
+            // the latin spelling of "хочу" in the whole-word list. Measured
+            // 2026-12-24 - six refusals were invited this way before the
+            // second reading learned to ask the same question.
+            string plain = (text == null ? "" : text.Trim()).ToLowerInvariant();
+            if (Refused(plain, Words(plain))) return v;
+
+            string flipped = Layout.Flip(text);
+            if (flipped.Length == 0 || flipped == (text == null ? "" : text.ToLowerInvariant()))
+                return v;
+
+            WhyWords other = ReadOnce(voc, flipped);
+            if (other.Verdict.Label != ChatLabel.Buy) return v;
+            return new WhyWords(other.Verdict, RuleLayout, other.List, other.Entry);
+        }
+
         // The rules in the order they are tried. First match wins; the order
         // IS the specification and the tests pin it.
-        private static WhyWords Core(Vocabulary voc, string text)
+        private static WhyWords ReadOnce(Vocabulary voc, string text)
         {
             string t = text == null ? "" : text.Trim();
             string low = t.ToLowerInvariant();
@@ -592,23 +658,42 @@ namespace PoeChatMacro
                 return Because(ChatLabel.Buy, TopicId.None,
                     buyList == ListWeak ? "weak-buy" : "buy", buyList, buyHit);
 
-            return Because(ChatLabel.Junk, TopicId.None, "default", "", "");
+            return Because(ChatLabel.Junk, TopicId.None, RuleDefault, "", "");
         }
 
         // The buy entry that matched, in the order Core has always tried them;
         // the weak words count only in a short, un-negated, un-postponed line.
+        //
+        // The same two guards now cover the FRAGMENT and whole-word lists, not
+        // the weak list alone. They were written for the weak words, and the
+        // gap cost him invites he did not want: "не возьму" and "возьму потом
+        // подумаю" both matched the shipped fragment "возьму" and were invited
+        // as buyers - measured 2026-12-24, and the same hole invited "не хочу"
+        // and "не готов". A refusal is the same refusal whichever list the
+        // word sits in.
         private static string BuyHit(Vocabulary voc, string low, List<string> words, out string list)
         {
+            bool refused = Refused(low, words);
+
             list = ListBuy;
-            string hit = FirstPart(low, voc.BuyParts);
+            string hit = refused ? null : FirstPart(low, voc.BuyParts);
             if (hit != null) return hit;
             list = ListBuyWords;
-            hit = FirstWord(words, voc.BuyWords);
+            hit = refused ? null : FirstWord(words, voc.BuyWords);
             if (hit != null) return hit;
             list = ListWeak;
             if (words.Count <= 2 && !NegatedStart(words) && !PutOff(low))
                 return FirstWord(words, Vocabulary.WeakBuyWords);
             return null;
+        }
+
+        // A refusal or a postponement, whichever list the buy word sits in.
+        // Named, because two places have to agree on it: the lists above, and
+        // the second reading on the other keyboard layout, which must not be
+        // handed a line this one has already turned down.
+        private static bool Refused(string low, List<string> words)
+        {
+            return PutOff(low) || (NegatedStart(words) && !Asks(low));
         }
 
         private static WhyWords Because(ChatLabel label, string topic, string rule, string list, string entry)
@@ -726,10 +811,32 @@ namespace PoeChatMacro
             return HasAnyPart(low, PutOffParts);
         }
 
+        // The English negations are here for the same reason the Russian ones
+        // are: the weak list now holds "sure" and "deal", and "not sure" and
+        // "no deal" are the refusals written with those very words.
+        private static readonly string[] NoFirst =
+        { "не", "нет", "not", "no", "dont", "never" };
+
+        // The exception that keeps the guard above from eating real requests.
+        // Russian asks for a favour in the negative: "не кинешь инв", "не
+        // возьмешь меня", "не примешь в пати" are all somebody asking to be
+        // let in, and they are built from the very fragments a refusal is
+        // built from. What tells them apart is the person of the verb - the
+        // request is addressed to HIM and ends in "шь", the refusal is about
+        // the speaker and does not ("не возьму", "не куплю", "не беру") - and
+        // a question mark says the same thing outright.
+        private static bool Asks(string low)
+        {
+            return low.IndexOf('?') >= 0
+                || low.IndexOf("шь", StringComparison.Ordinal) >= 0;
+        }
+
         private static bool NegatedStart(List<string> words)
         {
             if (words.Count == 0) return false;
-            return words[0] == "не" || words[0] == "нет";
+            for (int i = 0; i < NoFirst.Length; i++)
+                if (words[0] == NoFirst[i]) return true;
+            return false;
         }
 
         private static bool HasAnyWord(List<string> words, string[] wanted)
