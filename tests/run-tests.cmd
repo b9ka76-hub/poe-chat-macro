@@ -63,6 +63,9 @@ set NEW=%NEW% "src\TradeSight.cs"
 rem MainForm's parts that tools\split moved out of Program.cs, right after it
 rem and in the order README's build line has them: csc runs a partial class's
 rem field initializers file by file, in the order the files are given.
+rem the two pastes and the window key (docs\superpowers\specs\2026-12-24-backlog-from-the-field.md)
+set SRC=%SRC% "src\Pastes.cs"
+set SRC=%SRC% "src\Page.SettingsPastes.cs"
 set SRC=%SRC% "src\MainForm.Collect.cs" "src\MainForm.Handover.cs" "src\MainForm.LogEngine.cs" "src\MainForm.ScreenParty.cs" "src\MainForm.Sender.cs" "src\MainForm.Settings.cs" "src\MainForm.Telegram.cs" "src\MainForm.Typing.cs"
 
 set REFS=-r:System.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll -r:System.ServiceModel.Web.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll
@@ -98,6 +101,7 @@ rem to the one above: three worktrees add suites to this script at the same time
 >>"%RSP2%" echo "tests\WidgetsPageTests.cs"
 >>"%RSP2%" echo "tests\ActiveMessagesTests.cs"
 >>"%RSP2%" echo "tests\CollectLedgerWiringTests.cs"
+>>"%RSP2%" echo "tests\PasteWiringTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul

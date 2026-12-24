@@ -310,6 +310,20 @@ namespace PoeChatMacro
         [DataMember] public bool AutoNextRound;
         [DataMember] public int NextRoundMinutes;       // wall-clock minutes after leaving; 0 = at once
 
+        // The two pastes (backlog from the field, items 1 and 2) and the key that raises the window
+        // (item 3). Every one of these reads out of a profile that predates them as off, empty or
+        // unbound, and that is the safe answer: the program has never written in his party chat
+        // unasked. The two texts are null in an old file, which Pastes.TextOr turns into the
+        // built-in block - "" is the owner's own "say nothing" and is kept, exactly as HandoverSay
+        // above does it. BossLines is NOT defaulted: "" means no phrase is known, and no phrase
+        // means the boss paste never fires (see src\Pastes.cs for why it ships empty).
+        [DataMember] public bool PastePartyFullOn;
+        [DataMember] public string PastePartyFull;      // null = the built-in briefing, "" = nothing
+        [DataMember] public bool PasteBossDeadOn;
+        [DataMember] public string PasteBossDead;       // null = the built-in line, "" = nothing
+        [DataMember] public string BossLines = "";      // one phrase a line; "" = never fires
+        [DataMember] public int ShowKey;                // 0 = Keys.None = the bind is off
+
         // The overlay over the game's chat. Off, and with a zero rectangle, on every profile that
         // predates it - and off is the only safe answer: the program has never drawn over his game
         // before. A zero or impossible rectangle means "never placed": NormaliseInvite puts the
@@ -703,6 +717,8 @@ namespace PoeChatMacro
         private const int WM_HOTKEY = 0x0312;
         private const int HK_START = 1;
         private const int HK_STOP = 2;
+        // Raises this window (backlog item 3). Beside HK_COLLECT (3), in MainForm.Collect.cs.
+        private const int HK_SHOW = 4;
 
         // widgets rebuilt on theme switch
         private ShadInput inpMessage, inpSteps, inpWindow, inpName, inpCommand, inpTag, inpLang;
@@ -886,6 +902,8 @@ namespace PoeChatMacro
         private Label lblTiming;
 #pragma warning restore 169
         private HotkeyBox hkStart, hkStop;
+        // The key that raises this window (backlog item 3); see RebindShowHotkey below.
+        private HotkeyBox hkShow;
         private ShadButton btnStart, btnStop;
         // The slot row's three buttons: fields, because they are packed from
         // the right edge and the window is resizable.
@@ -1897,6 +1915,7 @@ namespace PoeChatMacro
             UnregisterHotKey(Handle, HK_START);
             UnregisterHotKey(Handle, HK_STOP);
             for (int i = 0; i < Settings.MacroCount; i++) UnregisterHotKey(Handle, HK_MACRO_BASE + i);
+            UnregisterHotKey(Handle, HK_SHOW);
 
             Keys ks = hkStart != null ? hkStart.Key : Keys.F8;
             Keys kp = hkStop != null ? hkStop.Key : Keys.F9;
@@ -1932,6 +1951,15 @@ namespace PoeChatMacro
                     refused++;
             }
 
+            // The two binds that are not levers: the collect key (MainForm.Collect.cs) and the key
+            // that raises this window. BOTH used to be built, saved, shown and never registered -
+            // RebindCollectHotkey and CollectHotkey existed and had no caller at all, so the collect
+            // bind did nothing whatever the owner put in the box. That is this project's own
+            // recurring defect (code reachable from the UI but not from the program), and the answer
+            // is that every bind is asked for HERE, in the one place that asks.
+            bool collectOk = RebindCollectHotkey();
+            bool showOk = RebindShowHotkey();
+
             // Stored for the rail (docs/REDESIGN.md section 12): a fault on the Start lever.
             hotkeyStartOk = a;
             hotkeyStopOk = b;
@@ -1940,6 +1968,9 @@ namespace PoeChatMacro
 
             string extra = bound > 0 ? "  · макросов " + bound : "";
             if (refused > 0) extra += "  · занято чужими: " + refused;
+            // A bind the owner CLEARED is not a fault and is not mentioned; one Windows refused is.
+            if (!collectOk) extra += "  · сбор: клавиша занята";
+            if (!showOk) extra += "  · окно: клавиша занята";
             UpdateStatus(HotkeyLine(ks, a, kp, b, extra, clash));
         }
 
@@ -1951,6 +1982,74 @@ namespace PoeChatMacro
             Keys[] keys = new Keys[n];
             for (int i = 0; i < n; i++) keys[i] = (Keys)macros[i].Key;
             return keys;
+        }
+
+        // ============================================== the key that raises this window
+        //
+        // Backlog item 3, in the partner's words: "сделать, чтобы программа могла вызываться через
+        // кнопку определенную, чтобы можно было нажать и сразу панель открывалась + бинд настройка".
+        // One global key, settable in Settings -> Typing and window beside Start and Stop.
+        //
+        // It is a GLOBAL hotkey on purpose: the whole point is to press it with the game in front,
+        // so a key that only worked while this window already had the focus would be a key that can
+        // never be used. (The same trap as the capture button that waited for the game to be in
+        // front and then took the focus away by being clicked.)
+
+        private Keys showKey = Keys.None;           // none = the bind is off, which is the default
+
+        /// <summary>What CaptureSettings saves: the box's key once the page is built, the loaded one
+        /// before that - a profile saved from a window whose Settings page was never opened must not
+        /// come back with the bind cleared.</summary>
+        internal int ShowKeySaved { get { return (int)(hkShow != null ? hkShow.Key : showKey); } }
+
+        /// <summary>Called from RebindHotkeys. A key the owner cleared is not a fault: RegisterHotKey
+        /// is never called for Keys.None. A key already on Start, Stop or a macro slot is not asked
+        /// for either - Windows refuses the second ask for a combination this window already holds
+        /// with the same error as one another program holds, and that is how a key nobody else had
+        /// taken was once reported as "занято чужими" (finding 39).</summary>
+        private bool RebindShowHotkey()
+        {
+            if (!IsHandleCreated) return true;
+            UnregisterHotKey(Handle, HK_SHOW);
+            Keys k = hkShow != null ? hkShow.Key : showKey;
+            showKey = k;
+            if (k == Keys.None) return true;
+            if (HeldByALever(k)) return false;
+            return RegisterHotKey(Handle, HK_SHOW, HotkeyBox.ModifiersOf(k), HotkeyBox.VirtualKeyOf(k));
+        }
+
+        // Is this key already one of the levers' or a macro slot's?
+        private bool HeldByALever(Keys k)
+        {
+            if (k == (hkStart != null ? hkStart.Key : Keys.F8)) return true;
+            if (k == (hkStop != null ? hkStop.Key : Keys.F9)) return true;
+            Keys[] mk = MacroKeys();
+            for (int i = 0; i < mk.Length; i++) if (mk[i] == k) return true;
+            return false;
+        }
+
+        /// <summary>WndProc's one line: true when this press was ours and has been handled.</summary>
+        internal bool ShowHotkey(int id)
+        {
+            if (id != HK_SHOW) return false;
+            RaiseThisWindow();
+            return true;
+        }
+
+        /// <summary>Bring the panel to the front, whatever state it was left in. Minimised, hidden to
+        /// the tray or merely behind the game - all three are "I cannot see it", so all three are
+        /// undone here. Nothing is typed and nothing is clicked.</summary>
+        internal void RaiseThisWindow()
+        {
+            if (IsDisposed) return;
+            if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            // BringToFront alone does not cross processes: with the game in the foreground, Windows
+            // gives the Z-order change and withholds the activation. Activate() is the ask that can
+            // be refused (the taskbar button flashes instead), and a refused ask is not an error.
+            BringToFront();
+            try { Activate(); }
+            catch (InvalidOperationException) { }
         }
 
         // Does this window already hold macro slot i's key - on Start, on Stop, or on an earlier slot?
@@ -2591,6 +2690,8 @@ namespace PoeChatMacro
                 {
                     RunMacro(id - HK_MACRO_BASE);
                 }
+                else if (CollectHotkey(id)) { }
+                else if (ShowHotkey(id)) { }
             }
             base.WndProc(ref m);
         }

@@ -143,6 +143,16 @@ namespace PoeChatMacro
             autoHandover = cfg.AutoHandover;
             runnerChar = cfg.RunnerChar == null ? "" : cfg.RunnerChar;
             handoverSay = cfg.HandoverSay;
+            // The two pastes and the key that raises the window (backlog items 1-3). Mirrors only,
+            // and set HERE because AdoptInviteSettings runs before BuildShell: the panes and the
+            // bind box are built from these fields further down the same call, so a profile load
+            // shows the loaded text and not the last profile's.
+            pastePartyFullOn = cfg.PastePartyFullOn;
+            pastePartyFullText = cfg.PastePartyFull;
+            pasteBossDeadOn = cfg.PasteBossDeadOn;
+            pasteBossDeadText = cfg.PasteBossDead;
+            bossLinesText = cfg.BossLines == null ? Pastes.BossLinesDefault : cfg.BossLines;
+            showKey = (Keys)cfg.ShowKey;
             autoNextRound = cfg.AutoNextRound;
             nextRoundMinutes = cfg.NextRoundMinutes;
             promoteDy = cfg.PromoteOffsetKnown ? cfg.PromoteDy : Promote.Unknown;
@@ -264,6 +274,12 @@ namespace PoeChatMacro
                 AutoHandover = autoHandover,
                 RunnerChar = runnerChar,
                 HandoverSay = handoverSay,
+                PastePartyFullOn = pastePartyFullOn,
+                PastePartyFull = pastePartyFullText,
+                PasteBossDeadOn = pasteBossDeadOn,
+                PasteBossDead = pasteBossDeadText,
+                BossLines = bossLinesText,
+                ShowKey = ShowKeySaved,
                 AutoNextRound = autoNextRound,
                 NextRoundMinutes = nextRoundMinutes,
                 PromoteOffsetKnown = promoteDy != Promote.Unknown,

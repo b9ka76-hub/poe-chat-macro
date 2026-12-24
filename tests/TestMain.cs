@@ -48,6 +48,7 @@ namespace PoeChatMacro
             HaggleWiringTests.RunAll();
             LedgerTests.RunAll();
             CollectLedgerWiringTests.RunAll();
+            PasteWiringTests.RunAll();
             ChatSenderTests.RunAll();
             HandoverRunTests.RunAll();
             E2EScenarios.RunAll();
