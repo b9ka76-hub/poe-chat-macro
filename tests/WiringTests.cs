@@ -94,6 +94,7 @@ namespace PoeChatMacro
             ThePanelShapeIsOnlyReadUnderItsLock();
             AFailingCaptureDoesNotPinTheBar();
             APinnedLineSurvivesTheRebuild();
+            TheStopReasonStandsBeforeAnythingThatCanBlock();
             OldProfilesStayOff();
             TheSequenceIsWired();
             TheCursorAlwaysGoesBack();
@@ -3617,6 +3618,62 @@ namespace PoeChatMacro
                     "a pinned note hides routine lines while it is up");
             }
             finally { bar.Dispose(); }
+        }
+
+        // The order inside StopMacro, pinned in the source, because that is where the defect lived and
+        // no behaviour test can see it: every path through the method ends with the right reason
+        // standing, and the bug was only ever about WHEN.
+        //
+        // Measured 2026-12-24: 52 stops across ten suite runs took 100 ms or more to get from the top of
+        // StopMacro to PinStatus, and every one of them spent it inside GiveBackTheClipboard - 1013-1017 ms
+        // when the sender's gate timed out, 2447 ms and 4026 ms when RestoreClipboard met a clipboard
+        // another process owned. For all of that time the status still showed the line last TYPED, and the
+        // E2E scenarios that read it within 2000 ms failed with the typed line in their message - which
+        // looked exactly like the old echo bug and is not it.
+        //
+        // So: the reason goes up beside the journal line, before the engine lock, the pane, the phone and
+        // the clipboard. If any of those is ever moved back above it, this goes red.
+        private static void TheStopReasonStandsBeforeAnythingThatCanBlock()
+        {
+            TestKit.Suite("The stop reason is written before anything in StopMacro that can block");
+
+            string src = TestKit.FormSource();
+            if (src == null) { TestKit.Skip("the form's sources", "not next to the suite"); return; }
+
+            int at = src.IndexOf("private void StopMacro(string reason)", StringComparison.Ordinal);
+            TestKit.Ok(at >= 0, "StopMacro(string) is still called that");
+            if (at < 0) return;
+            // As far as the next method of the form: enough to hold this one whole.
+            int end = src.IndexOf("\n        private ", at + 10);
+            string body = end > at ? src.Substring(at, end - at) : src.Substring(at);
+
+            int pin = body.IndexOf("PinStatus(reason);", StringComparison.Ordinal);
+            TestKit.Ok(pin >= 0, "and it still pins the reason");
+            if (pin < 0) return;
+
+            // Each of these can hold the UI thread: the clipboard for seconds (measured), the engine lock
+            // behind the watcher thread that raised the stop, the pane and the phone behind whatever they
+            // touch. None of them may stand between the stop and the reason.
+            string[] slow =
+            {
+                "GiveBackTheClipboard()",
+                "TgPushRound(true)",
+                "RefreshDecisionPane()",
+                "engine.StopRound("
+            };
+            for (int i = 0; i < slow.Length; i++)
+            {
+                int k = body.IndexOf(slow[i], StringComparison.Ordinal);
+                TestKit.Ok(k >= 0, "StopMacro still calls " + slow[i]);
+                if (k < 0) continue;
+                TestKit.Ok(pin < k, "the reason is pinned BEFORE " + slow[i]
+                    + (pin < k ? "" : " - it is written after it, so the status lies for as long as that call takes"));
+            }
+
+            // And the journal line still goes first of all: it is the one record of the stop that does not
+            // depend on the UI thread getting anywhere.
+            int j = body.IndexOf("J(Journal.Cycle, \"stop: \"", StringComparison.Ordinal);
+            TestKit.Ok(j >= 0 && j < pin, "the journal line is written first, before the pin");
         }
 
         // ---------------------------------------------------------------

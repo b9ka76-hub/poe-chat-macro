@@ -834,6 +834,27 @@ namespace PoeChatMacro
             Sender.StopJob();
             MirrorRun();
             J(Journal.Cycle, "stop: " + (string.IsNullOrEmpty(reason) ? "Stopped." : reason));
+            // WHY the round stopped goes up HERE, beside the journal line and BEFORE anything that can
+            // block, not at the end of the method. Measured, not reasoned (2026-12-24): a probe on every
+            // status write timed 52 stops across ten suite runs that took 100 ms or more to reach
+            // PinStatus, and EVERY ONE of them spent essentially all of it inside GiveBackTheClipboard,
+            // in one of two ways - with the sender alive, Monitor.TryEnter on its gate times out after
+            // OpenDelay + PreSend + ClosingSlackMs (1013-1017 ms, "gate refused"); with no sender alive,
+            // RestoreClipboard goes to the Windows clipboard itself and another process owning it blocked
+            // the UI thread for 2447 ms and 4026 ms. Until that returned, the status still showed the line
+            // last TYPED: the owner reads "/trade 1 en" where the reason should be, for as long as the
+            // wait lasts, and the suite reads it as the old echo bug coming back (E2E 2, 3, P4, P5 - a
+            // different one each run, because which stop meets a busy clipboard is chance).
+            //
+            // Nothing between here and the old call site writes the status, so moving the write up
+            // changes only WHEN the reason stands, never what it says.
+            //
+            // PinStatus, not UpdateStatus: the pin goes up BEFORE the reason is written, and the write
+            // does not take it down again. The old pair - UpdateStatus here, statusPinned = true at
+            // the end of the method - left an instant with the reason standing and the pin down, and
+            // an echo dispatched in that instant (a nested pump inside the repaint) overwrote the
+            // reason and was then pinned in its place. See PinStatus for the full mechanism.
+            PinStatus(reason);
             // Freeze the run clock where it stands, then redraw once and let the
             // ticker go: a frozen number needs no timer behind it.
             lock (engineLock) { if (engine != null) engine.StopRound(DateTime.UtcNow); }
@@ -843,12 +864,9 @@ namespace PoeChatMacro
             GiveBackTheClipboard();    // give the owner his clipboard back, once, and never over a live paste
             if (btnStart != null) btnStart.Enabled = true;
             if (btnStop != null) btnStop.Enabled = false;
-            // PinStatus, not UpdateStatus: the pin goes up BEFORE the reason is written, and the write
-            // does not take it down again. The old pair - UpdateStatus here, statusPinned = true at
-            // the end of the method - left an instant with the reason standing and the pin down, and
-            // an echo dispatched in that instant (a nested pump inside the repaint) overwrote the
-            // reason and was then pinned in its place. See PinStatus for the full mechanism.
-            PinStatus(reason);
+            // One repaint after the slow part, so the card shows the frozen clock and counters.
+            // It writes no text and keeps the pin: the reason above stands.
+            UpdateStatus("", false);
             // An OWNER stop ends a watch: the mark is `runOn` already cleared, not this call being made.
             // The engine's own stop at the fifth invite leaves runOn alone - and that is the very moment
             // the party is full and the watch matters most - so it must NOT reach here. A run that has
