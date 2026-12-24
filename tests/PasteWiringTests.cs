@@ -42,6 +42,8 @@ namespace PoeChatMacro
             AProfileComesBackIntoTheRows();
             TheFullPartyPasteReachesTheSender();
             TheEngineItselfAsksForTheBriefing();
+            TheEngineStaysSilentWhenTheBoxIsClear();
+            EveryPaneSaysWhatItIsForWhileEmpty();
             ABossLineFiresThePaste();
             ASpeakingPlayerIsNotTheBoss();
             TheSameBarkTwiceIsOneDeath();
@@ -317,6 +319,63 @@ namespace PoeChatMacro
                     TestKit.Eq(sent[0], "%Собрались.", "in the party channel, sentence by sentence");
             }
             finally { Retire(f); }
+        }
+
+        // The same seam with the box CLEAR. Both features ship off, so this is the state every
+        // existing profile and every E2E scenario is in, and in it the pastes must put NOTHING in
+        // the sender: the full party has to stop the round and say so, not type a briefing nobody
+        // asked for. Pinned because the paste is queued AHEAD of the engine's own StopCycle -
+        // StopClock adds PartyFilled before the StopCycle line is added (InviteEngine.cs:651) - so a
+        // paste that fired unasked would be typed in front of the stop and the owner would read an
+        // advert where the stop reason belongs.
+        private static void TheEngineStaysSilentWhenTheBoxIsClear()
+        {
+            MainForm f = Quiet();
+            try
+            {
+                TestKit.Eq(Get(f, "pastePartyFullOn"), false, "a fresh form has the briefing off");
+                TestKit.Eq(Get(f, "pasteBossDeadOn"), false, "and the boss paste off");
+
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                TestKit.Eq(Queued(f).Count, 0, "a full party queues nothing while the box is clear");
+
+                f.HearLine(Log("Болотный Истукан пал - приёмлю тьму"), T0);
+                TestKit.Eq(Queued(f).Count, 0, "and neither does a bark");
+
+                // Control: the same action with the box ticked DOES queue, so the step above is a
+                // real silence and not a seam that was never reached.
+                Set(f, "pastePartyFullOn", true);
+                Set(f, "pastePartyFullText", "Контроль.");
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                TestKit.Eq(Queued(f).Count, 1, "control - with it ticked the same action does queue");
+            }
+            finally { Retire(f); }
+        }
+
+        // docs/REDESIGN.md's own rule, which this section broke on its first run: a pane the owner
+        // can empty has to say what being empty MEANS. WiringTests' scale sweep only asks panes over
+        // 80 px; all three are asked here, because a blank 56 px box is just as puzzling.
+        private static void EveryPaneSaysWhatItIsForWhileEmpty()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                string[] names = { "panePastePartyFull", "panePasteBossDead", "paneBossLines" };
+                for (int i = 0; i < names.Length; i++)
+                {
+                    ShadInput pane = (ShadInput)Get(f, names[i]);
+                    TestKit.Ok(pane != null, names[i] + " exists");
+                    if (pane == null) continue;
+                    TestKit.Ok(pane.Inner.Multiline, names[i] + " is a pane");
+                    TestKit.Ok(!string.IsNullOrEmpty(pane.Placeholder),
+                        names[i] + " says what it is for while it is empty, got '"
+                        + pane.Placeholder + "'");
+                    // And the hint must not be mistaken for content the program will send.
+                    TestKit.Eq(pane.Placeholder == pane.Text, false,
+                        names[i] + "'s hint is not its text");
+                }
+            }
+            finally { f.Dispose(); }
         }
 
         // One line of the game's log, down the one road a line takes.

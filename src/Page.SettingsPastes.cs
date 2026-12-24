@@ -35,6 +35,8 @@ namespace PoeChatMacro
         //
         // The boss paste has no caption of its own: its check box says what the pane under it is
         // for, which buys the briefing pane the two extra lines it needs to show all of its default.
+        // Each pane also carries empty-state text (SetPlaceholder). That is painted INSIDE the box
+        // by the kit and sets no bounds, so the arithmetic above is unchanged by it.
         private const int BriefPaneH = 96;
         private const int ShortPaneH = 56;
 
@@ -72,6 +74,12 @@ namespace PoeChatMacro
             Control briefCap = Kit.Caption(s, "Briefing for newcomers (one sentence a line)", 0, y);
             y = Kit.Bottom(briefCap) + Kit.Gap4;
             panePastePartyFull = Kit.Pane(s, 0, y, Kit.SectionW, BriefPaneH, false, false);
+            // A pane over 80 px that says nothing while it is empty is a hole in the page, and the
+            // scale sweep refuses one (WiringTests OffScale). This one opens at the built-in
+            // briefing, so it is only ever empty because he CLEARED it - and then it has to say what
+            // clearing it means, or an empty box reads as a bug rather than as "say nothing".
+            panePastePartyFull.SetPlaceholder(
+                "по одному предложению в строке - пусто значит \"ничего не писать\"");
             panePastePartyFull.Text = Pastes.TextOr(pastePartyFullText, Pastes.PartyFullDefault);
             panePastePartyFull.Inner.TextChanged += delegate
             {
@@ -89,6 +97,9 @@ namespace PoeChatMacro
             y += Kit.ListPitch;
 
             panePasteBossDead = Kit.Pane(s, 0, y, Kit.SectionW, ShortPaneH, false, false);
+            // Under the 80 px the sweep asks about, but an empty box is just as puzzling at 56 px.
+            panePasteBossDead.SetPlaceholder(
+                "по одному предложению в строке - пусто значит \"ничего не писать\"");
             panePasteBossDead.Text = Pastes.TextOr(pasteBossDeadText, Pastes.BossDeadDefault);
             panePasteBossDead.Inner.TextChanged += delegate
             {
