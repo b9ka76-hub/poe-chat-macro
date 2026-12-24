@@ -594,6 +594,15 @@ namespace PoeChatMacro
             WhyWords v = ReadOnce(voc, text);
             if (v.Rule != RuleDefault) return v;
 
+            // A line the buy lists turned down matched "nothing" only because
+            // it was turned down, and re-reading it on the other layout walks
+            // straight back in: "не хочу" flips to "yt [jxe", whose "jxe" is
+            // the latin spelling of "хочу" in the whole-word list. Measured
+            // 2026-12-24 - six refusals were invited this way before the
+            // second reading learned to ask the same question.
+            string plain = (text == null ? "" : text.Trim()).ToLowerInvariant();
+            if (Refused(plain, Words(plain))) return v;
+
             string flipped = Layout.Flip(text);
             if (flipped.Length == 0 || flipped == (text == null ? "" : text.ToLowerInvariant()))
                 return v;
@@ -654,18 +663,37 @@ namespace PoeChatMacro
 
         // The buy entry that matched, in the order Core has always tried them;
         // the weak words count only in a short, un-negated, un-postponed line.
+        //
+        // The same two guards now cover the FRAGMENT and whole-word lists, not
+        // the weak list alone. They were written for the weak words, and the
+        // gap cost him invites he did not want: "не возьму" and "возьму потом
+        // подумаю" both matched the shipped fragment "возьму" and were invited
+        // as buyers - measured 2026-12-24, and the same hole invited "не хочу"
+        // and "не готов". A refusal is the same refusal whichever list the
+        // word sits in.
         private static string BuyHit(Vocabulary voc, string low, List<string> words, out string list)
         {
+            bool refused = Refused(low, words);
+
             list = ListBuy;
-            string hit = FirstPart(low, voc.BuyParts);
+            string hit = refused ? null : FirstPart(low, voc.BuyParts);
             if (hit != null) return hit;
             list = ListBuyWords;
-            hit = FirstWord(words, voc.BuyWords);
+            hit = refused ? null : FirstWord(words, voc.BuyWords);
             if (hit != null) return hit;
             list = ListWeak;
             if (words.Count <= 2 && !NegatedStart(words) && !PutOff(low))
                 return FirstWord(words, Vocabulary.WeakBuyWords);
             return null;
+        }
+
+        // A refusal or a postponement, whichever list the buy word sits in.
+        // Named, because two places have to agree on it: the lists above, and
+        // the second reading on the other keyboard layout, which must not be
+        // handed a line this one has already turned down.
+        private static bool Refused(string low, List<string> words)
+        {
+            return PutOff(low) || (NegatedStart(words) && !Asks(low));
         }
 
         private static WhyWords Because(ChatLabel label, string topic, string rule, string list, string entry)
@@ -788,6 +816,20 @@ namespace PoeChatMacro
         // "no deal" are the refusals written with those very words.
         private static readonly string[] NoFirst =
         { "не", "нет", "not", "no", "dont", "never" };
+
+        // The exception that keeps the guard above from eating real requests.
+        // Russian asks for a favour in the negative: "не кинешь инв", "не
+        // возьмешь меня", "не примешь в пати" are all somebody asking to be
+        // let in, and they are built from the very fragments a refusal is
+        // built from. What tells them apart is the person of the verb - the
+        // request is addressed to HIM and ends in "шь", the refusal is about
+        // the speaker and does not ("не возьму", "не куплю", "не беру") - and
+        // a question mark says the same thing outright.
+        private static bool Asks(string low)
+        {
+            return low.IndexOf('?') >= 0
+                || low.IndexOf("шь", StringComparison.Ordinal) >= 0;
+        }
 
         private static bool NegatedStart(List<string> words)
         {

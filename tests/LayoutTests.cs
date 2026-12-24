@@ -23,6 +23,7 @@ namespace PoeChatMacro
             TheFlipInvites();
             TheFlipDoesNotInvite();
             NewPhrasings();
+            RefusalsAndPostponements();
             ReadByTheEngineItself();
         }
 
@@ -166,6 +167,55 @@ namespace PoeChatMacro
             // second path beside it.
             TestKit.Eq(Classifier.ByWords("pjdb").Label, ChatLabel.Buy,
                 "ByWords itself, with no vocabulary handed in, reads the other layout");
+        }
+
+        // A refusal is a refusal whichever list the buy word sits in. Each of
+        // these was INVITED before (measured against the pristine classifier,
+        // 2026-12-24): the negation and put-off guards covered the weak-word
+        // list alone, and every one of these lines matched a fragment or a
+        // whole word instead.
+        private static void RefusalsAndPostponements()
+        {
+            NotBuy("не возьму");
+            NotBuy("возьму потом подумаю");
+            NotBuy("не куплю");
+            NotBuy("не беру");
+            NotBuy("не хочу");
+            NotBuy("не готов");
+            NotBuy("не нужен инв");
+            NotBuy("возьму завтра");
+            NotBuy("куплю позже");
+            NotBuy("инв потом");
+            NotBuy("кинь инв завтра");
+            NotBuy("давай потом");
+            NotBuy("готов но позже");
+
+            // The hole the first draft of that guard opened: a line turned
+            // down by the buy lists matches "nothing", and the second reading
+            // on the other layout walked straight back in - "не хочу" flips to
+            // "yt [jxe", and "jxe" is the latin spelling of "хочу". Six
+            // refusals were invited that way. The flip now asks the same
+            // question before it re-reads anything.
+            NotReadByLayout("не хочу");
+            NotReadByLayout("не готов");
+            NotReadByLayout("давай потом");
+            NotReadByLayout("кинь инв завтра");
+
+            // ...and the requests that keep the guard honest. Russian asks a
+            // favour in the negative, and those lines are built from the very
+            // words a refusal is built from: what tells them apart is that the
+            // verb is addressed to HIM ("-шь"), or that the line asks outright.
+            // Without that exception both of these are turned down.
+            Buy("не примешь в пати");
+            Buy("нет места?");
+        }
+
+        private static void NotReadByLayout(string text)
+        {
+            WhyWords w = Classifier.Explain(Classifier.Active, null, text);
+            TestKit.Check(w.Rule != Classifier.RuleLayout,
+                "\"" + text + "\" is not re-read on the other layout once it is turned down",
+                w.Verdict.Label + "/" + w.Rule);
         }
 
         private static void ByLayout(string text, string means)
