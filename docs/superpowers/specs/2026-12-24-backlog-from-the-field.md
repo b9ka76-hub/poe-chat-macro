@@ -76,27 +76,30 @@ full-party paste and the post-boss paste.
 
 ## Later (needs design or measurement first)
 
-5. **Linking an item into chat** - the real link, with the item's NAME and its
-   ICON as the game draws them, sent alongside an ordinary written line. The
-   gesture is Ctrl+Alt+left-click on the item (GGG's own wording).
-6. **(Was a separate item here; it is not one.)** "Name and icon" was recorded
-   as "a name and an icon for the program". That was my misreading, corrected by
-   the owner on 2026-12-24: it means the ITEM's name and icon in the chat link -
-   his words, "она увидит в чате этот предмет, а если точнее его название и
-   иконку". Items 5 and 6 are ONE request, cut in half by that misreading.
-   The arrow-key history is its MECHANISM, not a separate feature: link the item
-   by one click in the first message, then recall that message with the Up arrow
-   instead of clicking again. Design: `2026-12-24-item-link-design.md`
-   (approved); the mechanism is blocked on five in-game checks, because the
-   sent-message history is documented NOWHERE on the public web - two agents
-   searched on 2026-12-24 and the only first-party fact is the gesture itself.
-   The two unknowns that decide the design: does a re-sent line jump back to the
-   top of the history (so a fixed number of Up presses is a moving target), and
-   does a recalled link stay LIVE - name, icon, tooltip - or decay to plain text,
-   including after the item is moved in the inventory or the client restarts.
-7. **An hourly price check on the divine/chaos/exalted ratio**, so the program can
-   quote a price in whichever currency and judge whether a buyer is worth taking.
-   Rejected for now by the owner.
+5. **A logo: a name for the program and an icon.** His words: "Золотое яблоко,
+   золотое яблоко!" - and his own condition, "только после доработки всех фишек
+   и при создании нового дизайна". Last by his own ranking, not by mine.
+6. **A SECOND way to spam, the one that can put an item link into chat** -
+   because the way the program spams today CANNOT: "ктрл с, ктрл в не работает".
+   The program types through the clipboard, and an item link cannot be carried
+   by the clipboard - there is nothing to copy. So the chat's own sent-message
+   history, walked with the arrow keys, is not a nicety: it is the ONLY route by
+   which a linked item can be sent again. Link once by a Ctrl+Alt+left-click
+   (GGG's own wording for the gesture), then recall that message with Up.
+
+   Design: `2026-12-24-item-link-design.md` (approved). Blocked on five in-game
+   checks, because the sent-message history is documented NOWHERE on the public
+   web - two agents searched on 2026-12-24 and the gesture is the only
+   first-party fact. The two unknowns that decide the whole design: does a
+   re-sent line jump back to the top of the history (so a fixed number of Up
+   presses is a moving target), and does a recalled link stay LIVE - name, icon,
+   tooltip - or decay to plain text, including after the item is moved in the
+   inventory or the client restarts.
+
+   (Recorded wrong twice before the owner corrected it: first as "a name and an
+   icon for the program" alone, then with 5 and 6 merged into one. They are two
+   separate requests, and the clipboard's inability to carry a link is the
+   reason the arrows exist at all.)
 
 ## Open, not from this list
 
