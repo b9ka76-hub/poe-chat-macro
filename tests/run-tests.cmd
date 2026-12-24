@@ -44,6 +44,9 @@ set NEW=%NEW% "src\OverlayHost.cs"
 rem the active messages pinned to the top of the overlay
 rem (docs\superpowers\specs\2026-12-23-active-messages-design.md)
 set NEW=%NEW% "src\ActiveMessages.cs"
+rem the other keyboard layout, read as a second candidate
+rem (docs\superpowers\specs\2026-12-24-backlog-from-the-field.md, 4)
+set NEW=%NEW% "src\Layout.cs"
 rem the overlay's player list, beside the party (ONE-OVERLAY.md; payment design 9)
 set NEW=%NEW% "src\PayPanelModel.cs" "src\PayList.cs"
 rem the automatic party handover: the one sender (handover design v5, 10.1)
@@ -98,6 +101,7 @@ rem to the one above: three worktrees add suites to this script at the same time
 >>"%RSP2%" echo "tests\WidgetsPageTests.cs"
 >>"%RSP2%" echo "tests\ActiveMessagesTests.cs"
 >>"%RSP2%" echo "tests\CollectLedgerWiringTests.cs"
+>>"%RSP2%" echo "tests\LayoutTests.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul
