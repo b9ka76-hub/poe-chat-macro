@@ -24,6 +24,39 @@ full-party paste and the post-boss paste.
    death; the chat log carries them. On any of the five, send the "can come in"
    paste, again sentence by sentence.
 
+   **FOUND 2026-12-24** on poe2db (the owner supplied the page): the group is
+   `ZarokhBoss_Death` and it holds SIX lines, not five. RU: "Кто ты такой, чтобы
+   бросать вызов судьбе?", "Мне было предначертано иное!", "Невозможно... Мой час
+   ещё не настал...", "Последние крупицы моего песка... утекают...", "Пески
+   приходят в движение, талжари...", "Из тебя бы вышла достойная Сехема..." (the
+   last one is id `_Sorc` - class-conditional, so one kill yields ONE line, not
+   all six).
+
+   **EN, VERBATIM** - the owner pasted the page's own table on 2026-12-24, so
+   these are exact, GGG's typo included ("forseen", not "foreseen"):
+
+   - `_Random` Ugh... who are you to overthrow your fate?
+   - `_2`      Ugh, this is not the future I had forseen!
+   - `_3`      This cannot be... it is not my time...
+   - `_4`      My sand... runs out...
+   - `_5`      The sands shift, Taljari...
+   - `_Sorc`   You would have made a worthy {Sekhema}...
+
+   TRIGGERS ARE FRAGMENTS, NOT WHOLE LINES. Two reasons, both from the page:
+   one wrong comma in a whole-line trigger never fires (and `forseen` shows how
+   easily that happens), and several of Zarokh's lines are spoken by the
+   HOURGLASS DECORATION IN A HIDEOUT - group `ZarokhHourglassHideout` repeats
+   "The hour grows late.", "Eternity awaits you.", "Time distorts.", "Your fate
+   binds you.". A careless fragment would paste the briefing into party chat
+   while the owner stands in his hideout. The death group does not overlap the
+   hideout group, so the fragments are taken only from it and only where they
+   are unique to it: "overthrow your fate", "had forseen", "it is not my time",
+   "sand... runs out", "sands shift", "worthy" + "Sekhema". NOT bare "Ugh" -
+   `ZarokhBoss_Knockdown` starts with it too ("Ugh... a temporary setback!").
+
+   The RU lines below are still summary-derived; a real kill confirms which
+   language the client actually logs. Superseded below:
+
    **The five lines were not found.** poedb.tw's NPCTextAudio dump for
    "Zarokh, The Temporal" has 88 voice lines in five groups - mirage anomaly,
    mirage rescue, emerge, mirage skills and `ZarokhBoss_Godvoice_Sekhema` - and
@@ -43,10 +76,24 @@ full-party paste and the post-boss paste.
 
 ## Later (needs design or measurement first)
 
-5. **A second way to put text in chat**, for when clipboard paste is refused by
-   the game: walk the chat's own sent-message history with the arrow keys.
-6. **A name and an icon for the program.** The partner himself put this last:
-   only once the features are done and a new look is being drawn.
+5. **Linking an item into chat** - the real link, with the item's NAME and its
+   ICON as the game draws them, sent alongside an ordinary written line. The
+   gesture is Ctrl+Alt+left-click on the item (GGG's own wording).
+6. **(Was a separate item here; it is not one.)** "Name and icon" was recorded
+   as "a name and an icon for the program". That was my misreading, corrected by
+   the owner on 2026-12-24: it means the ITEM's name and icon in the chat link -
+   his words, "она увидит в чате этот предмет, а если точнее его название и
+   иконку". Items 5 and 6 are ONE request, cut in half by that misreading.
+   The arrow-key history is its MECHANISM, not a separate feature: link the item
+   by one click in the first message, then recall that message with the Up arrow
+   instead of clicking again. Design: `2026-12-24-item-link-design.md`
+   (approved); the mechanism is blocked on five in-game checks, because the
+   sent-message history is documented NOWHERE on the public web - two agents
+   searched on 2026-12-24 and the only first-party fact is the gesture itself.
+   The two unknowns that decide the design: does a re-sent line jump back to the
+   top of the history (so a fixed number of Up presses is a moving target), and
+   does a recalled link stay LIVE - name, icon, tooltip - or decay to plain text,
+   including after the item is moved in the inventory or the client restarts.
 7. **An hourly price check on the divine/chaos/exalted ratio**, so the program can
    quote a price in whichever currency and judge whether a buyer is worth taking.
    Rejected for now by the owner.
