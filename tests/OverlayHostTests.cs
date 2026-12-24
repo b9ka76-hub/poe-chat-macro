@@ -84,6 +84,8 @@ namespace PoeChatMacro
             Run("Overlay: the list's offset round-trips", TheListOffsetRoundTrips);
             Run("Overlay: the list is seated by the slot it was read at", TheListIsSeatedBySlot);
             Run("Overlay: a same-count swap drops the panel's order", ASameCountSwapDropsTheOrder);
+            Run("Overlay: the panel seats a man the chat log never confirmed",
+                TheListSeatsAManTheLogNeverConfirmed);
             Run("Overlay: one refresh a tick, off the rail's clock", OneRefreshATick);
             Run("Overlay: a dragged list stops at the bands the program reads",
                 ADraggedListStopsAtTheBannedBands);
@@ -549,6 +551,52 @@ namespace PoeChatMacro
                 TestKit.Eq(topOf, 204 + 35 - PayList.RowH / 2, "row 1 is beside the first portrait");
                 TestKit.Eq(lowOf, 204 + 70 * 2 + 35 - PayList.RowH / 2,
                     "and the other man is beside HIS portrait, two rows down - not one");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // The owner's own round of 2026-12-24, through the form: invites were made, the chat log
+        // never produced a join line the program attributed to them (his journal has «count=4
+        // arrived=1» while the panel held four men), and so every row stayed at PayState.Invited.
+        // The list pushed Invited rows under the block before it looked at the panel at all, so not
+        // one amount sat beside a portrait - «позван кто-то за 4 дивайна» and nothing else, which is
+        // exactly what he reported. The panel naming him is what seats him now.
+        //
+        // Deliberately NO PaySeen call: that is the whole point of the case.
+        private static void TheListSeatsAManTheLogNeverConfirmed()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                DateTime at = new DateTime(2026, 12, 24, 0, 36, 0);
+                Call(f, "SetPanel", HisPanel());
+                Call(f, "PayNewRound", at);
+                Call(f, "PayInvited", "Testy_One", at, 4);
+                Call(f, "PayInvited", "Testy_Two", at, 7);
+                Call(f, "PayInvited", "Testy_Away", at, 4);
+                SetF(f, "payOrder", Reading(at, Read("Testy_One", 0), Read("Testy_Two", 1)));
+
+                PayView v = (PayView)Call(f, "ReadPay", new StripFacts());
+                TestKit.Eq(v.Rows.Length, 3, "three invites are in the round's ledger");
+                foreach (PayRowView r in v.Rows)
+                    TestKit.Eq(r.State, PayState.Invited, "and the log confirmed none of them");
+
+                PayBlock b = PayList.Build(v, at, delegate(string s) { return s.Length * 7; },
+                                           0, 0, 1920, 1080, 0);
+                string seated = "";
+                foreach (PayBlockLine l in b.Lines) if (l.Slot >= 0) seated += l.Slot + ":" + l.Text + "|";
+                TestKit.Eq(seated, "0:4 div  приглашён|1:7 div  приглашён|",
+                    "each man the panel named carries HIS own amount, at HIS own slot");
+
+                int topOf = -1;
+                foreach (PayBlockLine l in b.Lines) if (l.Slot == 0) topOf = l.Rect.Top;
+                TestKit.Eq(topOf, 204 + 35 - PayList.RowH / 2,
+                    "and the first one is beside the first portrait, at the game's own pitch");
+
+                string under = "";
+                foreach (PayBlockLine l in b.Lines) if (l.Slot < 0) under += l.Text + "|";
+                TestKit.Ok(under.Contains("позван Testy_Away · 4 div"),
+                    "the invite the panel did not name is still said under the block   [" + under + "]");
             }
             finally { f.Dispose(); }
         }

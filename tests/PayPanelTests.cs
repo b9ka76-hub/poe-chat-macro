@@ -50,6 +50,8 @@ namespace PoeChatMacro
             NoCalibrationNoRows();
             ACalibrationOnSomethingElseIsRefused();
             TheGamesOrderDecides();
+            AnInvitedManThePanelNamesIsSeated();
+            NoSeatWithoutANameMatch();
             AnUnreadOrderSaysSo();
             OnlyOneRowCarriesAClock();
             NothingAtAllWhenItIsOff();
@@ -555,6 +557,79 @@ namespace PoeChatMacro
             TestKit.Eq(last.Slot, -1, "the invited line claims no member");
             TestKit.Eq(last.Text, "позван Buyer5 · 4 div", "and says who it is waiting for");
             TestKit.Ok(last.Rect.Top >= Slot(w, 0).Rect.Bottom, "it is UNDER the anchored block");
+        }
+
+        // THE regression of 2026-12-24: every amount under the block, none beside a portrait. The
+        // ledger only leaves PayState.Invited on a join line the program attributes in the chat log,
+        // and his journal of that day has the panel holding 3, 4 and 5 men against 0 to 2 attributed
+        // («count=4 arrived=1», 00:36-00:37). So his rows sat at Invited with their price, and the
+        // seating pushed every Invited row under the block before it looked at the panel at all -
+        // which is «позван кто-то за 4 дивайна» and not one amount beside a man.
+        //
+        // The panel NAMING him is what seats him now. The ledger state only picks the words.
+        private static void AnInvitedManThePanelNamesIsSeated()
+        {
+            PayView v = View(His(), new string[] { "Buyer1", "Buyer2" },
+                Row("Buyer1", 4, 0, PayState.Invited),
+                Row("Buyer2", 7, 0, PayState.Invited),
+                Row("Buyer9", 4, 0, PayState.Invited));
+            v.OrderSlots = new int[] { 0, 1 };
+            PayBlock b = Build(v);
+
+            // Before the fix Slot() threw here: not one row was seated at all.
+            TestKit.Eq(Slot(b, 0).Text, "4 div  приглашён",
+                "a man the panel names is seated with his amount, whatever the chat log attributed");
+            TestKit.Eq(Slot(b, 1).Text, "7 div  приглашён", "and so is the man under him, with HIS");
+            TestKit.Eq(Slot(b, 0).Rect.Top, HisY0 + HisPitch / 2 - PayList.RowH / 2,
+                "beside the first portrait, at the game's own pitch");
+            TestKit.Eq(Slot(b, 1).Rect.Top, HisY0 + HisPitch + HisPitch / 2 - PayList.RowH / 2,
+                "and beside the second");
+
+            // And the one the panel does NOT name is still a line under the block, with his name,
+            // because nothing on screen shows it.
+            string under = "";
+            foreach (PayBlockLine l in b.Lines) if (l.Slot < 0) under += l.Text + "|";
+            TestKit.Ok(under.Contains("позван Buyer9 · 4 div"),
+                "an invite that has not walked in is still said under the block   [" + under + "]");
+            foreach (PayBlockLine l in b.Lines)
+                TestKit.Ok(!(l.Slot >= 0 && l.Text.Contains("Buyer9")),
+                    "and is seated beside nobody: the panel never named him");
+        }
+
+        // The rule that outranks every other: a label beside the WRONG man is worse than no label.
+        // A seat comes from an exact name match at a slot the reader returned, and from nothing else.
+        private static void NoSeatWithoutANameMatch()
+        {
+            // The panel holds somebody the ledger has never heard of: a row of his own, no amount.
+            PayView v = View(His(), new string[] { "Buyer1", "Stranger" },
+                Row("Buyer1", 4, 0, PayState.Invited),
+                Row("Buyer2", 9, 0, PayState.Invited));
+            v.OrderSlots = new int[] { 0, 1 };
+            PayBlock b = Build(v);
+            TestKit.Eq(Slot(b, 1).Text, PayList.OutsideList, "the stranger gets a row and no debt");
+            TestKit.Ok(Slot(b, 1).Text.IndexOf("div", StringComparison.Ordinal) < 0,
+                "nothing invents an amount for a man the ledger does not know");
+            foreach (PayBlockLine l in b.Lines)
+                TestKit.Ok(!(l.Slot >= 0 && l.Text.StartsWith("9 div", StringComparison.Ordinal)),
+                    "and Buyer2's 9 div is seated nowhere: the panel named somebody else there");
+
+            // A greyed row - the panel has a man there and no name could be read - is not a seat for
+            // whoever happens to be left over either.
+            PayView grey = View(His(), new string[] { "Buyer1", null },
+                Row("Buyer1", 4, 0, PayState.Invited),
+                Row("Buyer2", 9, 0, PayState.Invited));
+            grey.OrderSlots = new int[] { 0, 1 };
+            PayBlock g = Build(grey);
+            TestKit.Eq(Slot(g, 1).Text, PayList.NameUnread,
+                "an unread name says so and takes no amount");
+
+            // With no reading of the panel at all, an invite is seated nowhere: nothing says where
+            // anybody stands, and a guessed seat is the thing that must never happen.
+            PayView none = View(His(), null, Row("Buyer1", 4, 0, PayState.Invited));
+            PayBlock n = Build(none);
+            foreach (PayBlockLine l in n.Lines)
+                TestKit.Ok(!(l.Slot >= 0 && l.Text.Contains("div")),
+                    "with no reading, no amount is seated beside anybody");
         }
 
         private static void AnUnreadOrderSaysSo()

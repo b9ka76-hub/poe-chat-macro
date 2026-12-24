@@ -2295,7 +2295,19 @@ namespace PoeChatMacro
             RowsReading got = PartyRows.Read(live, ScreenGrab.ScreenWidth, ScreenGrab.ScreenHeight,
                                              true, now);
             lock (payLock) { payOrder = got; }
+            // Said once per VERDICT, never per poll: without it the journal of a round where not one
+            // amount sat beside a portrait cannot say whether the list ever got a reading to seat by.
+            string verdict = got.Seen + " members=" + got.Members + " named=" + got.AllNamed
+                           + " dy=" + got.LockedDy + " " + got.Why;
+            if (!string.Equals(verdict, payOrderSaid, StringComparison.Ordinal))
+            {
+                payOrderSaid = verdict;
+                J(Journal.Party, "list order: " + verdict);
+            }
         }
+
+        // The last verdict journalled by PayReadOrder. Watcher thread only, like PayReadOrder itself.
+        private string payOrderSaid = "";
 
         // What the list says, built under the same locks every other reader of this state uses.
         /// <summary>The owner could only see the party block by selling: it appears with the first
