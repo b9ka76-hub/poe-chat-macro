@@ -15,8 +15,10 @@
 // What a row does NOT hold is the player's name: the game's panel already shows it. Beside each
 // member there is only what the game does not say - what he owes and whether he has paid.
 //
-// Two things have no member to sit beside, so they go on their own lines UNDER the block:
-// somebody invited who has not arrived yet, and a row of the ledger the panel does not show.
+// A row is seated when, and only when, the panel's own reading NAMES that player at a slot - his
+// ledger state decides the WORDS in his line and never whether he gets one. A row the reading does
+// not name goes on its own line UNDER the block: somebody invited who has not arrived yet, and a row
+// of the ledger the panel does not show.
 
 using System;
 using System.Collections.Generic;
@@ -301,17 +303,36 @@ namespace PoeChatMacro
 
         private static void Seat(PayView view, List<Seated> seated, List<PayBlockLine> under)
         {
-            List<PayRowView> inParty = new List<PayRowView>();
-            for (int i = 0; i < view.Rows.Length; i++)
-            {
-                if (view.Rows[i].State == PayState.Invited)
-                    under.Add(Line(-1, PayPanelModel.InvitedLine(view.Rows[i]), RunRole.Ink, false));
-                else inParty.Add(view.Rows[i]);
-            }
+            // EVERY ledger row is a candidate for a seat, Invited included. It used to be that a row
+            // still reading Invited went under the block before the panel's own reading was looked at
+            // - and that is what the owner saw all of 2026-12-24: «позван кто-то за 4 дивайна» under
+            // the block and not one amount beside a portrait. A row only leaves Invited when the game
+            // writes a join line into the chat log that the program attributes, and in his journal of
+            // that day the panel held 3, 4 and 5 men while the log had attributed 0 to 2 of them
+            // (logs\journal, 00:36-00:37, «count=4 arrived=1»). So the men standing in his party were
+            // in the ledger, with their price, in state Invited, and by construction could never be
+            // seated.
+            //
+            // The panel NAMING a man at a slot is stronger evidence that he is standing there than
+            // the chat log is: it is the picture of the panel itself. So the reading decides the seat
+            // and the ledger state decides only the words in it. A row the reading does not name is
+            // still never seated - the rule that a label beside the wrong man is worse than no label
+            // is the name match, and that is untouched.
+            List<PayRowView> rows = new List<PayRowView>();
+            for (int i = 0; i < view.Rows.Length; i++) rows.Add(view.Rows[i]);
 
             if (view.Order == null)
             {
-                for (int i = 0; i < inParty.Count; i++) seated.Add(Seated.Of(i, inParty[i]));
+                // No reading at all: nothing says who stands where, so only the rows the GAME has
+                // already been seen to hold are seated, in the ledger's own order, and the list says
+                // overhead that the order is not the panel's. An invite that has not arrived has no
+                // portrait to sit beside under any reading, so it goes under either way.
+                int slot = 0;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (rows[i].State == PayState.Invited) under.Add(Waiting(rows[i]));
+                    else seated.Add(Seated.Of(slot++, rows[i]));
+                }
                 return;
             }
 
@@ -320,7 +341,7 @@ namespace PoeChatMacro
             // every row below it one portrait up - beside somebody else's name, and silently. Never
             // more rows than the game's panel can hold either: a reading that somehow came back with
             // six would put a row under the panel, where no member is.
-            bool[] taken = new bool[inParty.Count];
+            bool[] taken = new bool[rows.Count];
             for (int i = 0; i < view.Order.Length; i++)
             {
                 int slot = view.OrderSlots != null && i < view.OrderSlots.Length ? view.OrderSlots[i] : i;
@@ -331,15 +352,29 @@ namespace PoeChatMacro
                 // standing right there has left.
                 if (view.Order[i] == null) { seated.Add(Seated.Of(slot, SeatKind.Unread)); continue; }
 
-                int at = IndexOf(inParty, view.Order[i], taken);
+                int at = IndexOf(rows, view.Order[i], taken);
                 if (at < 0) { seated.Add(Seated.Of(slot, SeatKind.Outside)); continue; }
                 taken[at] = true;
-                seated.Add(Seated.Of(slot, inParty[at]));
+                seated.Add(Seated.Of(slot, rows[at]));
             }
-            // In the ledger, in the party, and not on the panel: he is somewhere else now. Said under
-            // the block rather than dropped, or the owner would lose a debt without being told.
-            for (int i = 0; i < inParty.Count; i++)
-                if (!taken[i]) under.Add(Line(-1, PayPanelModel.AwayLine(inParty[i]), Ink(inParty[i], false), false));
+            // Not named anywhere in the reading. Said under the block rather than dropped, or the
+            // owner would lose a debt without being told: an invite that has not walked in yet reads
+            // «позван X · 4 div», and a man the ledger has seen but the panel has not reads his own
+            // row - he is somewhere else now.
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (taken[i]) continue;
+                under.Add(rows[i].State == PayState.Invited
+                    ? Waiting(rows[i])
+                    : Line(-1, PayPanelModel.AwayLine(rows[i]), Ink(rows[i], false), false));
+            }
+        }
+
+        // Invited and not named by the panel: his own line under the block, where the NAME is needed
+        // because nothing else on screen shows it.
+        private static PayBlockLine Waiting(PayRowView row)
+        {
+            return Line(-1, PayPanelModel.InvitedLine(row), RunRole.Ink, false);
         }
 
         // The first row of that name that is not seated already. Two slots that read the SAME name -
