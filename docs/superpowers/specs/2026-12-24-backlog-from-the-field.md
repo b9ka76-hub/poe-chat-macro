@@ -34,6 +34,7 @@ full-party paste and the post-boss paste.
 
 ## Open, not from this list
 
-- **Pay rows beside the party portraits.** Blocked: the panel is read but counted
-  wrong (`screen 4` / `screen 5` against two who actually joined). Being measured
-  now - a price seated against the wrong portrait is worse than no price.
+- **Pay rows beside the party portraits.** The owner's standing ask and the work
+  in hand. The panel read itself is fine by his own verdict - the counting is not
+  the problem. What is missing is the seating: today the amounts live in a
+  separate box, and each buyer's amount has to stand next to his own portrait.
