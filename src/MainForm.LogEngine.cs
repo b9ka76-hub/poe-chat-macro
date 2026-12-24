@@ -351,6 +351,13 @@ namespace PoeChatMacro
             bool engineOn = inviteOn;
             parsed.FeedId = FeedOffer(raw, now,
                 engineOn && parsed.Kind == ChatKind.Whisper && !string.IsNullOrEmpty(parsed.Name));
+
+            // The boss paste (backlog item 2) is asked BEFORE the None return, because that is what
+            // a bark is: ChatLog.Parse knows nothing about NPC speech, so one of Zarokh's lines
+            // reads as Kind None and would be dropped on the line below. It is handed the RAW line
+            // and the channel, so HearBossLine can refuse a player who typed the phrase himself.
+            HearBossLine(raw, ChatLog.ParseFeed(raw).Channel, HeaderLevel(raw), now);
+
             if (parsed.Kind == ChatKind.None) return;
             // The overlay alone: the feed has the line, and the engine never
             // hears of it.
@@ -1057,6 +1064,10 @@ namespace PoeChatMacro
                 case ActionKind.PartyFilled:
                     J(Journal.Party, PartyFilledDetail(a.Text));
                     AnnouncePartyFull(a.Text);
+                    // The briefing for the newcomers (backlog item 1). Beside the push and not inside
+                    // it: AnnouncePartyFull returns early when Telegram is off, and the paste has
+                    // nothing to do with his phone.
+                    SayPartyFullPaste();
                     break;
                 case ActionKind.StopCycle:
                     J(Journal.Cycle, "stop asked: " + a.Text);

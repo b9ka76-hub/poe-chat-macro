@@ -25,7 +25,7 @@ namespace PoeChatMacro
     internal sealed partial class MainForm
     {
         private static readonly string[] SettingsSections =
-            { "Profile", "Chat and timing", "Typing and window", "Party and screen", "Auto-invite", "Telegram", "Updates" };
+            { "Profile", "Chat and timing", "Typing and window", "Party and screen", "Auto-invite", "Telegram", "Updates", "Pastes" };
 
         // The page's one Save sits at the bottom of the list column, where the mock puts it
         // (Mock.cs: top + 12 + 7 * RowH + 146). Its bottom edge (382) is also where the steps pane of
@@ -71,6 +71,7 @@ namespace PoeChatMacro
             BuildSettingsInvite(settingsPanels[4]);
             BuildSettingsTelegram(settingsPanels[5]);
             BuildSettingsUpdates(settingsPanels[6]);
+            BuildSettingsPastes(settingsPanels[7]);
 
             settingsNav.SelectedChanged += delegate { ShowSettingsSection(settingsNav.SelectedIndex); };
             int start = DebugStartSection();
@@ -222,6 +223,24 @@ namespace PoeChatMacro
             hkStop = Kit.Hotkey(s, wideX, y, wideW);
             hkStop.Key = (Keys)cfg.StopKey;
             hkStop.KeyChanged += delegate { RebindHotkeys(); };
+            y += Kit.FormPitch;
+
+            // Backlog item 3: one key raises the panel, bound like the two levers above it. The box
+            // is read by RebindShowHotkey through hkShow, the same way hkStart and hkStop are read,
+            // so the ask happens in the ONE place that asks and cannot be forgotten here.
+            Label showCap = Kit.Caption(s, "Show this window", 0, y);
+            hkShow = Kit.Hotkey(s, wideX, y, wideW);
+            hkShow.Key = (Keys)cfg.ShowKey;
+            hkShow.KeyChanged += delegate { RebindHotkeys(); };
+            Kit.Help(s, showCap,
+                "Одна клавиша поднимает это окно наверх и делает его активным: "
+                + "из свёрнутого, из-за игры, откуда угодно.\r\n\r\n"
+                + "Работает и когда впереди игра - в этом и смысл.\r\n\r\n"
+                + "По умолчанию клавиша не назначена.\r\n\r\n"
+                + "Не ставь ту же, что на Start, Stop или на макросе: дважды "
+                + "одну и ту же клавишу Windows не даёт, и в строке состояния "
+                + "появится \"окно: клавиша занята\".",
+                470);
             y += Kit.FormPitch;
 
             chkTop = Kit.Check(s, "Always on top", 0, y);
