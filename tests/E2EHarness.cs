@@ -441,6 +441,17 @@ namespace PoeChatMacro
             return OnUi(delegate { SetF(form, "wantedTitle", ""); });
         }
 
+        // "The game is in front", for the STRICT window test - the one a line with no job behind it has
+        // to pass (design v5, 5.10; MainForm.Sender.cs StrictlyTheGame). GameInFront above only answers
+        // the loose test, and no title answers the strict one here: this station has no foreground
+        // window at all. gameProbe is the seam the program keeps for exactly this and the handover
+        // scenarios already drive it; what it says is "the window this suite drives IS the one the
+        // program was told to type into", and the typing still ends in the sink.
+        public string GameIsThere()
+        {
+            return OnUi(delegate { SetF(form, "gameProbe", new Func<bool>(delegate { return true; })); });
+        }
+
         // One reading of the party panel, where the window cannot be given a
         // panel to read: the window's OWN engine decides and the window's OWN
         // ApplyInviteAction carries it out, under the window's engine lock,
@@ -700,6 +711,57 @@ namespace PoeChatMacro
                     if (journal[i][0] == kind && journal[i][1].IndexOf(text, StringComparison.Ordinal) >= 0) n++;
                 return n;
             }
+        }
+
+        // Two journal lines in the order the program wrote them: "" when the first stands before the
+        // second, both counted since the mark. Built like the readers above it, over the same parsed
+        // list - the pastes needed it because the ORDER of the stop and the briefing is the owner's
+        // own requirement ("the spam stops first"), and no reader here could read an order.
+        public string JournalOrder(string kindA, string textA, string kindB, string textB)
+        {
+            Pump();
+            lock (gate)
+            {
+                int a = FindLocked(kindA, textA), b = FindLocked(kindB, textB);
+                if (a < 0) return "no " + kindA + " line holding \"" + textA + "\" since the mark";
+                if (b < 0) return "no " + kindB + " line holding \"" + textB + "\" since the mark";
+                if (a < b) return "";
+                return kindB + " \"" + textB + "\" stands BEFORE " + kindA + " \"" + textA
+                    + "\" in the journal: " + JournalText("", true, "");
+            }
+        }
+
+        // The first line of that kind holding that text, since the mark. Under gate.
+        private int FindLocked(string kind, string text)
+        {
+            for (int i = journalMark; i < journal.Count; i++)
+                if (journal[i][0] == kind && journal[i][1].IndexOf(text, StringComparison.Ordinal) >= 0) return i;
+            return -1;
+        }
+
+        // Empties one of the owner's text panes the way he does: the real control's text is cleared
+        // on the window's own thread, so its TextChanged handler runs and writes its mirror field.
+        // The settings step cannot do it - "set <pane>.Text = " has its empty value trimmed off the
+        // step line - and emptying the mirror field instead would skip the very wiring under test.
+        // The mirror is read back here, named after the pane, so a pane that is not wired fails.
+        public string ClearPane(string pane)
+        {
+            string why = "";
+            string refused = OnUi(delegate
+            {
+                object c = F(form, pane);
+                if (c == null) { why = "no control in the field " + pane; return; }
+                Control box = c as Control;
+                if (box == null || !box.Visible) { why = pane + " is not visible: the owner could not clear it"; return; }
+                box.Text = "";
+                string mirror = pane == "panePastePartyFull" ? "pastePartyFullText"
+                    : pane == "panePasteBossDead" ? "pasteBossDeadText" : "";
+                if (mirror.Length == 0) { why = "no mirror field is known for " + pane; return; }
+                string got = (string)F(form, mirror);
+                if (got == null) why = pane + " was cleared and " + mirror + " is still null: the pane is not wired";
+                else if (got.Length > 0) why = pane + " was cleared and " + mirror + " still holds " + got.Length + " characters";
+            });
+            return refused.Length > 0 ? refused : why;
         }
 
         // except: the openings of lines this reader does not want back. More than one, because a

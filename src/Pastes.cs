@@ -424,7 +424,14 @@ namespace PoeChatMacro
         {
             int dropped;
             List<string> lines = Pastes.PartyLines(text, out dropped);
-            if (lines.Count == 0) return;                   // "" is his own "say nothing"
+            if (lines.Count == 0)
+            {
+                // "" is his own "say nothing" - and the journal has to SAY that is what happened.
+                // A paste that goes missing without a word reads exactly like one a bug dropped,
+                // which is the half-hour the owner would spend looking for the bug.
+                J(Journal.Say, "paste " + which + " not said: the box is empty");
+                return;
+            }
             J(Journal.Say, Pastes.Detail(which, lines.Count, dropped));
             // Direct, not Engine. Both pastes are said AFTER the thing that stopped the cycle - the
             // briefing after the full-party stop, the boss line after the run - and an Engine line

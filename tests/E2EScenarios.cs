@@ -459,7 +459,7 @@ namespace PoeChatMacro
             "log", "press", "hold", "release", "mark", "game-in-front", "count", "last", "nojournal",
             "field", "check", "frame", "panel", "seen", "phone", "tab", "press-text",
             "frame-read", "set", "click", "aged", "logsplit", "replace", "refuse", "gateway",
-            "hotkey", "clipboard", "rail-tab", "rail-click", "handover", "overlay" };
+            "hotkey", "clipboard", "rail-tab", "rail-click", "handover", "overlay", "paste" };
 
         public bool Expects
         {
@@ -805,6 +805,10 @@ namespace PoeChatMacro
                 // The widgets area's own step: what the overlay window really DRAWS, and what the feed
                 // behind it still holds (tests\E2EWidgetScenarios.cs, where its sub-words are listed).
                 case "overlay": detail = E2EWidgetScenarios.Step(h, st.Arg); return detail.Length == 0;
+                // The two pastes' own step: the order of two journal lines, and emptying one of the
+                // owner's panes through the real control (tests\E2EPasteScenarios.cs, where its
+                // sub-words are listed).
+                case "paste": detail = E2EPasteScenarios.Step(h, st.Arg); return detail.Length == 0;
             }
             detail = "no verb \"" + st.Verb + "\"";
             return false;

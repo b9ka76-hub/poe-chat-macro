@@ -106,6 +106,7 @@ rem to the one above: three worktrees add suites to this script at the same time
 >>"%RSP2%" echo "tests\CollectLedgerWiringTests.cs"
 >>"%RSP2%" echo "tests\LayoutTests.cs"
 >>"%RSP2%" echo "tests\PasteWiringTests.cs"
+>>"%RSP2%" echo "tests\E2EPasteScenarios.cs"
 "%CSC%" @"%RSP2%"
 if errorlevel 1 (del "%RSP2%" 2>nul & popd & exit /b 1)
 del "%RSP2%" 2>nul
