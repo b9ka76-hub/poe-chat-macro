@@ -996,7 +996,7 @@ namespace PoeChatMacro
             // The handover goes FIRST. Every cancel withdraws what the run had queued; closing is one of the
             // two that withdraw even AFTER the click (M5, MainForm.Handover.cs HandoverWithdraws): the
             // window is going, so nothing is left to type them (7.4).
-            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); if (HandoverRunning()) CancelHandover("closing"); DropPartyFullPaste("closing"); CloseOverlay(); StopWatcher(null); StopMacro(); CloseSender(); lock (pollGate) { pollerRun = false; } };
+            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); if (HandoverRunning()) CancelHandover("closing"); DropPartyFullPaste("closing"); CloseOverlay(); StopWatcher(null); StopMacro(); CloseSender(); StopPollerAndWait(); };
         }
 
         // Shown, not constructed: the suite builds forms it never shows, and

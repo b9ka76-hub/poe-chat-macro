@@ -279,6 +279,11 @@ namespace PoeChatMacro
             // The handover's controller. Read before the close, like the two above: the field is nulled on
             // the UI thread, which may never run again once the window is going.
             Thread handover = f == null ? null : F(f, "handoverThread") as Thread;
+            // The Telegram poller, read BEFORE the close like the three above:
+            // the field alone says nothing once the thread has nulled it, and
+            // the thread outliving the window is the thing that matters - the
+            // owner closes the program and it goes on asking Telegram.
+            Thread tgPoller = f == null ? null : F(f, "poller") as Thread;
 
             if (f != null && !f.IsDisposed)
             {
@@ -297,6 +302,11 @@ namespace PoeChatMacro
             while (f != null && (int)F(f, "poolThreads") > 0 && pool.ElapsedMilliseconds < ThreadLimitMs) Thread.Sleep(PollMs);
             if (f != null && (int)F(f, "poolThreads") > 0) left.Add("a classifier thread is still alive");
             if (f != null && F(f, "poller") != null) left.Add("the Telegram poller is still alive");
+            // No join and no wait on purpose: the window's own close path waits
+            // for it (MainForm.StopPollerAndWait), so by the time its thread has
+            // ended the poller has ended too. A sleep here would hide that.
+            if (tgPoller != null && tgPoller.IsAlive)
+                left.Add("the Telegram poller's thread outlived the window");
             Pump();
             lock (gate) { if (heldTooLong) left.Add("a held line waited past " + HoldLimitMs + " ms"); }
 

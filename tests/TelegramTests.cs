@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -30,6 +31,7 @@ namespace PoeChatMacro
             ConflictedAndRefusals();
             RateLimitWait();
             PollingOverTheWire();
+            AnAbortedPollComesBackAtOnce();
             UploadSendsThreeDays();
         }
 
@@ -950,6 +952,104 @@ namespace PoeChatMacro
                 try { listener.Stop(); } catch (Exception) { }
                 try { listener.Close(); } catch (Exception) { }
                 try { Directory.Delete(root, true); } catch (Exception) { }
+            }
+        }
+
+        // getUpdates is the one call this program makes that is MEANT to hang:
+        // Telegram holds it for the long-poll timeout. The window that is
+        // closing cannot wait that out, so Poll hands the request over the
+        // moment it exists and the caller aborts it.
+        //
+        // The listener here accepts and then answers NOTHING, which is the
+        // shape of a long poll that has not come back yet. Without the hand-over
+        // this test waits the whole client timeout; with it, the call is back
+        // in well under a second. Measured against the fix on 2026-12-24.
+        private static void AnAbortedPollComesBackAtOnce()
+        {
+            TestKit.Suite("Telegram: a poll in the air can be aborted");
+
+            string prefix = "http://127.0.0.1:8783/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(prefix);
+            try { listener.Start(); }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "could not open a local listener: " + ex.Message);
+                return;
+            }
+
+            // Holds every request open: it reads the body, keeps the context and
+            // never writes an answer, so the caller sits in GetResponse.
+            var held = new List<HttpListenerContext>();
+            var serve = new Thread(delegate()
+            {
+                while (true)
+                {
+                    HttpListenerContext ctx;
+                    try { ctx = listener.GetContext(); }
+                    catch (Exception) { return; }
+                    try
+                    {
+                        if (ctx.Request.HasEntityBody)
+                            using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                                r.ReadToEnd();
+                    }
+                    catch (Exception) { }
+                    lock (held) held.Add(ctx);
+                }
+            });
+            serve.IsBackground = true;
+            serve.Start();
+
+            string was = Tg.Api;
+            Tg.Api = prefix;
+            try
+            {
+                HttpWebRequest[] born = new HttpWebRequest[1];
+                var inTheAir = new ManualResetEvent(false);
+                string raw = null, error = null;
+                bool ok = true;
+                var caller = new Thread(delegate()
+                {
+                    ok = Tg.Poll("111:ABORT", 0, 15000, delegate(HttpWebRequest req)
+                    {
+                        born[0] = req;
+                        inTheAir.Set();
+                    }, out raw, out error);
+                });
+                caller.IsBackground = true;
+                caller.Start();
+
+                TestKit.Ok(inTheAir.WaitOne(5000),
+                    "Poll hands the request over the moment it exists, before it waits on an answer");
+                HttpWebRequest req2 = born[0];
+                TestKit.Ok(req2 != null, "and what it hands over is the request itself");
+
+                // It must really be waiting: a poll that had already come back
+                // would make the abort below prove nothing.
+                TestKit.Ok(caller.IsAlive, "the poll is still in the air against a listener that answers nothing");
+
+                var took = Stopwatch.StartNew();
+                if (req2 != null) req2.Abort();
+                bool left = caller.Join(3000);
+                took.Stop();
+                TestKit.Ok(left, "an aborted poll comes back instead of waiting its timeout out");
+                TestKit.Ok(left && took.ElapsedMilliseconds < 3000,
+                    "and it comes back at once: " + took.ElapsedMilliseconds + " ms, not the 15000 ms of the poll");
+                TestKit.Ok(!ok && (error ?? "").Length > 0,
+                    "it reports the abort as an ordinary error rather than throwing: " + (error ?? "(none)"));
+            }
+            finally
+            {
+                Tg.Api = was;
+                lock (held)
+                {
+                    for (int i = 0; i < held.Count; i++)
+                    { try { held[i].Response.Abort(); } catch (Exception) { } }
+                    held.Clear();
+                }
+                try { listener.Stop(); } catch (Exception) { }
+                try { listener.Close(); } catch (Exception) { }
             }
         }
 

@@ -428,6 +428,19 @@ namespace PoeChatMacro
         // answer arrives before our own socket gives up. Nothing is locked here.
         public static bool Poll(string token, long offset, int timeoutMs, out string raw, out string error)
         {
+            return Poll(token, offset, timeoutMs, null, out raw, out error);
+        }
+
+        // The same, with the request handed to `born` the moment it exists.
+        // getUpdates is the one call this program makes that is MEANT to hang:
+        // Telegram holds it for the long-poll timeout, twelve seconds of the
+        // fifteen below. A window that is closing cannot wait that out, so the
+        // caller keeps the request and aborts it - the thread then comes back
+        // with a WebException, which Failed() turns into an ordinary error,
+        // and the loop sees it was asked to stop.
+        public static bool Poll(string token, long offset, int timeoutMs,
+                                Action<HttpWebRequest> born, out string raw, out string error)
+        {
             raw = "";
             error = "";
             if (Trim(token).Length == 0) { error = "не заполнен токен бота"; return false; }
@@ -438,7 +451,7 @@ namespace PoeChatMacro
             string body = "offset=" + offset.ToString(CultureInfo.InvariantCulture)
                 + "&timeout=" + wait.ToString(CultureInfo.InvariantCulture)
                 + "&allowed_updates=" + Uri.EscapeDataString("[\"message\",\"callback_query\"]");
-            string answer = Post(UpdatesUrl(token), body, timeoutMs, out error);
+            string answer = Post(UpdatesUrl(token), body, timeoutMs, born, out error);
             if (answer == null) return false;
             if (!Ok(answer)) { error = Description(answer); return false; }
             raw = answer;
@@ -840,12 +853,24 @@ namespace PoeChatMacro
 
         private static string Post(string url, string body, int timeoutMs, out string error)
         {
+            return Post(url, body, timeoutMs, null, out error);
+        }
+
+        private static string Post(string url, string body, int timeoutMs,
+                                   Action<HttpWebRequest> born, out string error)
+        {
             return PostBytes(url, Encoding.UTF8.GetBytes(body),
-                "application/x-www-form-urlencoded", timeoutMs, out error);
+                "application/x-www-form-urlencoded", timeoutMs, born, out error);
         }
 
         private static string PostBytes(string url, byte[] data, string contentType,
                                         int timeoutMs, out string error)
+        {
+            return PostBytes(url, data, contentType, timeoutMs, null, out error);
+        }
+
+        private static string PostBytes(string url, byte[] data, string contentType,
+                                        int timeoutMs, Action<HttpWebRequest> born, out string error)
         {
             error = "";
             try
@@ -858,6 +883,7 @@ namespace PoeChatMacro
                 req.ReadWriteTimeout = timeoutMs;
                 req.UserAgent = "PoEChatMacro";
                 req.ContentLength = data.Length;
+                if (born != null) born(req);
                 using (Stream s = req.GetRequestStream()) s.Write(data, 0, data.Length);
                 return Read(req);
             }

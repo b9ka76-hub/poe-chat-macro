@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -487,6 +488,19 @@ namespace PoeChatMacro
             return say;
         }
         private Thread poller;                    // under pollGate
+        // The poller waits on this, never on a sleep running out: a window that
+        // is closing sets it and the thread notices at once. Reset when a
+        // poller is started, so a later round is not stopped by an older set.
+        private readonly ManualResetEvent pollerStop = new ManualResetEvent(false);
+        // The getUpdates that is in the air right now, under pollGate. It is
+        // the one call that is meant to hang - Telegram holds it twelve seconds
+        // - so the stop aborts it rather than waiting it out.
+        private HttpWebRequest livePoll;
+        // How long the closing window waits for the poller thread. The thread
+        // is woken by an event and its request is aborted, so it comes back in
+        // milliseconds; this is the bound on being wrong about that, and a
+        // breach is journaled rather than passed over.
+        private const int PollerExitMs = 3000;
         private long tgOffset;                    // the poller thread only
         private bool tgDrained;                   // the poller thread only
         private sealed class TgLine { public int Id; public DateTime At; }
@@ -562,6 +576,48 @@ namespace PoeChatMacro
             }
         }
 
+        // Tells the poller to stop and makes sure it can hear: the flag goes
+        // down, the event goes up, and the getUpdates in the air is aborted.
+        // Returns the thread, for a caller that must see it gone.
+        private Thread SignalPollerStop()
+        {
+            Thread t;
+            HttpWebRequest live;
+            lock (pollGate)
+            {
+                pollerRun = false;
+                t = poller;
+                live = livePoll;
+            }
+            try { pollerStop.Set(); }
+            catch (ObjectDisposedException) { }
+            if (live != null)
+            {
+                // Abort throws into the polling thread, which is the point.
+                try { live.Abort(); }
+                catch (Exception ex) { J(Journal.Error, "poller: the poll in the air could not be aborted: " + ex.Message); }
+            }
+            return t;
+        }
+
+        // The window is closing. The poller must be GONE by then, not "soon":
+        // the owner closes the program and a thread of it left behind goes on
+        // asking Telegram for updates. Signalling alone used to be all this
+        // did, and the thread could be anywhere inside a twelve-second long
+        // poll, so whether it had left when the window went was chance.
+        //
+        // Waiting here is a wait on a thread that has been woken and whose
+        // request has been aborted - milliseconds - never a wait on Telegram:
+        // the deletes the poller does on its way out were moved off this thread
+        // for exactly that reason (PollerLoop).
+        private void StopPollerAndWait()
+        {
+            Thread t = SignalPollerStop();
+            if (t == null) return;
+            if (!t.Join(PollerExitMs))
+                J(Journal.Error, "poller: still alive " + PollerExitMs + " ms after the window asked it to stop");
+        }
+
         private void EnsureTgPoller()
         {
             try
@@ -570,9 +626,14 @@ namespace PoeChatMacro
                 lock (pollGate)
                 {
                     if (!live) return;
-                    if (poller != null) { pollerRun = true; return; }
+                    // The event too, not only the flag: a round starting again
+                    // before the last poller has finished leaving reuses that
+                    // thread, and a stop event still standing would make every
+                    // PollSleep return at once - a hot loop against Telegram.
+                    if (poller != null) { pollerRun = true; pollerStop.Reset(); return; }
                     if (tgChatBusy) return;       // "Find my chat" is on getUpdates
                     pollerRun = true;
+                    pollerStop.Reset();
                     poller = new Thread(PollerLoop);
                     poller.IsBackground = true;
                     poller.Name = "tg-poller";
@@ -592,7 +653,7 @@ namespace PoeChatMacro
         {
             try
             {
-                lock (pollGate) { pollerRun = false; }
+                SignalPollerStop();
                 if (!HasPhoneLeftovers()) return;
                 var t = new Thread(delegate() { TgDropAll("round ended"); });
                 t.IsBackground = true;
@@ -660,7 +721,14 @@ namespace PoeChatMacro
                 J(Journal.Error, "poller died: " + ex);
             }
             J(Journal.Tg, "poller: stop");
-            TgDropAll("poller stopped");
+            // On its own thread: these are network deletes, and the closing
+            // window waits for THIS thread. A window may not wait on Telegram.
+            if (HasPhoneLeftovers())
+            {
+                var drop = new Thread(delegate() { TgDropAll("poller stopped"); });
+                drop.IsBackground = true;
+                drop.Start();
+            }
         }
 
         private void PollOnce()
@@ -675,7 +743,14 @@ namespace PoeChatMacro
                 // or an old typed line must not act on a new run.
                 bool first = !tgDrained;
                 string raw, error;
-                if (!Tg.Poll(token, tgOffset, first ? 3000 : PollMs, out raw, out error))
+                bool pok = Tg.Poll(token, tgOffset, first ? 3000 : PollMs,
+                    delegate(HttpWebRequest req) { lock (pollGate) { livePoll = req; } },
+                    out raw, out error);
+                lock (pollGate) { livePoll = null; }
+                // Our own abort, not Telegram going wrong: the loop above is
+                // about to end anyway and the journal is not told off for it.
+                if (!pollerRun) return;
+                if (!pok)
                 {
                     J(Journal.Tg, TgDetail("poll", false, error));
                     bool conflict = Tg.Conflicted(error);
@@ -729,9 +804,13 @@ namespace PoeChatMacro
             if (got == 0 && sw.ElapsedMilliseconds < 1000) PollSleep(1000);
         }
 
+        // Interruptible on purpose: the old loop checked the flag every 100 ms
+        // and so ended because a sleep ran out. This ends because it was told.
         private void PollSleep(int ms)
         {
-            for (int slept = 0; slept < ms && pollerRun; slept += 100) Thread.Sleep(100);
+            if (!pollerRun) return;
+            try { pollerStop.WaitOne(ms); }
+            catch (ObjectDisposedException) { }
         }
 
         // The message_id of the update's own message. TgUpdate does not carry
