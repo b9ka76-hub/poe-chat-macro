@@ -124,12 +124,92 @@ namespace PoeChatMacro
             TestKit.Check(seen.Count == 5, "the generated corpus reaches all five labels", seen.Count + " seen");
         }
 
+        // Explain must agree with ByWords ALWAYS - that is the property that
+        // keeps the explanation the owner is shown honest - and both must
+        // agree with the frozen code EXCEPT where a rule was changed on
+        // purpose since. Two have been:
+        //
+        //   2026-12-24, the refusal guard: a negation or a put-off ahead of a
+        //   buy word suppresses the Buy whichever list the word sits in, not
+        //   only in the weak list. "не возьму" was invited before it.
+        //   2026-12-24, the other keyboard layout: a line that matched
+        //   NOTHING is read a second time through the ЙЦУКЕН/QWERTY table and
+        //   an invite may be taken from that reading. "uj" is "го".
+        //
+        // So the corpus is PARTITIONED rather than the oracle weakened: on
+        // every line neither rule can touch, old == new == Explain exactly as
+        // before; on the rest, ChangeIsAllowed below pins the direction of the
+        // change, re-derived from the frozen code and from a copy of the
+        // guard that lives here, not from the classifier's own.
         private static bool SameAsOld(Vocabulary voc, string[] history, string text)
         {
             Verdict old = OldWords.ByWords(voc, history, text);
             Verdict now = Classifier.ByWords(voc, history, text);
             Verdict why = Classifier.Explain(voc, history, text).Verdict;
-            return Same(old, now) && Same(old, why);
+
+            // The deciding path and the explaining path never disagree, on
+            // any line, changed rule or not.
+            if (!Same(now, why)) return false;
+
+            if (Same(old, now)) return true;
+            return ChangeIsAllowed(voc, history, text, old, now);
+        }
+
+        // A verdict may differ from the frozen one in exactly two ways.
+        private static bool ChangeIsAllowed(Vocabulary voc, string[] history, string text,
+            Verdict old, Verdict now)
+        {
+            // 1. A refused line loses its Buy. It may land anywhere the rules
+            //    put a line with no buy word in it - Junk, or a Question when
+            //    it names a topic - but it may never GAIN a Buy.
+            if (OldRefused(text) || OldRefused(Joined(history, text)))
+                if (old.Label == ChatLabel.Buy && now.Label != ChatLabel.Buy) return true;
+
+            // 2. A line the frozen code read as nothing at all becomes a Buy,
+            //    and only because its other-layout reading is a Buy to the
+            //    frozen code itself.
+            if (old.Label == ChatLabel.Junk && now.Label == ChatLabel.Buy)
+            {
+                string flipped = Layout.Flip(text);
+                if (OldWords.ByWords(voc, null, flipped).Label == ChatLabel.Buy) return true;
+                string together = Joined(history, text);
+                if (together.Length > 0
+                    && OldWords.ByWords(voc, null, Layout.Flip(together)).Label == ChatLabel.Buy) return true;
+            }
+            return false;
+        }
+
+        private static string Joined(string[] history, string text)
+        {
+            if (history == null || history.Length == 0) return "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < history.Length; i++)
+            {
+                if (string.IsNullOrEmpty(history[i])) continue;
+                sb.Append(history[i]).Append(' ');
+            }
+            if (sb.Length == 0) return "";
+            sb.Append(text == null ? "" : text);
+            return sb.ToString();
+        }
+
+        // The guard as this file understands it, written out here so the
+        // property is not checked against the very code it is checking. Kept
+        // deliberately coarse: it may say "refused" where the classifier would
+        // not, and the worst that does is let a verdict through unexamined -
+        // which the OTHER direction of the check (no new Buy) still pins.
+        private static bool OldRefused(string text)
+        {
+            string low = (text == null ? "" : text).Trim().ToLowerInvariant();
+            if (low.Length == 0) return false;
+            for (int i = 0; i < OldWords.PutOffParts.Length; i++)
+                if (low.IndexOf(OldWords.PutOffParts[i], StringComparison.Ordinal) >= 0) return true;
+            List<string> words = Classifier.Words(low);
+            if (words.Count == 0) return false;
+            bool no = words[0] == "не" || words[0] == "нет" || words[0] == "not"
+                || words[0] == "no" || words[0] == "dont" || words[0] == "never";
+            bool asks = low.IndexOf('?') >= 0 || low.IndexOf("шь", StringComparison.Ordinal) >= 0;
+            return no && !asks;
         }
 
         private static bool Same(Verdict a, Verdict b)
@@ -235,7 +315,13 @@ namespace PoeChatMacro
                 string text = Gen(rnd, pool);
                 string[] history = rnd.Next(3) == 0 ? new string[] { Gen(rnd, pool) } : null;
                 WhyWords w = Classifier.Explain(d, history, text);
-                string read = w.UsedHistory ? history[0] + " " + text : text;
+                // What the rules read, said by the explanation itself rather
+                // than guessed here: the joined history, or the other-layout
+                // reading. An entry named off a reading the owner never typed
+                // has to be shown WITH that reading, which is what ReadAs is.
+                string read = w.ReadAs.Length > 0
+                    ? w.ReadAs
+                    : (w.UsedHistory ? history[0] + " " + text : text);
                 if (!Consistent(d, w, read) && bad++ == 0)
                     first = Show(text) + " " + w.Rule + "/" + w.List + "/" + w.Entry;
             }
@@ -258,6 +344,18 @@ namespace PoeChatMacro
                 case "buy":
                     if (w.Verdict.Label != ChatLabel.Buy) return false;
                     return w.List == "Buy" ? Part(d.BuyParts, w.Entry, low) : Word(d.BuyWords, w.Entry, words);
+                case "buy-layout":
+                    // The same three lists as a plain buy, read against the
+                    // other-layout text, which the explanation has to carry:
+                    // an entry named off a reading nobody can see is exactly
+                    // what this property exists to catch. That the reading IS
+                    // the flip of the message is pinned in LayoutTests, where
+                    // the message is known.
+                    if (w.Verdict.Label != ChatLabel.Buy) return false;
+                    if (w.ReadAs.Length == 0) return false;
+                    if (w.List == Classifier.ListBuy) return Part(d.BuyParts, w.Entry, low);
+                    if (w.List == Classifier.ListBuyWords) return Word(d.BuyWords, w.Entry, words);
+                    return words.Count <= 2 && Word(Vocabulary.WeakBuyWords, w.Entry, words);
                 case "weak-buy":
                     return w.Verdict.Label == ChatLabel.Buy && words.Count <= 2
                         && Word(Vocabulary.WeakBuyWords, w.Entry, words);

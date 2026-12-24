@@ -24,6 +24,8 @@ namespace PoeChatMacro
             TheFlipDoesNotInvite();
             NewPhrasings();
             RefusalsAndPostponements();
+            TheExplanationQuotesTheReading();
+            HisOwnWordsComeFirst();
             ReadByTheEngineItself();
         }
 
@@ -208,6 +210,55 @@ namespace PoeChatMacro
             // Without that exception both of these are turned down.
             Buy("не примешь в пати");
             Buy("нет места?");
+        }
+
+        // An invite the owner cannot account for is the complaint the whole
+        // feature exists to answer, so an entry named off the other-layout
+        // reading has to arrive WITH that reading. "vtcnokay" was explained as
+        // the entry "мест", which is nowhere in the line he typed - it is in
+        // "местщлфн", which he never saw.
+        private static void TheExplanationQuotesTheReading()
+        {
+            WhyWords w = Classifier.Explain(Vocabulary.Default(), null, "vtcnokay");
+            TestKit.Eq(w.Rule, Classifier.RuleLayout, "\"vtcnokay\" is decided on the other layout");
+            TestKit.Eq(w.ReadAs, Layout.Flip("vtcnokay"), "...and the explanation quotes that reading");
+            TestKit.Ok(w.ReadAs.IndexOf(w.Entry, StringComparison.Ordinal) >= 0,
+                "the entry it names is in the reading it quotes");
+            TestKit.Ok("vtcnokay".IndexOf(w.Entry, StringComparison.Ordinal) < 0,
+                "...and is NOT in the line as he typed it, which is why the reading is shown");
+
+            // A line decided on its own words quotes nothing: there is nothing
+            // to explain beyond the line itself.
+            TestKit.Eq(Classifier.Explain(Vocabulary.Default(), null, "пати").ReadAs, "",
+                "a plain buy quotes no other reading");
+
+            // The earlier messages are a reading too, and the entry may sit in
+            // one of them - so they are quoted on the same terms.
+            WhyWords h = Classifier.Explain(Vocabulary.Default(), new string[] { "хочу" }, "сейчас");
+            TestKit.Eq(h.ReadAs, "хочу сейчас", "a verdict from the history quotes the joined reading");
+            TestKit.Ok(h.UsedHistory, "...and says it came from the history");
+        }
+
+        // The order of resort. The layout reading is a GUESS about which
+        // keyboard he had on; his own words, alone or in sequence, are not.
+        // The flip used to run inside the single-message pass and pre-empted
+        // the history: a question the earlier messages were answering was
+        // invited instead.
+        private static void HisOwnWordsComeFirst()
+        {
+            string[] about = new string[] { "сколько поинтов дают" };
+
+            // Alone, this line is only an invite because of the layout.
+            WhyWords alone = Classifier.Explain(Vocabulary.Default(), null, "аujnjd");
+            TestKit.Eq(alone.Rule, Classifier.RuleLayout, "alone, the mojibake line is an invite");
+
+            // With what he wrote a moment earlier, it is the question it
+            // belongs to - and the layout never gets a say.
+            WhyWords with = Classifier.Explain(Vocabulary.Default(), about, "аujnjd");
+            TestKit.Eq(with.Verdict.Label, ChatLabel.Question, "with his earlier message it is a question");
+            TestKit.Eq(with.Verdict.Topic, "points", "...about the one topic he named");
+            TestKit.Ok(with.Rule != Classifier.RuleLayout, "the history answered it, not the layout");
+            TestKit.Ok(with.UsedHistory, "...and the explanation says so");
         }
 
         private static void NotReadByLayout(string text)

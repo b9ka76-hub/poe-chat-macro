@@ -455,6 +455,18 @@ namespace PoeChatMacro
         // True when the verdict came from the message read together with the
         // person's earlier ones, so the entry may sit in an earlier message.
         public bool UsedHistory;
+        // The text the rules actually read, when that is NOT the message as
+        // it was typed: the earlier messages joined to this one, or the same
+        // keys read on the other keyboard layout. "" means the message
+        // itself.
+        //
+        // Without this an explanation can name an entry that is nowhere in
+        // the line the owner is looking at - "vtcnokay" was explained as the
+        // entry "мест", which is only in its other-layout reading
+        // "местщлфн". An invite he cannot account for is the complaint this
+        // whole feature exists to answer, so whoever shows the explanation
+        // shows this beside it ("прочитано на другой раскладке: ...").
+        public string ReadAs;
 
         public WhyWords(Verdict verdict, string rule, string list, string entry)
         {
@@ -463,6 +475,7 @@ namespace PoeChatMacro
             List = list == null ? "" : list;
             Entry = entry == null ? "" : entry;
             UsedHistory = false;
+            ReadAs = "";
         }
     }
 
@@ -530,35 +543,71 @@ namespace PoeChatMacro
 
         // ByWords with its reason. ByWords IS this function, so the reason
         // shown to the owner can never disagree with the verdict acted on.
+        // The order of resort, weakest last:
+        //   1. the message as it was typed;
+        //   2. the message read together with the person's earlier ones;
+        //   3. the same keys read on the other keyboard layout, of the
+        //      message and then of the joined reading.
+        //
+        // The layout reading used to sit inside the single-message pass, and
+        // that was wrong: it pre-empted the history path. A line the earlier
+        // messages would have ANSWERED fired on a guessed layout instead
+        // (measured 2026-12-24 on the generated corpus: "ещё аujnjd" flips to
+        // "to` fготов" and was invited, where the question it belonged to was
+        // being answered before). His own words - alone or in sequence - come
+        // before any guess about which keyboard he had on.
         public static WhyWords Explain(Vocabulary voc, string[] history, string text)
         {
             if (voc == null) voc = Active;
-            WhyWords v = Core(voc, text);
-            if (history == null || history.Length == 0) return v;
-            if (v.Verdict.Label != ChatLabel.Junk) return v;
-            if (MatchedJunk(voc, text)) return v;
+            WhyWords v = ReadOnce(voc, text);
+            // Anything but silence is a verdict the message earned itself.
+            if (v.Rule != RuleDefault) return v;
 
+            string together = Join(history, text);
+            if (together.Length > 0)
+            {
+                WhyWords joined = ReadOnce(voc, together);
+                // Context can turn silence into an action, never the other way
+                // round: a joined reading that is still Junk leaves the
+                // message as it was.
+                if (joined.Verdict.Label != ChatLabel.Junk)
+                {
+                    joined.UsedHistory = true;
+                    // The entry may sit in an earlier message, so the same rule
+                    // holds here: what is named must be findable in what was read.
+                    joined.ReadAs = together;
+                    return joined;
+                }
+            }
+
+            WhyWords flip = ByLayout(voc, text);
+            if (flip.Rule == RuleLayout) return flip;
+            if (together.Length > 0)
+            {
+                flip = ByLayout(voc, together);
+                if (flip.Rule == RuleLayout)
+                {
+                    flip.UsedHistory = true;
+                    return flip;
+                }
+            }
+            return v;
+        }
+
+        // The person's earlier messages with this one at the end, or "" when
+        // there are none to read.
+        private static string Join(string[] history, string text)
+        {
+            if (history == null || history.Length == 0) return "";
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < history.Length; i++)
             {
                 if (string.IsNullOrEmpty(history[i])) continue;
                 sb.Append(history[i]).Append(' ');
             }
-            if (sb.Length == 0) return v;
+            if (sb.Length == 0) return "";
             sb.Append(text == null ? "" : text);
-
-            WhyWords joined = Core(voc, sb.ToString());
-            if (joined.Verdict.Label == ChatLabel.Junk) return v;
-            joined.UsedHistory = true;
-            return joined;
-        }
-
-        // True when the message earned its Junk label, rather than falling
-        // through to it for want of anything to match.
-        private static bool MatchedJunk(Vocabulary voc, string text)
-        {
-            string low = (text == null ? "" : text).Trim().ToLowerInvariant();
-            return HasAnyPart(low, voc.JunkParts) || HasAnyPart(low, voc.ItemParts);
+            return sb.ToString();
         }
 
         // The list names the vocabulary editor shows, so an explanation points
@@ -579,20 +628,21 @@ namespace PoeChatMacro
         public const string RuleDefault = "default";
         public const string RuleLayout = "buy-layout";
 
-        // The rules, then - only for a line that matched NOTHING - the same
-        // rules again over the line read on the other keyboard layout.
+        // The line read on the other keyboard layout: an invite, or nothing.
+        // The caller tells the two apart by Rule == RuleLayout.
         //
-        // Three things keep the second reading from inventing buyers:
-        //   * it runs only on rule "default", so no line that already has a
-        //     verdict can have it changed, junk and thanks least of all;
-        //   * only a Buy is taken from it. A flipped line that reads as a
-        //     question or an insult is mojibake coincidence, not a buyer;
-        //   * the flip is a second CANDIDATE, never a correction: the
-        //     original text is what the rest of the program carries on with.
-        private static WhyWords Core(Vocabulary voc, string text)
+        // What keeps this from inventing buyers:
+        //   * Explain reaches it only for a line that matched NOTHING, as
+        //     itself and together with the earlier messages, so no verdict
+        //     can be taken away - junk and thanks least of all;
+        //   * a line the buy lists turned down is not re-read at all;
+        //   * only a Buy is taken from it;
+        //   * it is a second CANDIDATE, never a correction: the original text
+        //     is what the rest of the program carries on with, and ReadAs is
+        //     what the explanation quotes.
+        private static WhyWords ByLayout(Vocabulary voc, string text)
         {
-            WhyWords v = ReadOnce(voc, text);
-            if (v.Rule != RuleDefault) return v;
+            WhyWords nothing = Because(ChatLabel.Junk, TopicId.None, RuleDefault, "", "");
 
             // A line the buy lists turned down matched "nothing" only because
             // it was turned down, and re-reading it on the other layout walks
@@ -601,15 +651,18 @@ namespace PoeChatMacro
             // 2026-12-24 - six refusals were invited this way before the
             // second reading learned to ask the same question.
             string plain = (text == null ? "" : text.Trim()).ToLowerInvariant();
-            if (Refused(plain, Words(plain))) return v;
+            if (Refused(plain, Words(plain))) return nothing;
 
             string flipped = Layout.Flip(text);
-            if (flipped.Length == 0 || flipped == (text == null ? "" : text.ToLowerInvariant()))
-                return v;
+            if (flipped.Length == 0 || flipped == plain) return nothing;
 
+            // Only a Buy is taken from it. A flipped line that reads as a
+            // question or an insult is mojibake coincidence, not a buyer.
             WhyWords other = ReadOnce(voc, flipped);
-            if (other.Verdict.Label != ChatLabel.Buy) return v;
-            return new WhyWords(other.Verdict, RuleLayout, other.List, other.Entry);
+            if (other.Verdict.Label != ChatLabel.Buy) return nothing;
+            WhyWords why = new WhyWords(other.Verdict, RuleLayout, other.List, other.Entry);
+            why.ReadAs = flipped;
+            return why;
         }
 
         // The rules in the order they are tried. First match wins; the order
