@@ -520,6 +520,14 @@ namespace PoeChatMacro
             RememberPosted(Sender.Post(line, LineSource.Engine, null, when));
         }
 
+        // A paste's line. Direct, because a paste is said after the cycle has been stopped and an
+        // Engine line is held back then unless "type when stopped" is ticked (see SayPaste).
+        private void PostPasteLine(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            RememberPosted(Sender.Post(line, LineSource.Direct, null, DateTime.UtcNow));
+        }
+
         // A method, not a property: the wiring suite reaches it by reflection
         // and a property would hide behind get_InboxCount.
         //
@@ -729,6 +737,9 @@ namespace PoeChatMacro
             // The counter and the invited list have just been cleared, so
             // anything the last round left in the send queue goes with them.
             DropQueuedLines();
+            // And a briefing the last round armed and never said. It greets THAT party; typed into
+            // this one it reads as a round that has already filled, in front of the first advert.
+            DropPartyFullPaste("a new round");
             string priceSays = PriceWarning(CurrentMessage(), askPriceDiv);
             if (priceSays.Length > 0)
             {
@@ -812,6 +823,8 @@ namespace PoeChatMacro
             // is the one predicate that is still true after Ended(Done) (7.4, B-2). FIRST in the handler,
             // before anything else of it, so the run's lines are withdrawn before the queue is touched.
             if (HandoverRunning()) CancelHandover("stop");
+            // A stop means stop, the briefing that was waiting included.
+            DropPartyFullPaste("stop");
             // Only the button closes the round. StopMacro alone must not:
             // the cycle stops by itself at the fifth invite, and that is the
             // moment the party is still filling and most needs watching.

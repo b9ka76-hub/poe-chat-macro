@@ -43,6 +43,15 @@ namespace PoeChatMacro
             TheFullPartyPasteReachesTheSender();
             TheEngineItselfAsksForTheBriefing();
             TheEngineStaysSilentWhenTheBoxIsClear();
+            TheStopStandsBeforeTheBriefing();
+            TheBriefingWaitsTheOwnersDelay();
+            ZeroStillMeansAfterTheStop();
+            APendingBriefingIsDropped();
+            TheDropIsAskedForAtEveryExit();
+            TheDelayRowReachesTheMirrorAndTheProfile();
+            TheShippedFragmentsFireOnEveryDeathLine();
+            TheHideoutHourglassNeverFires();
+            TheFragmentsShipInTheBoxItself();
             EveryPaneSaysWhatItIsForWhileEmpty();
             ABossLineFiresThePaste();
             ASpeakingPlayerIsNotTheBoss();
@@ -190,12 +199,14 @@ namespace PoeChatMacro
                 TestKit.Ok(TestKit.IsDescendant(dead, section), "and the boss pane");
                 TestKit.Ok(TestKit.IsDescendant(lines, section), "and the trigger list");
 
-                // How it opens out of the box: both off, the texts at their defaults, and NO trigger.
+                // How it opens out of the box: both switches off, and every text at its default -
+                // the trigger list included, now that the fragments of his death lines are known.
                 TestKit.Eq(onFull.Checked, false, "the briefing is off until he asks for it");
                 TestKit.Eq(onDead.Checked, false, "and so is the boss paste");
                 TestKit.Eq(brief.Text, Pastes.PartyFullDefault, "the briefing opens at the built-in text");
                 TestKit.Eq(dead.Text, Pastes.BossDeadDefault, "and the boss line at its own");
-                TestKit.Eq(lines.Text, "", "and the trigger list is EMPTY, as shipped");
+                TestKit.Eq(lines.Text, Pastes.BossLinesDefault,
+                    "and the trigger list opens at the shipped fragments");
 
                 // Now drive each control to a value it does not already hold. A change-only handler
                 // raises nothing when a test writes back what was already there, and a step that
@@ -260,7 +271,8 @@ namespace PoeChatMacro
                 TestKit.Eq(Get(f, "pastePartyFullOn"), false, "an old profile comes up with it off");
                 TestKit.Eq(Pastes.TextOr((string)Get(f, "pastePartyFullText"), Pastes.PartyFullDefault),
                     Pastes.PartyFullDefault, "and a null text reads as the built-in briefing");
-                TestKit.Eq(Get(f, "bossLinesText"), "", "and a null trigger list as no trigger");
+                TestKit.Eq(Get(f, "bossLinesText"), Pastes.BossLinesDefault,
+                    "and a null trigger list as the built-in fragments of his death lines");
             }
             finally { f.Dispose(); }
         }
@@ -310,8 +322,12 @@ namespace PoeChatMacro
                 Set(f, "pastePartyFullOn", true);
                 Set(f, "pastePartyFullText", "Собрались. Погнали.");
 
+                Set(f, "pastePartyFullDelaySec", 0);
                 InviteAction filled = new InviteAction(ActionKind.PartyFilled, "", "72");
                 Call(f, "ApplyInviteAction", filled);
+                // Armed, not said: the briefing waits for the owner's delay and goes out on a later
+                // watcher pass, behind the engine's own stop.
+                Call(f, "PollPartyFullPaste", DateTime.UtcNow);
 
                 List<string> sent = Queued(f);
                 TestKit.Eq(sent.Count, 2, "the engine's own PartyFilled posted both sentences");
@@ -327,7 +343,9 @@ namespace PoeChatMacro
         // asked for. Pinned because the paste is queued AHEAD of the engine's own StopCycle -
         // StopClock adds PartyFilled before the StopCycle line is added (InviteEngine.cs:651) - so a
         // paste that fired unasked would be typed in front of the stop and the owner would read an
-        // advert where the stop reason belongs.
+        // advert where the stop reason belongs. The engine now puts StopCycle in front of
+        // PartyFilled (InviteEngine.StopFull) and the briefing waits out a delay on top of that,
+        // but a paste fired unasked is still a paste in his party chat.
         private static void TheEngineStaysSilentWhenTheBoxIsClear()
         {
             MainForm f = Quiet();
@@ -337,6 +355,7 @@ namespace PoeChatMacro
                 TestKit.Eq(Get(f, "pasteBossDeadOn"), false, "and the boss paste off");
 
                 Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                Call(f, "PollPartyFullPaste", DateTime.UtcNow.AddSeconds(600));
                 TestKit.Eq(Queued(f).Count, 0, "a full party queues nothing while the box is clear");
 
                 f.HearLine(Log("Болотный Истукан пал - приёмлю тьму"), T0);
@@ -346,8 +365,357 @@ namespace PoeChatMacro
                 // real silence and not a seam that was never reached.
                 Set(f, "pastePartyFullOn", true);
                 Set(f, "pastePartyFullText", "Контроль.");
+                Set(f, "pastePartyFullDelaySec", 0);
                 Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                Call(f, "PollPartyFullPaste", DateTime.UtcNow);
                 TestKit.Eq(Queued(f).Count, 1, "control - with it ticked the same action does queue");
+            }
+            finally { Retire(f); }
+        }
+
+
+        // ---- the stop first, the briefing after it -----------------------------
+
+        // The owner's own order: "остановка спама и паста через x времени после набора пати". The
+        // engine builds the actions in the order they are applied, so the proof is an INDEX: the
+        // StopCycle line stands in front of the PartyFilled the briefing hangs on. With the old
+        // order (StopClock adding PartyFilled first) the visible stop waited behind the whole
+        // briefing while the adverts were still being typed.
+        //
+        // All four ways a round fills are asked, because the order used to be written out at each
+        // of them separately: the last invite, the game's refusal, the panel count, the screen count.
+        private static void TheStopStandsBeforeTheBriefing()
+        {
+            TestKit.Suite("Pastes - стоп раньше пасты");
+
+            // 1. the last invite spends the last slot
+            InviteConfig cfg = new InviteConfig();
+            cfg.Slots = 2;
+            cfg.OnlyGameFull = false;
+            InviteEngine e = new InviteEngine(cfg, Classifier.ByWords);
+            e.NewRound(T0);
+            List<InviteAction> acts = new List<InviteAction>();
+            for (int i = 0; i < 2; i++)
+                acts.AddRange(e.Feed(Whisper("Buyer" + i), T0.AddSeconds(5)));
+            StopIsFirst(acts, "последний инвайт");
+
+            // 2. the game itself refuses a sixth man
+            InviteEngine game = new InviteEngine(new InviteConfig(), Classifier.ByWords);
+            game.NewRound(T0);
+            StopIsFirst(game.Feed(FullParty(), T0.AddSeconds(9)), "игра сказала, что пати полная");
+
+            // 3. the party panel reads full
+            InviteConfig pcfg = new InviteConfig();
+            pcfg.Slots = 3;
+            InviteEngine panel = new InviteEngine(pcfg, Classifier.ByWords);
+            panel.NewRound(T0);
+            StopIsFirst(panel.SeeParty(3, T0.AddSeconds(11), true), "панель показала полную пати");
+
+            // 4. the screen count, believed because the readings went stale
+            InviteConfig scfg = new InviteConfig();
+            scfg.Slots = 1;
+            scfg.OnlyGameFull = true;              // so the invite itself stops nothing
+            InviteEngine screen = new InviteEngine(scfg, Classifier.ByWords);
+            screen.NewRound(T0);
+            screen.Feed(Whisper("Buyer1"), T0.AddSeconds(2));
+            List<InviteAction> joined = screen.Feed(Joined("Buyer1"), T0.AddSeconds(3));
+            StopIsFirst(joined, "счёт по экрану");
+        }
+
+        // Both kinds are in `acts`, and the stop comes first. A list with no PartyFilled in it is a
+        // step that never reached the seam, and that is a FAILURE here, not a pass.
+        private static void StopIsFirst(List<InviteAction> acts, string what)
+        {
+            int stop = -1, filled = -1;
+            for (int i = 0; i < acts.Count; i++)
+            {
+                if (acts[i].Kind == ActionKind.StopCycle && stop < 0) stop = i;
+                if (acts[i].Kind == ActionKind.PartyFilled && filled < 0) filled = i;
+            }
+            TestKit.Ok(stop >= 0, what + ": круг остановлен");
+            TestKit.Ok(filled >= 0, what + ": и сбор объявлен");
+            if (stop < 0 || filled < 0) return;
+            TestKit.Ok(stop < filled, what + ": остановка идёт ПЕРЕД объявлением сбора");
+        }
+
+        // The delay itself, through the form's own seam: the engine's action arms the briefing and
+        // queues NOTHING, and the lines appear only on a pass taken after the owner's seconds have
+        // run out. Nothing sleeps here - the poll is asked with the time it is to believe, which is
+        // how the watcher asks it.
+        private static void TheBriefingWaitsTheOwnersDelay()
+        {
+            MainForm f = Quiet();
+            try
+            {
+                Set(f, "pastePartyFullOn", true);
+                Set(f, "pastePartyFullText", "Собрались. Погнали.");
+                Set(f, "pastePartyFullDelaySec", 5);
+
+                DateTime armed = DateTime.UtcNow;
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                TestKit.Eq(Queued(f).Count, 0, "в момент сбора в очередь не кладётся ничего");
+
+                Call(f, "PollPartyFullPaste", armed.AddSeconds(1));
+                TestKit.Eq(Queued(f).Count, 0, "через секунду - всё ещё ничего");
+                Call(f, "PollPartyFullPaste", armed.AddSeconds(4.5));
+                TestKit.Eq(Queued(f).Count, 0, "и за полсекунды до срока тоже");
+
+                Call(f, "PollPartyFullPaste", armed.AddSeconds(6));
+                TestKit.Eq(Queued(f).Count, 2, "а после срока паста уходит, предложение за предложением");
+
+                // Once, not on every pass afterwards.
+                Clear(f);
+                Call(f, "PollPartyFullPaste", armed.AddSeconds(7));
+                TestKit.Eq(Queued(f).Count, 0, "и только один раз за сбор");
+            }
+            finally { Retire(f); }
+        }
+
+        // 0 is "right after the stop", and that is still AFTER it: the action itself queues nothing,
+        // the next pass says it. A paste typed from inside ApplyInviteAction would stand in front of
+        // the StopCycle line the engine put before it.
+        private static void ZeroStillMeansAfterTheStop()
+        {
+            MainForm f = Quiet();
+            try
+            {
+                Set(f, "pastePartyFullOn", true);
+                Set(f, "pastePartyFullText", "Сразу.");
+                Set(f, "pastePartyFullDelaySec", 0);
+
+                DateTime armed = DateTime.UtcNow;
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                TestKit.Eq(Queued(f).Count, 0, "ноль секунд - но не в том же действии, что и стоп");
+
+                TestKit.Ok(armed <= DateTime.UtcNow, "the clock has not gone backwards");
+                Call(f, "PollPartyFullPaste", DateTime.UtcNow);
+                TestKit.Eq(Queued(f).Count, 1, "на ближайшем же проходе она уходит");
+            }
+            finally { Retire(f); }
+        }
+
+        // The real hazard: a briefing that waited out its delay into the NEXT party. Every exit
+        // drops it - his Stop, a new round, the window closing - and a dropped one never fires,
+        // however long the poll runs afterwards.
+        private static void APendingBriefingIsDropped()
+        {
+            MainForm f = Quiet();
+            try
+            {
+                Set(f, "pastePartyFullOn", true);
+                Set(f, "pastePartyFullText", "Поздно.");
+                Set(f, "pastePartyFullDelaySec", 30);
+
+                DateTime armed = DateTime.UtcNow;
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                Call(f, "DropPartyFullPaste", "stop");
+                Call(f, "PollPartyFullPaste", armed.AddSeconds(600));
+                TestKit.Eq(Queued(f).Count, 0, "сброшенная паста не уходит и через десять минут");
+
+                // Control: the same arming WITHOUT the drop does fire, so the step above is a real
+                // drop and not a seam that was never armed.
+                Call(f, "ApplyInviteAction", new InviteAction(ActionKind.PartyFilled, "", "72"));
+                Call(f, "PollPartyFullPaste", armed.AddSeconds(600));
+                TestKit.Eq(Queued(f).Count, 1, "контроль - без сброса та же паста уходит");
+            }
+            finally { Retire(f); }
+        }
+
+        // ...and the drop is actually ASKED FOR at all three exits. The behaviour above proves the
+        // method; these pin its CALL SITES, the way this suite pins the two binds - a drop nobody
+        // calls is exactly the class of bug this file exists for.
+        private static void TheDropIsAskedForAtEveryExit()
+        {
+            string src = TestKit.FormSource();
+            if (src == null) { TestKit.Skip("the drop's call sites", "no sources beside the suite"); return; }
+            TestKit.Ok(Has(src, "DropPartyFullPaste(\"stop\")"), "his Stop drops a pending briefing");
+            TestKit.Ok(Has(src, "DropPartyFullPaste(\"a new round\")"), "and a new round drops it");
+            TestKit.Ok(Has(src, "DropPartyFullPaste(\"closing\")"), "and the window closing drops it");
+        }
+
+        // The owner's seconds: the row writes its mirror, the profile keeps it, and a profile that
+        // predates the field comes back as the built-in three seconds - 0 is a LEGAL value, so it
+        // cannot double as "never saved" (Settings.PastePartyFullDelayKnown).
+        private static void TheDelayRowReachesTheMirrorAndTheProfile()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                TestKit.Eq(Get(f, "pastePartyFullDelaySec"), Pastes.PartyFullDelayDefault,
+                    "a fresh form waits the built-in three seconds");
+
+                ShadNumeric num = (ShadNumeric)Get(f, "numPastePartyFullDelay");
+                TestKit.Ok(num != null, "the row exists on the Pastes page");
+                if (num == null) return;
+                TestKit.Eq(num.Minimum, Pastes.PartyFullDelayMin, "0 is allowed - right after the stop");
+                TestKit.Eq(num.Maximum, Pastes.PartyFullDelayMax, "and a minute is the cap");
+
+                // The row must not sit on top of the check box it shares the line with: this section
+                // has no scroll bar and 14 px to spare, which is why the field is on that row at all.
+                ShadCheck chk = (ShadCheck)Get(f, "chkPastePartyFull");
+                TestKit.Ok(chk != null && num.Left >= Kit.Right(chk) + Kit.Gap8,
+                    "and it clears the check box's caption");
+
+                num.Value = 7;
+                TestKit.Eq(Get(f, "pastePartyFullDelaySec"), 7, "turning it writes the mirror");
+
+                Settings saved = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(saved.PastePartyFullDelaySec, 7, "and the profile saves the seconds");
+                TestKit.Eq(saved.PastePartyFullDelayKnown, true, "flagged as actually saved");
+
+                Call(f, "AdoptInviteSettings", saved);
+                TestKit.Eq(Get(f, "pastePartyFullDelaySec"), 7, "and they come back on load");
+
+                // His own 0 survives the round trip - it is a value, not an empty field.
+                saved.PastePartyFullDelaySec = 0;
+                Call(f, "AdoptInviteSettings", saved);
+                TestKit.Eq(Get(f, "pastePartyFullDelaySec"), 0, "and so does his own zero");
+
+                Settings old = new Settings();
+                Call(f, "AdoptInviteSettings", old);
+                TestKit.Eq(Get(f, "pastePartyFullDelaySec"), Pastes.PartyFullDelayDefault,
+                    "while a profile that predates the field reads as the built-in three");
+
+                // A hand-edited profile cannot arm a briefing for an hour.
+                Settings wild = new Settings();
+                wild.PastePartyFullDelayKnown = true;
+                wild.PastePartyFullDelaySec = 9000;
+                Call(f, "AdoptInviteSettings", wild);
+                TestKit.Eq(Get(f, "pastePartyFullDelaySec"), Pastes.PartyFullDelayMax,
+                    "a number out of bounds is held at the cap");
+            }
+            finally { f.Dispose(); }
+        }
+
+        // A buy whisper and the game's own lines, in the shape the watcher hears them. Invented
+        // names only.
+        private static ChatLine Whisper(string who)
+        {
+            return ChatLog.Parse(Log("@From " + who + ": +"));
+        }
+
+        private static ChatLine Joined(string who)
+        {
+            return ChatLog.Parse(Log(who + " has joined the area."));
+        }
+
+        private static ChatLine FullParty()
+        {
+            return ChatLog.Parse(
+                "2026/12/24 20:00:00 1 x [INFO Client 1] : Failed to send invitation "
+                + "because your party is already full.");
+        }
+
+
+        // ---- the boss's own six lines -----------------------------------------
+
+        // Zarokh's death group as the owner's table has it: SIX lines, GGG's "forseen" included. A
+        // kill writes ONE of them (the last is spoken to one class only), so every one of the six
+        // has to fire on its own.
+        private static readonly string[] DeathLinesEn =
+        {
+            "Ugh... who are you to overthrow your fate?",
+            "Ugh, this is not the future I had forseen!",
+            "This cannot be... it is not my time...",
+            "My sand... runs out...",
+            "The sands shift, Taljari...",
+            "You would have made a worthy Sekhema..."
+        };
+
+        // The Russian six, as a RETELLING of the same page and not as the client's own strings (so
+        // says the comment on BossLinesDefault). They are here to pin the shipped fragments against
+        // the text they were cut from, not to claim the client writes exactly this.
+        private static readonly string[] DeathLinesRu =
+        {
+            "Кто ты такой, чтобы бросать вызов судьбе?",
+            "Мне было предначертано иное!",
+            "Невозможно... Мой час ещё не настал...",
+            "Последние крупицы моего песка... утекают...",
+            "Пески приходят в движение, талжари...",
+            "Из тебя бы вышла достойная Сехема..."
+        };
+
+        // The hourglass in the HIDEOUT speaks too (`ZarokhHourglassHideout`), on repeat, with no
+        // boss anywhere. A fragment that matched one of these would post the briefing into the party
+        // while the owner stands in his hideout - which is why the shipped list is cut the way it is.
+        private static readonly string[] HideoutLines =
+        {
+            "The hour grows late.",
+            "Eternity awaits you.",
+            "Time distorts.",
+            "Your fate binds you."
+        };
+
+        // And the knockdown group, which opens on the same "Ugh" as the first death line: the boss is
+        // very much alive there, so a bare "Ugh" may not be in the list.
+        private static readonly string[] KnockdownLines =
+        {
+            "Ugh... a temporary setback!",
+            "Ugh!"
+        };
+
+        private static void TheShippedFragmentsFireOnEveryDeathLine()
+        {
+            TestKit.Suite("Pastes - предсмертные реплики Зарока");
+
+            List<string> t = Pastes.Triggers(Pastes.BossLinesDefault);
+            TestKit.Eq(t.Count, 12, "twelve fragments ship - six English, six Russian");
+
+            for (int i = 0; i < DeathLinesEn.Length; i++)
+                TestKit.Ok(Pastes.Hits(DeathLinesEn[i], t),
+                    "death line " + (i + 1) + " of six fires, English");
+            for (int i = 0; i < DeathLinesRu.Length; i++)
+                TestKit.Ok(Pastes.Hits(DeathLinesRu[i], t),
+                    "death line " + (i + 1) + " of six fires, Russian");
+
+            // The client's own capitals are not ours, and nobody retyping a Russian line gets "ё"
+            // right. Both go through Normalise, and a matcher that lost it would miss these two.
+            TestKit.Ok(Pastes.Hits("MY SAND... RUNS OUT...", t), "shouted in capitals it still fires");
+            TestKit.Ok(Pastes.Hits("Невозможно... Мой час еще не настал...", t),
+                "and 'еще' without the ё fires on the fragment written with it");
+        }
+
+        private static void TheHideoutHourglassNeverFires()
+        {
+            for (int i = 0; i < HideoutLines.Length; i++)
+                TestKit.Ok(!Pastes.Hits(HideoutLines[i], Pastes.Triggers(Pastes.BossLinesDefault)),
+                    "the hideout hourglass is not a kill: " + HideoutLines[i]);
+            for (int i = 0; i < KnockdownLines.Length; i++)
+                TestKit.Ok(!Pastes.Hits(KnockdownLines[i], Pastes.Triggers(Pastes.BossLinesDefault)),
+                    "and neither is a knockdown: " + KnockdownLines[i]);
+
+            // Control: the very same call DOES fire on the death line, so the four steps above are a
+            // real silence and not a matcher that says no to everything.
+            TestKit.Ok(Pastes.Hits(DeathLinesEn[0], Pastes.Triggers(Pastes.BossLinesDefault)),
+                "control - the death line itself fires through the same call");
+        }
+
+        // The whole road, through the form the watcher drives: a fresh profile now carries the
+        // fragments, so ticking the box alone is enough - and a hideout line still says nothing.
+        private static void TheFragmentsShipInTheBoxItself()
+        {
+            MainForm f = Quiet();
+            try
+            {
+                TestKit.Eq(Get(f, "bossLinesText"), Pastes.BossLinesDefault,
+                    "a fresh form comes up with the fragments in the box");
+
+                Set(f, "pasteBossDeadOn", true);
+                Set(f, "pasteBossDeadText", "Босс упал. Заходите.");
+                f.HearLine(Log(DeathLinesEn[3]), T0);
+                TestKit.Eq(Queued(f).Count, 2, "and his death line fires the paste with nothing typed in");
+
+                Clear(f);
+                Set(f, "bossPasteSaid", DateTime.MinValue);
+                f.HearLine(Log(HideoutLines[0]), T0.AddSeconds(300));
+                TestKit.Eq(Queued(f).Count, 0, "while the hideout hourglass says nothing");
+
+                // His own empty box still means "never fire" - the defaults must not come back.
+                Clear(f);
+                Set(f, "bossLinesText", "");
+                Set(f, "bossPasteSaid", DateTime.MinValue);
+                f.HearLine(Log(DeathLinesEn[0]), T0.AddSeconds(600));
+                TestKit.Eq(Queued(f).Count, 0, "and an empty box is still his own 'never fire'");
             }
             finally { Retire(f); }
         }
@@ -387,7 +755,9 @@ namespace PoeChatMacro
                 Set(f, "pasteBossDeadOn", true);
                 Set(f, "pasteBossDeadText", "Босс упал. Заходите.");
 
-                // No phrase yet: this is how the feature SHIPS, and it must do nothing.
+                // His own empty box - "never fire". It is no longer how the feature SHIPS (the
+                // fragments are the default now, TheFragmentsShipInTheBoxItself), but it is still
+                // what clearing the box has to mean.
                 Set(f, "bossLinesText", "");
                 f.HearLine(Log(BossBark), T0);
                 TestKit.Eq(Queued(f).Count, 0, "with no phrase in the box the bark does nothing");

@@ -14,11 +14,26 @@
 //     The engine raises it exactly ONCE a round (InviteEngine.cs:862), so nothing here counts.
 //   * the boss paste, on a line of the game's own log matching one of the owner's trigger phrases.
 //
-// The boss triggers SHIP EMPTY, and that is deliberate. The partner says Zarokh speaks one of five
-// fixed lines as he dies; the datamined voice-line dump for the NPC (poedb.tw NPCTextAudio) has no
-// death group at all - anomaly, rescue, emerge, skills and godvoice barks, and nothing else. Rather
-// than compile in five invented strings that would silently never match, the list is the owner's to
-// fill from one real Client.txt around a kill. With it empty the feature does nothing at all.
+// The boss triggers now SHIP FILLED, with FRAGMENTS of Zarokh's own death lines - the group
+// `ZarokhBoss_Death` off poe2db, six lines and not five (the sixth, `_Sorc`, is spoken to one class
+// only, so a single kill writes ONE of the six into the log, never all six). They are still only
+// DEFAULTS: the owner's box overrides them and "" in it is his own "never fire", so he can add what
+// a real kill actually wrote.
+//
+// Why fragments and not the whole sentences, from that same table:
+//   1. One comma out of place in a whole sentence and the trigger never fires. GGG's own "forseen",
+//      with one "e", is how easily that happens - we keep the typo in the fragment and keep the
+//      fragment short.
+//   2. THE REASON THE LIST IS PICKED THIS WAY: Zarokh also speaks from the decorative hourglass in
+//      the HIDEOUT - the group `ZarokhHourglassHideout` repeats "The hour grows late.", "Eternity
+//      awaits you.", "Time distorts.", "Your fate binds you." A careless fragment would post the
+//      briefing into the party while the owner is standing in his hideout. The death group does not
+//      overlap the hideout group, so every fragment below is taken ONLY from the death group and
+//      only where it is unique to it. A bare "Ugh" is NOT taken: `ZarokhBoss_Knockdown` opens with
+//      "Ugh... a temporary setback!" and the boss is not dead there.
+// Each fragment is also CONTIGUOUS - the list matches one phrase at a time (Hits/Triggers, an OR of
+// substrings), so "sand" and "runs out" cannot be asked for as a pair; "my sand" carries that line
+// on its own and "sands shift" the next, without the ellipses nobody retypes correctly.
 
 using System;
 using System.Collections.Generic;
@@ -45,8 +60,50 @@ namespace PoeChatMacro
             + "Заходите по одному, не толпитесь.\r\n"
             + "Жду всех внутри.";
 
-        /// <summary>The trigger list ships EMPTY: see the header. "" is "never fire".</summary>
-        internal const string BossLinesDefault = "";
+        /// <summary>The fragments of Zarokh's death lines, one a line: the owner's DEFAULT list, not
+        /// a constant behind his back - the box overrides it and his own "" is "never fire". English
+        /// first (the client the lines were datamined from), then the Russian ones.
+        ///
+        /// The Russian six are NOT verbatim: they came back as a retelling of the page, not as the
+        /// client's own strings, so they are fragments of a paraphrase and are the first thing to
+        /// replace from a real Russian Client.txt. The English six are verbatim, "forseen" included.
+        ///
+        /// Every one of them is unique to `ZarokhBoss_Death` - none is in `ZarokhHourglassHideout`
+        /// or in `ZarokhBoss_Knockdown` (see the header).</summary>
+        internal const string BossLinesDefault =
+            "overthrow your fate\r\n"
+            + "had forseen\r\n"
+            + "it is not my time\r\n"
+            + "my sand\r\n"
+            + "sands shift\r\n"
+            + "would have made a worthy\r\n"
+            + "бросать вызов судьбе\r\n"
+            + "предначертано иное\r\n"
+            + "час ещё не настал\r\n"
+            + "крупицы моего песка\r\n"
+            + "пески приходят в движение\r\n"
+            + "вышла достойная";
+
+        /// <summary>How long the briefing waits after the party fills, in seconds, until the owner
+        /// says otherwise. His own order: the spam stops first, the paste follows a moment later.
+        /// Not zero by default: the stop reason has to be read before a block of sales copy starts
+        /// typing over it.</summary>
+        internal const int PartyFullDelayDefault = 3;
+
+        /// <summary>The bounds of that field. 0 is "right after the stop" and never before it - the
+        /// stop is applied on the action, the paste on a later pass (MainForm PollPartyFullPaste).
+        /// The cap is a minute: past that the newcomers have stopped reading.</summary>
+        internal const int PartyFullDelayMin = 0;
+        internal const int PartyFullDelayMax = 60;
+
+        /// <summary>The owner's number, held inside the bounds. A profile written by hand cannot
+        /// arm a briefing for an hour.</summary>
+        internal static int ClampDelay(int seconds)
+        {
+            if (seconds < PartyFullDelayMin) return PartyFullDelayMin;
+            if (seconds > PartyFullDelayMax) return PartyFullDelayMax;
+            return seconds;
+        }
 
         /// <summary>At most this many chat lines out of one paste. A paste is a greeting, not a
         /// flood: the chat box takes them one at a time and the game rate-limits, so a block pasted
@@ -241,6 +298,13 @@ namespace PoeChatMacro
         /// <summary>What the journal is told about a paste: our own words and counts, never a word
         /// of what was said - the trigger phrases are the game's, but the briefing is the owner's
         /// and the log file is not where his sales copy belongs.</summary>
+        internal static string ArmedDetail(int seconds)
+        {
+            return "paste party full armed in="
+                + seconds.ToString(CultureInfo.InvariantCulture) + "s";
+        }
+
+        /// <summary>What the journal is told about a paste: our own words and counts.</summary>
         internal static string Detail(string which, int lines, int dropped)
         {
             string s = "paste " + which + " lines=" + lines.ToString(CultureInfo.InvariantCulture);
@@ -257,11 +321,65 @@ namespace PoeChatMacro
         private string pastePartyFullText;      // null = the built-in briefing, "" = say nothing
         private bool pasteBossDeadOn;
         private string pasteBossDeadText;       // null = the built-in line, "" = say nothing
-        private string bossLinesText;           // "" = no trigger known, so nothing ever fires
+        private string bossLinesText;           // null = the built-in fragments; "" = never fires
+
+        // How long the briefing waits after the party fills: the owner's field, the mirror of
+        // RunCfg.PastePartyFullDelaySec, held inside Pastes.ClampDelay at every seam.
+        private int pastePartyFullDelaySec = Pastes.PartyFullDelayDefault;
+
+        // The ONE briefing a round may have waiting, as the UTC moment it is due; DateTime.MinValue
+        // is "nothing pending". Written by the watcher (armed on PartyFilled, fired on a later pass)
+        // and by the UI thread (Stop, Start and closing drop it), so it is only ever touched inside
+        // pastePendingGate - a briefing fired into the NEXT round is the one outcome worse than no
+        // briefing at all.
+        private readonly object pastePendingGate = new object();
+        private DateTime pastePartyFullDueAt = DateTime.MinValue;
 
         // Their rows, built by BuildSettingsPastes in Page.SettingsPastes.cs.
         private ShadCheck chkPastePartyFull, chkPasteBossDead;
         private ShadInput panePastePartyFull, panePasteBossDead, paneBossLines;
+        private ShadNumeric numPastePartyFullDelay;
+
+        /// <summary>The party filled: note WHEN the briefing is due, and return. Called from
+        /// ApplyInviteAction, which has applied the engine's StopCycle first - so the stop stands in
+        /// the status line before this is called at all, and nothing here types, waits or sleeps on
+        /// the watcher's thread. With the box clear nothing is armed.</summary>
+        private void ArmPartyFullPaste(DateTime now)
+        {
+            if (!pastePartyFullOn) return;
+            int wait = Pastes.ClampDelay(pastePartyFullDelaySec);
+            lock (pastePendingGate) { pastePartyFullDueAt = now.AddSeconds(wait); }
+            J(Journal.Say, Pastes.ArmedDetail(wait));
+        }
+
+        /// <summary>Forget a briefing that has not been said yet: the owner's Stop, a new round, and
+        /// the window closing. Not hung on StopMacro - the engine's own stop at the full party goes
+        /// through StopMacro too (MainForm.Sender.cs ShowStop), and that is the very briefing this
+        /// guards.</summary>
+        private void DropPartyFullPaste(string why)
+        {
+            bool had;
+            lock (pastePendingGate)
+            {
+                had = pastePartyFullDueAt != DateTime.MinValue;
+                pastePartyFullDueAt = DateTime.MinValue;
+            }
+            if (had) J(Journal.Say, "paste party full dropped: " + why);
+        }
+
+        /// <summary>Is the briefing due? Asked on the watcher's own pass, beside PollPanel, so the
+        /// wait costs no thread and no timer of its own. A delay of 0 is due on the NEXT pass and
+        /// never on the action itself - which is what keeps the stop in front of it.</summary>
+        private void PollPartyFullPaste(DateTime now)
+        {
+            lock (pastePendingGate)
+            {
+                if (pastePartyFullDueAt == DateTime.MinValue) return;
+                if (now < pastePartyFullDueAt) return;
+                pastePartyFullDueAt = DateTime.MinValue;
+            }
+            SayPartyFullPaste();
+        }
 
         /// <summary>A bark heard twice inside this is one death. The log tail re-reads its last
         /// block after the file is reopened, and the boss may repeat a line; neither is a second
@@ -306,7 +424,12 @@ namespace PoeChatMacro
             List<string> lines = Pastes.PartyLines(text, out dropped);
             if (lines.Count == 0) return;                   // "" is his own "say nothing"
             J(Journal.Say, Pastes.Detail(which, lines.Count, dropped));
-            for (int i = 0; i < lines.Count; i++) PostChatLine(lines[i]);
+            // Direct, not Engine. Both pastes are said AFTER the thing that stopped the cycle - the
+            // briefing after the full-party stop, the boss line after the run - and an Engine line
+            // queued with no job desired is only served while "type when stopped" is ticked
+            // (ChatSender.ServableLocked). These are the owner's own party lines, like the
+            // overlay's, so they are typed whatever the cycle is doing.
+            for (int i = 0; i < lines.Count; i++) PostPasteLine(lines[i]);
         }
     }
 }
