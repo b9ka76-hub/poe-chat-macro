@@ -632,6 +632,20 @@ namespace PoeChatMacro
                 J(Journal.Cycle, "resume refused by the sender: " + why);
                 return;
             }
+            // The refill is ON from the line above, and WHY it is on goes up HERE - beside the run
+            // mirror and BEFORE anything that can block - for the same reason StopMacro writes its
+            // reason at the top: StashClipboard below goes to the Windows clipboard, and another
+            // process owning it blocks this thread, the UI thread, for seconds. Measured 2026-12-25
+            // over whole-suite runs under load: the resume was decided and Sender.Resume() had come
+            // back in under a millisecond, then ContainsText/GetText sat for 4013 ms, and the journal
+            // line - the only record that the refill happened at all - landed after it. The owner
+            // reads these timestamps (his journal of 1.14.0 is quoted above SeeParty), and e2e P5
+            // waits for this very line; both were reading the clipboard's luck, not the refill's.
+            // Nothing between here and the old call site touches the clipboard, so moving the three
+            // writes up changes only WHEN they land, never what they say.
+            MirrorRun();
+            J(Journal.Cycle, "resume: " + why);
+            UpdateStatus("Running again - " + why);
             // Borrowed for the refill exactly as a Start borrows it, and given back once at the next stop.
             // This used to come free: the old ResumeMacro ended in LaunchWorker, whose first line is this
             // one. The refill is the very case that needs it - the engine's own stop at the fifth invite
@@ -639,9 +653,6 @@ namespace PoeChatMacro
             // the owner's clipboard and never give it back. Idempotent, so a refill under a run that is
             // still borrowing changes nothing.
             StashClipboard();
-            MirrorRun();
-            J(Journal.Cycle, "resume: " + why);
-            UpdateStatus("Running again - " + why);
         }
 
         private bool InitRun()

@@ -40,6 +40,7 @@ namespace PoeChatMacro
             TestKit.Suite("Seam: the shape of the source");
             TheGrabPairSitsOnTheCopy();
             TheSendPairWrapsTheMethod();
+            TheRefillSaysSoBeforeItTouchesTheClipboard();
         }
 
         // Statics outlive a suite, and a listener left behind would be told
@@ -833,6 +834,45 @@ namespace PoeChatMacro
             TestKit.Ok(fin >= 0 && after > fin && FirstInFinally(body, fin, after),
                 "and that finally is what says 'done', so every way out of Send says it");
             TestKit.Eq(Count(body, "TellSend("), 2, "one before and one after, and no third");
+        }
+
+        // The refill's own record goes down BEFORE the refill borrows the clipboard, for the reason
+        // StopMacro's comment gives about its status line: StashClipboard goes to the Windows
+        // clipboard, and another process owning it blocks the UI thread for seconds. Measured
+        // 2026-12-25 under load: Sender.Resume() came back in under a millisecond and
+        // ContainsText/GetText then sat for 4013 ms, so the journal line that says the refill
+        // happened - which is all the owner and e2e P5 have to go on - landed four seconds late and
+        // P5 read it as "the refill never ran". Read off the SOURCE, not off a clock: a timing test
+        // for this would be the very flake it is meant to pin.
+        private static void TheRefillSaysSoBeforeItTouchesTheClipboard()
+        {
+            string src = Src("MainForm.Typing.cs");
+            if (src == null)
+            {
+                TestKit.Skip("MainForm.Typing.cs beside the suite", "source tree not next to the tests");
+                return;
+            }
+
+            string body = Body(CodeOnly(src), "private void ResumeMacro(") ?? "";
+            TestKit.Ok(body.Length > 0, "ResumeMacro is there to read");
+
+            // CodeOnly blanks every string literal, so the lines are counted and placed by their
+            // CALLS, never by their text: three journal lines in the method - the owner's stop won,
+            // the sender refused, and the resume itself - and the resume's is the last of them.
+            TestKit.Eq(Count(body, "J(Journal.Cycle,"), 3,
+                "the method still writes its three lines: two refusals and the resume");
+            TestKit.Eq(Count(body, "StashClipboard()"), 1, "it borrows in one place, and no second");
+
+            int said = body.LastIndexOf("J(Journal.Cycle,", StringComparison.Ordinal);
+            int status = body.LastIndexOf("UpdateStatus(", StringComparison.Ordinal);
+            int stash = body.IndexOf("StashClipboard()", StringComparison.Ordinal);
+
+            TestKit.Ok(said >= 0, "the refill writes its own journal line");
+            TestKit.Ok(stash >= 0, "and it does borrow the clipboard, as a Start does");
+            TestKit.Ok(said >= 0 && stash >= 0 && said < stash,
+                "and the line is written BEFORE the borrow, so a busy clipboard cannot delay the record");
+            TestKit.Ok(status >= 0 && stash >= 0 && status < stash,
+                "and so is the status he reads, for the same reason");
         }
     }
 }
