@@ -315,13 +315,21 @@ namespace PoeChatMacro
         // unbound, and that is the safe answer: the program has never written in his party chat
         // unasked. The two texts are null in an old file, which Pastes.TextOr turns into the
         // built-in block - "" is the owner's own "say nothing" and is kept, exactly as HandoverSay
-        // above does it. BossLines is NOT defaulted: "" means no phrase is known, and no phrase
-        // means the boss paste never fires (see src\Pastes.cs for why it ships empty).
+        // above does it. BossLines reads the same way as the two texts: null in a profile that
+        // predates it, or in one written before the fragments were known, means "the built-in
+        // fragments of Zarokh's death lines" (Pastes.BossLinesDefault), while "" is the owner's own
+        // "never fire" and is kept. The boss paste's own switch still ships OFF.
         [DataMember] public bool PastePartyFullOn;
         [DataMember] public string PastePartyFull;      // null = the built-in briefing, "" = nothing
         [DataMember] public bool PasteBossDeadOn;
         [DataMember] public string PasteBossDead;       // null = the built-in line, "" = nothing
-        [DataMember] public string BossLines = "";      // one phrase a line; "" = never fires
+        [DataMember] public string BossLines;           // null = the built-in fragments; "" = never fires
+        // How long the briefing waits after the party fills. 0 is a LEGAL value ("right after the
+        // stop"), so 0 cannot also mean "never saved": the flag beside it says which it is, exactly
+        // as PromoteOffsetKnown does above. An old profile reads Known=false and is given
+        // Pastes.PartyFullDelayDefault.
+        [DataMember] public bool PastePartyFullDelayKnown;
+        [DataMember] public int PastePartyFullDelaySec;
         [DataMember] public int ShowKey;                // 0 = Keys.None = the bind is off
 
         // The overlay over the game's chat. Off, and with a zero rectangle, on every profile that
@@ -988,7 +996,7 @@ namespace PoeChatMacro
             // The handover goes FIRST. Every cancel withdraws what the run had queued; closing is one of the
             // two that withdraw even AFTER the click (M5, MainForm.Handover.cs HandoverWithdraws): the
             // window is going, so nothing is left to type them (7.4).
-            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); if (HandoverRunning()) CancelHandover("closing"); CloseOverlay(); StopWatcher(null); StopMacro(); CloseSender(); lock (pollGate) { pollerRun = false; } };
+            FormClosing += delegate { J(Journal.App, "exit version=" + Updater.Version); if (HandoverRunning()) CancelHandover("closing"); DropPartyFullPaste("closing"); CloseOverlay(); StopWatcher(null); StopMacro(); CloseSender(); lock (pollGate) { pollerRun = false; } };
         }
 
         // Shown, not constructed: the suite builds forms it never shows, and

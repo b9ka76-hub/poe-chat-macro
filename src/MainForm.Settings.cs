@@ -149,6 +149,9 @@ namespace PoeChatMacro
             // shows the loaded text and not the last profile's.
             pastePartyFullOn = cfg.PastePartyFullOn;
             pastePartyFullText = cfg.PastePartyFull;
+            pastePartyFullDelaySec = cfg.PastePartyFullDelayKnown
+                ? Pastes.ClampDelay(cfg.PastePartyFullDelaySec)
+                : Pastes.PartyFullDelayDefault;
             pasteBossDeadOn = cfg.PasteBossDeadOn;
             pasteBossDeadText = cfg.PasteBossDead;
             bossLinesText = cfg.BossLines == null ? Pastes.BossLinesDefault : cfg.BossLines;
@@ -276,6 +279,8 @@ namespace PoeChatMacro
                 HandoverSay = handoverSay,
                 PastePartyFullOn = pastePartyFullOn,
                 PastePartyFull = pastePartyFullText,
+                PastePartyFullDelayKnown = true,
+                PastePartyFullDelaySec = Pastes.ClampDelay(pastePartyFullDelaySec),
                 PasteBossDeadOn = pasteBossDeadOn,
                 PasteBossDead = pasteBossDeadText,
                 BossLines = bossLinesText,

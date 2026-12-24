@@ -297,6 +297,7 @@ namespace PoeChatMacro
                     if (inviteOn)
                     {
                     PollPanel(DateTime.UtcNow);
+                    PollPartyFullPaste(DateTime.UtcNow);
                     PollInvites(DateTime.UtcNow);
                     PollDaySummary(DateTime.Now);
                     }
@@ -1067,7 +1068,12 @@ namespace PoeChatMacro
                     // The briefing for the newcomers (backlog item 1). Beside the push and not inside
                     // it: AnnouncePartyFull returns early when Telegram is off, and the paste has
                     // nothing to do with his phone.
-                    SayPartyFullPaste();
+                    //
+                    // ARMED, not said: his own order is "остановка спама и паста через x времени
+                    // после набора пати". The engine hands the stop over first (InviteEngine
+                    // StopFull puts StopCycle in front of this action), and the briefing goes out
+                    // on a later watcher pass, once the owner's delay has run out.
+                    ArmPartyFullPaste(DateTime.UtcNow);
                     break;
                 case ActionKind.StopCycle:
                     J(Journal.Cycle, "stop asked: " + a.Text);

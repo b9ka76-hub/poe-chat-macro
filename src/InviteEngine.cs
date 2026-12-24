@@ -453,9 +453,8 @@ namespace PoeChatMacro
                             // the witness, because it only ever grows (two who
                             // joined and left are still in it).
                             _wasFull = true;
-                            StopClock(now, acts);
-                            acts.Add(new InviteAction(ActionKind.StopCycle, line.Name,
-                                "Party full - " + Arrived + " in the party."));
+                            StopFull(now, acts, line.Name,
+                                "Party full - " + Arrived + " in the party.");
                         }
                     }
                     break;
@@ -467,9 +466,7 @@ namespace PoeChatMacro
                     if (!PartyFull)
                     {
                         PartyFull = true;
-                        StopClock(now, acts);
-                        acts.Add(new InviteAction(ActionKind.StopCycle, "",
-                            "The game says the party is full."));
+                        StopFull(now, acts, "", "The game says the party is full.");
                     }
                     break;
 
@@ -648,9 +645,7 @@ namespace PoeChatMacro
                 if (!PartyFull)
                 {
                     PartyFull = true;
-                    StopClock(now, acts);
-                    acts.Add(new InviteAction(ActionKind.StopCycle, "",
-                        "Party full - " + count + " on screen."));
+                    StopFull(now, acts, "", "Party full - " + count + " on screen.");
                 }
                 return acts;
             }
@@ -721,9 +716,7 @@ namespace PoeChatMacro
             // count stops nothing and only the game's refusal does.
             if (!_cfg.OnlyGameFull && InvitesSent >= _cfg.Slots)
             {
-                StopClock(now, acts);
-                acts.Add(new InviteAction(ActionKind.StopCycle, name,
-                    "Party full - " + InvitesSent + " invited."));
+                StopFull(now, acts, name, "Party full - " + InvitesSent + " invited.");
             }
         }
 
@@ -841,9 +834,15 @@ namespace PoeChatMacro
         // in seconds, or "" for a round nobody timed. The engine states the
         // fact; what the form does with it (a line in the feed, a message on
         // his phone) is the form's business.
-        private void StopClock(DateTime now, List<InviteAction> acts)
+        //
+        // Hands the PartyFilled action BACK instead of adding it, and says false when this round
+        // has already announced itself. The caller adds it after its own StopCycle line: the stop is
+        // the signal "enough, stop the spam" and may not wait behind anything, least of all behind a
+        // briefing whose length is the owner's to type (StopFull below).
+        private bool StopClock(DateTime now, out InviteAction filled)
         {
-            if (_announced) return;
+            filled = new InviteAction(ActionKind.PartyFilled, "", "");
+            if (_announced) return false;
             _announced = true;
 
             string span = "";
@@ -859,7 +858,21 @@ namespace PoeChatMacro
                 span = ((int)Math.Round(FillSeconds)).ToString(CultureInfo.InvariantCulture);
             }
 
-            if (acts != null) acts.Add(new InviteAction(ActionKind.PartyFilled, "", span));
+            filled = new InviteAction(ActionKind.PartyFilled, "", span);
+            return true;
+        }
+
+        // The party is full: stop the cycle, THEN say it is full. One order, one place, for all four
+        // ways a round can fill (the game's refusal, the screen count, the panel count, the last
+        // invite) - the owner reads the stop reason in the status line the moment it happens, and
+        // the full-party briefing follows it.
+        private void StopFull(DateTime now, List<InviteAction> acts, string name, string why)
+        {
+            InviteAction filled;
+            bool say = StopClock(now, out filled);
+            if (acts == null) return;
+            acts.Add(new InviteAction(ActionKind.StopCycle, name, why));
+            if (say) acts.Add(filled);
         }
 
         // Pressing Stop. Freezes the clock where it stands, once: a second Stop,

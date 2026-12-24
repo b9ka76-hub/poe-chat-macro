@@ -58,7 +58,12 @@ namespace PoeChatMacro
                 + "Если ты начал строку с %, $, #, &, @ или / - она твоя, "
                 + "трогать не будет.\r\n\r\n"
                 + "Пустое поле значит \"ничего не писать\". Обе галочки по "
-                + "умолчанию выключены.",
+                + "умолчанию выключены.\r\n\r\n"
+                + "Секунды справа от первой галочки - задержка пасты. Когда "
+                + "пати собралась, спам останавливается СРАЗУ, а паста уходит "
+                + "через это время. 0 - сразу после остановки, но всё равно "
+                + "после неё. Если ты нажал Стоп, начал новый набор или закрыл "
+                + "окно, пока она ждёт - паста не уйдёт вообще.",
                 470);
             y += Kit.HeadStep;
 
@@ -69,6 +74,19 @@ namespace PoeChatMacro
             {
                 pastePartyFullOn = chkPastePartyFull.Checked;
             };
+            // ON THE CHECK'S OWN ROW, right-aligned like every other numeric: this section has no
+            // scroll bar and 14 px to spare (the arithmetic above), so a row of its own would clip
+            // the window and the sweep would catch it. The delay is what the owner asked for -
+            // the spam stops the moment the party fills, the briefing follows x seconds later.
+            numPastePartyFullDelay = Kit.Numeric(s, Kit.SectionW - Kit.FieldW, y, Kit.FieldW,
+                Pastes.PartyFullDelayMin, Pastes.PartyFullDelayMax, 1);
+            numPastePartyFullDelay.Value = Pastes.ClampDelay(pastePartyFullDelaySec);
+            numPastePartyFullDelay.ValueChanged += delegate
+            {
+                pastePartyFullDelaySec = Pastes.ClampDelay(numPastePartyFullDelay.Value);
+            };
+            Kit.Unit(s, "sec", Kit.SectionW - Kit.FieldW - Kit.Gap8
+                - Kit.TextW("sec", Theme.FontBodyMedium), y);
             y += Kit.ListPitch;
 
             Control briefCap = Kit.Caption(s, "Briefing for newcomers (one sentence a line)", 0, y);
@@ -110,14 +128,23 @@ namespace PoeChatMacro
             // ---- the phrases that set it off ------------------------------------
             Control linesCap = Kit.Caption(s, "His death lines (one a line, any one fires)", 0, y);
             Kit.Help(s, linesCap,
-                "ПУСТО С ЗАВОДА, и пока пусто - вторая галочка не делает "
-                + "ничего.\r\n\r\n"
-                + "Фраз Зарока ИМЕННО НА СМЕРТЬ мы найти не смогли: в "
-                + "выгрузке его реплик из файлов игры (poedb) группы смерти нет "
-                + "вообще - есть реплики боя, миражей и \"голоса богов\". Пять "
-                + "выдуманных строк молча не совпали бы никогда, поэтому список "
-                + "пустой и его заполняешь ты.\r\n\r\n"
-                + "Как заполнить: убей его, открой Client.txt, найди там его "
+                "ЗАПОЛНЕНО С ЗАВОДА - КУСКАМИ его предсмертных реплик "
+                + "(группа ZarokhBoss_Death с poe2db, шесть строк, английские "
+                + "дословно). Пустое поле - твоё \"не срабатывать никогда\"."
+                + "\r\n\r\n"
+                + "Почему куски, а не целые фразы: одна лишняя запятая - и "
+                + "триггер не сработает никогда (у самой GGG там опечатка, "
+                + "\"forseen\" через одну \"e\"). И главное - Зарок говорит ещё и "
+                + "от песочных часов В УБЕЖИЩЕ (\"The hour grows late.\" и "
+                + "прочее); неосторожный кусок отправил бы пасту в пати, пока "
+                + "ты стоишь в убежище. Поэтому куски взяты только из "
+                + "предсмертной группы и только там, где они больше нигде не "
+                + "встречаются. Голого \"Ugh\" в списке нет - с него же "
+                + "начинается реплика на сбитие с ног.\r\n\r\n"
+                + "Русские шесть - ПЕРЕСКАЗ страницы, не дословные строки "
+                + "клиента: замени их первыми же настоящими из Client.txt."
+                + "\r\n\r\n"
+                + "Как дополнить: убей его, открой Client.txt, найди там его "
                 + "последние реплики и вставь сюда - по одной в строку. Хватит "
                 + "куска фразы, совпадение идёт по вхождению.\r\n\r\n"
                 + "Регистр, \"ё\" и тире не важны: \"Смерть – как дверь\" и "
@@ -131,7 +158,7 @@ namespace PoeChatMacro
             y = Kit.Bottom(linesCap) + Kit.Gap4;
             paneBossLines = Kit.Pane(s, 0, y, Kit.SectionW, ShortPaneH, false, false);
             paneBossLines.Text = bossLinesText == null ? Pastes.BossLinesDefault : bossLinesText;
-            paneBossLines.SetPlaceholder("одна фраза в строку - пока пусто, ничего не срабатывает");
+            paneBossLines.SetPlaceholder("одна фраза в строку - пусто значит \"не срабатывать никогда\"");
             paneBossLines.Inner.TextChanged += delegate
             {
                 bossLinesText = paneBossLines.Text;
