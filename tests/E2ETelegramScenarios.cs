@@ -64,7 +64,7 @@ namespace PoeChatMacro
             Console.WriteLine("      Telegram stands in at " + Bot.Prefix + ", token " + Bot.Token
                 + ", chat " + Bot.Chat);
 
-            ownProfile = !File.Exists(Settings.Path);
+            ParkAnyProfile();
             try
             {
                 WriteOldJournals();
@@ -78,7 +78,7 @@ namespace PoeChatMacro
                 Environment.SetEnvironmentVariable("POE_REDESIGN_TAB", null);
                 Environment.SetEnvironmentVariable("POE_SETTINGS_SECTION", null);
                 DropOldJournals();
-                DropOwnProfile();
+                UnparkProfile();
             }
         }
 
@@ -621,8 +621,44 @@ namespace PoeChatMacro
         // list, that a limit is still compulsory, that a sub-word nobody wrote
         // is an error rather than a pass, and that a press really rides on the
         // callback data of the card the program itself built.
+        // The fixture these scenarios stand on, held to its promise. It is not
+        // the steps that failed on 2026-12-24 but this: a profile left beside
+        // the exe by an earlier suite made the per-scenario reset a no-op, the
+        // stored round-message id survived from T1 into T2, T3 and T4, and the
+        // program then EDITED message 901 where the scenario waits for a send.
+        // The expectations were never wrong; the isolation was.
+        private static void ProfileIsolation()
+        {
+            TestKit.Suite("E2E Telegram: no profile survives into a scenario");
+
+            string parked = parkedProfile;
+            try
+            {
+                // A profile this file did NOT create - which is exactly the case
+                // the old guard let through.
+                File.WriteAllText(Settings.Path, "{\"TgStatusId\":901}");
+                TestKit.Ok(File.Exists(Settings.Path), "a profile planted beside the exe is there to start with");
+
+                parkedProfile = null;      // nothing of ours is parked right now
+                DropOwnProfile();
+                TestKit.Ok(!File.Exists(Settings.Path),
+                    "and the reset every scenario starts with removes it, whoever wrote it");
+            }
+            catch (Exception ex)
+            {
+                TestKit.Ok(false, "the profile isolation could not be exercised: " + ex.Message);
+            }
+            finally
+            {
+                parkedProfile = parked;
+                try { if (File.Exists(Settings.Path)) File.Delete(Settings.Path); }
+                catch (Exception) { }
+            }
+        }
+
         private static void StepsOfThisArea()
         {
+            ProfileIsolation();
             TestKit.Suite("E2E Telegram: the two steps this area adds");
             string error;
 
@@ -703,16 +739,76 @@ namespace PoeChatMacro
         }
 
         // poe-chat-macro.json beside the exe: the program writes it itself
-        // (KeepTgId, RememberSummaryDay). The suite's exe is built into a TEMP
-        // folder of its own and has none until a scenario here makes one, so
-        // only one this file created is ever removed.
-        private static bool ownProfile;
+        // (KeepTgId, RememberSummaryDay), and it deliberately KEEPS a stored
+        // message id across a restart with the same token and the same chat
+        // (AdoptInviteSettings - a restart must edit the same round message
+        // rather than start a third). Every scenario here is exactly such a
+        // restart, so a profile left behind by the scenario before it makes
+        // the next round EDIT that message instead of sending one, and every
+        // "tg sent <the round message>" step then waits out its limit for a
+        // sendMessage that never comes.
+        //
+        // The old guard read !File.Exists(Settings.Path) ONCE, in RunAll, and
+        // dropped the profile between scenarios only when that read had said
+        // "there was none". Any suite that ran earlier in the same process and
+        // left a profile beside the exe therefore turned the drop into a no-op
+        // for this whole file - which is why the failure needed a whole-suite
+        // process and never showed when these scenarios ran first.
+        //
+        // Measured 2026-12-24, whole-suite run 2 of 5: T1 sent and was given
+        // message 901, then T2, T3 and T4 every one of them EDITED 901, and T4
+        // failed "tg sent Круг идёт" with the stand-in having heard exactly one
+        // request: editMessageText message_id=901.
+        //
+        // So nothing is assumed about who owns the file. Whatever is there when
+        // this file starts is moved aside and put back in the finally, and in
+        // between every scenario starts with no profile at all.
+        private static string parkedProfile;
 
+        private static void ParkAnyProfile()
+        {
+            parkedProfile = null;
+            try
+            {
+                if (!File.Exists(Settings.Path)) return;
+                string aside = Settings.Path + ".e2e-parked";
+                if (File.Exists(aside)) File.Delete(aside);
+                File.Move(Settings.Path, aside);
+                parkedProfile = aside;
+            }
+            catch (Exception ex)
+            {
+                TestKit.Check(false, "the profile beside the suite's exe is moved aside, never read", ex.Message);
+            }
+        }
+
+        private static void UnparkProfile()
+        {
+            try
+            {
+                DropOwnProfile();
+                if (parkedProfile == null) return;
+                File.Move(parkedProfile, Settings.Path);
+            }
+            catch (Exception ex)
+            {
+                TestKit.Check(false, "the parked profile is put back where it was", ex.Message);
+            }
+            finally { parkedProfile = null; }
+        }
+
+        // Unconditional: see above. A refusal is said, never swallowed - a
+        // profile that stays is the very thing that broke these scenarios.
         private static void DropOwnProfile()
         {
-            if (!ownProfile) return;
-            try { File.Delete(Settings.Path); }
-            catch (Exception) { }
+            try
+            {
+                if (File.Exists(Settings.Path)) File.Delete(Settings.Path);
+            }
+            catch (Exception ex)
+            {
+                TestKit.Check(false, "no profile is left beside the exe when a scenario starts", ex.Message);
+            }
         }
 
         private static void DropOldJournals()
