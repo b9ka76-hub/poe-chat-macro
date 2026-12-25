@@ -20,8 +20,11 @@ namespace PoeChatMacro
             TheTextIsMatchedWithTolerance();
             AFaintPlateIsStillRead();
             OneBadGlyphIsStillTheInvite();
+            ARefusedReadingOfTheCaptionIsStillTheInvite();
+            ARefusedNameIsNotTyped();
             ANameThatCannotBeTypedIsRefused();
             OnTheRealFrames();
+            OnTheFaintFrame();
         }
 
         private static FakeEyes APlate(int y, string name)
@@ -65,6 +68,46 @@ namespace PoeChatMacro
                           "до ближайшей чужой плашки запас больше, чем мы тратим",
                           "правок " + InviteNotice.Edits(InviteNotice.Caption,
                               InviteNotice.Normalise("SENT A TRADE REQUEST")));
+        }
+
+        // The blocker the first rewrite did not clear. On another player's
+        // real frame the reader READ his caption - one missing space - and
+        // then refused the whole reading as "low confidence", so the plate was
+        // never found however generous the matching was. The caption is now
+        // read even when the reader is unsure of it, because the phrase is
+        // known in advance and the bounded edit distance IS the test.
+        private static void ARefusedReadingOfTheCaptionIsStillTheInvite()
+        {
+            FakeEyes e = new FakeEyes("");
+            e.Put("Varnhol#7674", 1567, 1701, 667);
+            e.PutUnsure("SENT A PARTYINVITE", 1716, 1841, 667, true);
+            e.Put("Testy_Buyer", 1580, 1704, 707);
+            e.Put("Level 95, Acolyte", 1721, 1902, 707);
+
+            string acc;
+            TestKit.Eq(InviteNotice.Find(e, 1920, 1080, out acc, null), "Testy_Buyer",
+                       "отказ читателя на надписи - плашка всё равно найдена");
+            TestKit.Eq(acc, "Varnhol#7674", "и аккаунт с той же строки");
+        }
+
+        // And the other half of the same rule: the NAME keeps the strict path.
+        // It is typed into chat as read, with nothing to compare it against,
+        // so an unsure reading is a refusal and the journal says so.
+        private static void ARefusedNameIsNotTyped()
+        {
+            FakeEyes e = new FakeEyes("");
+            e.Put("Varnhol#7674", 1567, 1701, 667);
+            e.PutUnsure("SENT A PARTY INVITE", 1716, 1841, 667, false);
+            e.PutUnsure("Testy_Buyer", 1580, 1704, 707, false);
+
+            string acc;
+            List<string> log = new List<string>();
+            TestKit.Eq(InviteNotice.Find(e, 1920, 1080, out acc, delegate(string t) { log.Add(t); }),
+                       null, "ник прочитан неуверенно - /invite не уходит");
+            bool said = false;
+            for (int i = 0; i < log.Count; i++)
+                if (log[i].IndexOf("ник не читается", StringComparison.Ordinal) >= 0) said = true;
+            TestKit.Ok(said, "и в журнале написано, что приглашение нашлось, а ник - нет");
         }
 
         // The bug this whole file was rewritten for: on another player's
@@ -207,6 +250,31 @@ namespace PoeChatMacro
                 TestKit.Eq(InviteNotice.Find(f, 1920, 1080, out acc, null), null,
                            "на кадре без приглашения никого не зовём: " + none[i]);
             }
+        }
+
+        // The other player's own frame of the plate that was never found.
+        // It lives outside the repository with every other evidence frame
+        // because it carries real players' names: nothing read off it is
+        // printed, and the test asserts the LENGTH of the name, never the
+        // name. It skips honestly when the frames are not on this machine.
+        private static void OnTheFaintFrame()
+        {
+            if (GameEyesTests.Eyes == null || !GameEyesTests.Eyes.Available)
+            { TestKit.Skip("тусклый кадр", "нет model.bin"); return; }
+
+            FrameEyes f = Load("invite-faint-1080.png");
+            if (f == null) { TestKit.Skip("тусклый кадр", "нет файла"); return; }
+
+            string acc;
+            List<string> log = new List<string>();
+            string name = InviteNotice.Find(f, 1920, 1080, out acc, delegate(string t) { log.Add(t); });
+            TestKit.Check(name != null, "на тусклом кадре другого игрока приглашение найдено и ник прочитан",
+                          name == null ? "не прочитан" : name.Length + " символов");
+            TestKit.Ok(name != null && name.Length >= InviteNotice.MinNameLen
+                                    && name.Length <= InviteNotice.MaxNameLen,
+                       "и его длина - правдоподобная для ника");
+            TestKit.Ok(name == null || InviteNotice.LooksLikeAName(name),
+                       "и его можно отправить в чат как есть");
         }
 
         private static FrameEyes Load(string file)

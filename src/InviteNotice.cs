@@ -70,7 +70,9 @@ namespace PoeChatMacro
         //                                    caption;
         //   the ink hint offers              up to 11 rows when the chat is
         //                                    open across the band;
-        //   one whole Find, end to end       308 - 490 ms with this cap.
+        //   one whole Find, end to end       308 - 493 ms with this cap, and
+        //                                    324 ms on the faint frame whose
+        //                                    plate the old code never found.
         //
         // So the band is read from the BOTTOM up, where the newest notice is,
         // and the reading stops after this many strips. Even so a poll is up
@@ -261,7 +263,16 @@ namespace PoeChatMacro
                 if (top < 0 || top + rowH > gh) continue;
                 read++;
 
-                string line = eyes.ReadLine(x0, y0 + top, gw, rowH, out note);
+                // Read EVEN WHEN the reader refuses. Measured on another
+                // player's real frame: his caption came back as "SENT A
+                // PARTYINVITE" - one missing space - and was then thrown away
+                // as "low confidence", so the plate was never found however
+                // generous the matching here was. Six of that frame's ten
+                // rows were refused the same way on plainly correct readings.
+                // The phrase is known in advance and MaxEdits below is the
+                // confidence test; the NAME, which is acted on as typed, is
+                // still read the strict way in ReadName.
+                string line = eyes.ReadLineEvenIfUnsure(x0, y0 + top, gw, rowH, out note);
                 if (line == null || !SaysInvite(line)) continue;
 
                 if (log != null) log("\"" + Caption + "\" на y=" + (y0 + rows[i])
@@ -334,13 +345,15 @@ namespace PoeChatMacro
 
             if (name == null)
             {
-                if (log != null) log("ник не прочитался: " + GameEyes.Short(Promote.Head(note)));
+                if (log != null) log("нашёл приглашение, но ник не читается: "
+                                     + GameEyes.Short(Promote.Head(note)));
                 return null;
             }
             name = name.Trim();
             if (!LooksLikeAName(name))
             {
-                if (log != null) log("прочитанное не похоже на ник (" + name.Length + " симв.)");
+                if (log != null) log("нашёл приглашение, но прочитанное не похоже на ник ("
+                                     + name.Length + " симв.)");
                 return null;
             }
             return name;

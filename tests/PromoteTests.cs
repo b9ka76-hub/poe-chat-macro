@@ -691,6 +691,7 @@ namespace PoeChatMacro
             public int CentreY;
             public string Text;
             public bool Dim;
+            public bool Unsure;
         }
 
         private readonly List<Line> lines = new List<Line>();
@@ -723,6 +724,20 @@ namespace PoeChatMacro
         {
             Line l = new Line();
             l.X0 = x0; l.X1 = x1; l.CentreY = centreY; l.Text = text; l.Dim = true;
+            lines.Add(l);
+        }
+
+        // A line the READER refuses, though it read it: "low confidence",
+        // "possible missing character", "unstable" - the refusals measured all
+        // over another player's real frame, on readings that are plainly
+        // correct. A box holding one of these gives nothing to ReadLine and
+        // gives the text to ReadLineEvenIfUnsure. dim says it is faintly drawn
+        // as well, which is the real frame's case.
+        public void PutUnsure(string text, int x0, int x1, int centreY, bool dim)
+        {
+            Line l = new Line();
+            l.X0 = x0; l.X1 = x1; l.CentreY = centreY; l.Text = text;
+            l.Dim = dim; l.Unsure = true;
             lines.Add(l);
         }
 
@@ -785,6 +800,20 @@ namespace PoeChatMacro
         // now read together with the account in front of it, in one reading.
         public string ReadLine(int x, int y, int w, int h, out string note)
         {
+            List<Line> inside = Inside(x, y, w, h);
+            for (int i = 0; i < inside.Count; i++)
+                if (inside[i].Unsure) { note = "low confidence"; return null; }
+            return Joined(inside, out note);
+        }
+
+        // The same box, and the reading even when the reader refused it.
+        public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+        {
+            return Joined(Inside(x, y, w, h), out note);
+        }
+
+        private List<Line> Inside(int x, int y, int w, int h)
+        {
             List<Line> inside = new List<Line>();
             for (int i = 0; i < lines.Count; i++)
             {
@@ -793,8 +822,13 @@ namespace PoeChatMacro
                 if (l.X0 < x || l.X1 > x + w - 1) continue;
                 inside.Add(l);
             }
-            if (inside.Count == 0) { note = "low confidence"; return null; }
             inside.Sort(delegate(Line a, Line b) { return a.X0 - b.X0; });
+            return inside;
+        }
+
+        private static string Joined(List<Line> inside, out string note)
+        {
+            if (inside.Count == 0) { note = "low confidence"; return null; }
             string text = "";
             for (int i = 0; i < inside.Count; i++) text += (i > 0 ? " " : "") + inside[i].Text;
             note = "conf 0.990";

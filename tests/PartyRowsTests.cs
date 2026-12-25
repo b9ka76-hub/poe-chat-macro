@@ -163,6 +163,24 @@ namespace PoeChatMacro
             note = "low confidence";
             return null;
         }
+
+        public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+        {
+            for (int i = 0; i < refuseAt.Count; i++)
+                if (refuseAt[i][0] >= y && refuseAt[i][1] <= y + h - 1)
+                {
+                    note = refuseNotes[i];
+                    return null;
+                }
+            for (int i = 0; i < sayAt.Count; i++)
+                if (sayAt[i][0] >= y && sayAt[i][1] <= y + h - 1)
+                {
+                    note = "conf 0.990";
+                    return says[i];
+                }
+            note = "low confidence";
+            return null;
+        }
     }
 
     // PartyRows: who is on the party panel, by fixed 1920x1080 geometry and no

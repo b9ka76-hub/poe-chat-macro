@@ -696,5 +696,12 @@ namespace PoeChatMacro
             Line l = At(x, y, w, h);
             return l == null ? null : l.Text;
         }
+
+        public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+        {
+            note = "";
+            Line l = At(x, y, w, h);
+            return l == null ? null : l.Text;
+        }
     }
 }
