@@ -954,6 +954,10 @@ namespace PoeChatMacro
             {
                 InviteAction a = acts[i];
                 if (a.Kind == ActionKind.StopCycle) { stop = true; continue; }
+                // A Note carries its own journal line and nothing this summary names. Counting
+                // it would make the line "mine" with no part to show, and a lost roll would
+                // print an EMPTY decision instead of "ignore".
+                if (a.Kind == ActionKind.Note) continue;
                 if (!string.Equals(a.Name, line.Name, StringComparison.OrdinalIgnoreCase)) continue;
 
                 mine = true;
@@ -1030,6 +1034,13 @@ namespace PoeChatMacro
         {
             switch (a.Kind)
             {
+                // A decision that ended in the program doing nothing. It reaches the journal
+                // and nowhere else: there is no invite, no row and no typed line to carry it,
+                // which is exactly why it was invisible before.
+                case ActionKind.Note:
+                    J(Journal.Invite, a.Text);
+                    break;
+
                 case ActionKind.Invite:
                     J(Journal.Invite, InviteDetail(true, a.Name));
                     // Why somebody was taken at three when he asks four, in the decider's own

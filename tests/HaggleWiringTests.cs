@@ -52,6 +52,8 @@ namespace PoeChatMacro
                 TheInviteCarriesThePriceToTheLedger();
                 TheSettingsRowsReachTheMirrors();
                 TheJournalSaysWhy();
+                EveryDecisionLeavesALine();
+                ABlockedTakeSaysWhichGateStoppedIt();
             }
             finally
             {
@@ -93,6 +95,82 @@ namespace PoeChatMacro
             for (int i = 0; i < acts.Count; i++)
                 if (acts[i].Kind == ActionKind.Invite) return acts[i];
             return null;
+        }
+
+        private static string FirstNote(List<InviteAction> acts)
+        {
+            for (int i = 0; i < acts.Count; i++)
+                if (acts[i].Kind == ActionKind.Note) return acts[i].Text;
+            return null;
+        }
+
+        // ---- every decision says itself, taken or not -------------------------
+
+        // His own ask: the journal has to show WHY a haggler was taken early -
+        // he won the roll - and why one was not - he lost it. Before this only a
+        // taken haggler left a line and every refusal was silent, so there was no
+        // way to see the dice working at all.
+        private static void EveryDecisionLeavesALine()
+        {
+            InviteConfig cfg = Cfg();
+            cfg.Dice = new FixedChance(99);                 // 99 >= 25: lost
+            InviteEngine e = Started(cfg);
+
+            string note = FirstNote(Whisper(e, "возьму за 3 дива", 1.0));
+            TestKit.Ok(note != null, "a lost roll is written down too");
+            if (note == null) return;
+            TestKit.Ok(note.IndexOf(Haggler, StringComparison.Ordinal) >= 0, "the line names him");
+            TestKit.Ok(note.IndexOf("not taken", StringComparison.Ordinal) >= 0,
+                "and says he was not taken");
+            TestKit.Ok(note.IndexOf("lost the 25% roll", StringComparison.Ordinal) >= 0,
+                "and that the roll is what refused him, in the rule's own words");
+
+            // A taken haggler is not noted twice: his line is the invite's own,
+            // which already carries the price and the rule's reason. What matters
+            // is that the two takes cannot be confused with each other.
+            InviteConfig c2 = Cfg();
+            c2.Dice = new FixedChance(0);                   // 0 < 25: won
+            InviteEngine e2 = Started(c2);
+            InviteAction? won = FirstInvite(Whisper(e2, "возьму за 3 дива", 1.0));
+            TestKit.Ok(won.HasValue, "a won roll invites him");
+            if (!won.HasValue) return;
+            TestKit.Eq(won.Value.Why, "won the 25% roll",
+                "and the journalled reason is the lottery, so an early take is readable as luck");
+            TestKit.Eq(won.Value.PriceDiv, 3, "with the price he pays");
+            TestKit.Eq(FirstNote(Whisper(e2, "возьму за 3 дива", 1.1)) != null, true,
+                "while a second whisper from him is noted, not silently dropped");
+
+            // After the wait the reason is the clock, so a normal take can never
+            // be read as a lucky one.
+            InviteConfig c3 = Cfg();
+            c3.Dice = new FixedChance(99);
+            InviteEngine e3 = Started(c3);
+            InviteAction? late = FirstInvite(Whisper(e3, "возьму за 3 дива", 3.5));
+            TestKit.Ok(late.HasValue, "a take after the wait invites him");
+            if (!late.HasValue) return;
+            TestKit.Ok(late.Value.Why.IndexOf("recruiting longer than", StringComparison.Ordinal) >= 0,
+                "and says it was the clock that took him, not luck");
+        }
+
+        // A won roll the party rules then refuse: the note has to name the gate,
+        // or the journal shows a man taken who never got an invite.
+        private static void ABlockedTakeSaysWhichGateStoppedIt()
+        {
+            InviteConfig cfg = Cfg();
+            cfg.Slots = 1;
+            cfg.Dice = new FixedChance(0, 0);               // every roll won
+            InviteEngine e = Started(cfg);
+
+            // The single slot goes to somebody else, by an ordinary buy whisper.
+            e.Feed(Line("@From Testy_Buyer: +"), T0.AddMinutes(0.5));
+
+            List<InviteAction> acts = Whisper(e, "возьму за 3 дива", 1.0);
+            TestKit.Eq(FirstInvite(acts).HasValue, false, "no room: the haggler is not invited");
+            string note = FirstNote(acts);
+            TestKit.Ok(note != null, "and the journal still says what became of him");
+            if (note == null) return;
+            TestKit.Ok(note.IndexOf("no room", StringComparison.Ordinal) >= 0,
+                "naming the gate and not the dice - he won the roll and was refused anyway");
         }
 
         // ---- the rule, through the engine -----------------------------------

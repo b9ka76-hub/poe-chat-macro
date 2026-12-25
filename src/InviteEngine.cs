@@ -6,7 +6,11 @@ namespace PoeChatMacro
 {
     // What the engine asks the app to do. Invite and Say become one chat line
     // each on the existing sender thread; NeedsAnswer and StopCycle are UI-only.
-    internal enum ActionKind { Invite, Say, NeedsAnswer, StopCycle, PartyFilled, ResumeCycle }
+    // Note carries nothing but a line for the journal: a decision the owner cannot see any
+    // other way, because it ends in the program doing NOTHING. The engine never writes to
+    // the journal itself, so saying "here is why I did nothing" needs an action like any
+    // other thing it reports.
+    internal enum ActionKind { Invite, Say, NeedsAnswer, StopCycle, PartyFilled, ResumeCycle, Note }
 
     internal struct InviteAction
     {
@@ -560,6 +564,23 @@ namespace PoeChatMacro
             else SendInvite(name, acts, now, 0, "", line.FeedId);
         }
 
+        // One journal line about a haggler, through the actions like everything else
+        // the engine reports. The caller says what happened; the name and the
+        // asking price are added here so every line reads the same way.
+        private void Note(List<InviteAction> acts, string name, string what)
+        {
+            if (acts == null) return;
+            acts.Add(new InviteAction(ActionKind.Note, name,
+                "haggle " + (name == null ? "" : name) + ": " + what
+                + " (asking " + _hagglePrice.ToString(CultureInfo.InvariantCulture) + ")"));
+        }
+
+        private static string Taken(Haggle.Decision d)
+        {
+            return "taken at " + d.PriceDiv.ToString(CultureInfo.InvariantCulture)
+                + " div - " + d.Reason;
+        }
+
         // Somebody offered less than the asking price. Design section 6.
         //
         // The clock is the round's own (Elapsed): it starts at the Start that
@@ -575,20 +596,40 @@ namespace PoeChatMacro
             LastHaggle = d;
 
             // TooCheap, NotTaken, TakeLater, NotHaggling, NoOffer: as before -
-            // the owner sees the line in the feed and decides for himself.
-            if (d.Action != Haggle.HaggleAction.TakeNow) return;
+            // the owner sees the line in the feed and decides for himself. But the
+            // journal now says so, because the reason is the only place the dice
+            // show: "won the roll" means he was taken EARLY by luck, "recruiting
+            // longer than N min" means the rule took him by the clock, as designed.
+            // Until this, every refusal was silent and the roll could not be seen
+            // working at all.
+            if (d.Action != Haggle.HaggleAction.TakeNow)
+            {
+                Note(acts, line.Name, "not taken - " + d.Reason);
+                return;
+            }
 
             // The same gates a buy whisper goes through, in the same order: a
             // discount is not a reason to spend a sixth slot or to re-invite a
-            // third time.
-            if (Has(_invited, line.Name)) return;
+            // third time. Each one says itself: a taken haggler who never gets an
+            // invite is exactly the gap worth seeing.
+            if (Has(_invited, line.Name))
+            {
+                Note(acts, line.Name, Taken(d) + " but not invited - he is already in");
+                return;
+            }
             if (Same(_lastInvited, line.Name) && _streak >= InviteConfig.ReinviteCap)
             {
+                Note(acts, line.Name, Taken(d) + " but not invited - the re-invite cap; written down");
                 AddPending(line, acts);
                 return;
             }
 
-            if (NoRoom) { Remember(line.Name); return; }
+            if (NoRoom)
+            {
+                Note(acts, line.Name, Taken(d) + " but not invited - no room; written down");
+                Remember(line.Name);
+                return;
+            }
             SendInvite(line.Name, acts, now, d.PriceDiv, d.Reason, line.FeedId);
         }
 

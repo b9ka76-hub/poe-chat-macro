@@ -305,6 +305,16 @@ namespace PoeChatMacro
             TestKit.Eq(Count(later, ActionKind.Say), 1, "the limit is a rolling minute, not a total");
         }
 
+        // Everything that leaves the program: a chat line, an invite, a stop. A Note is
+        // none of those - it only reaches the journal.
+        private static int Typed(List<InviteAction> acts)
+        {
+            int n = 0;
+            for (int i = 0; acts != null && i < acts.Count; i++)
+                if (acts[i].Kind != ActionKind.Note) n++;
+            return n;
+        }
+
         private static void SilentLabelsAndIgnoreList()
         {
             InviteConfig cfg = Cfg();
@@ -318,8 +328,12 @@ namespace PoeChatMacro
             cfg.HaggleChancePercent = 0;
             InviteEngine e = New(cfg);
             TestKit.Eq(Say(e, "@From vendrika: спс").Count, 0, "thanks produces nothing");
-            TestKit.Eq(Say(e, "@From K: за 2 дивана возьмешь?").Count, 0,
-                "haggling the rule does not take produces nothing");
+            // A refused haggler is SILENT in the chat but no longer silent in the journal:
+            // the one action is a Note, which types nothing and clicks nothing. Counting
+            // actions here would pin "says nothing to anybody", which was never the claim.
+            List<InviteAction> haggled = Say(e, "@From K: за 2 дивана возьмешь?");
+            TestKit.Eq(Typed(haggled), 0, "haggling the rule does not take types nothing");
+            TestKit.Eq(haggled.Count, 1, "but it is written down, so the roll can be seen working");
             TestKit.Eq(Say(e, "@From Rude: иди спать сучара").Count, 0, "junk produces nothing");
             TestKit.Eq(Say(e, "@From Troll: +").Count, 0, "the ignore list wins over a buy signal");
             TestKit.Eq(Say(e, "@From troll: 44 уровнем можно идти?").Count, 0,

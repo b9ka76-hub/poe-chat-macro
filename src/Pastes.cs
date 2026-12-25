@@ -278,12 +278,20 @@ namespace PoeChatMacro
         /// client writes has never been read off a real kill here.</summary>
         internal static bool Hits(string said, List<string> triggers)
         {
-            if (triggers == null || triggers.Count == 0) return false;
+            return HitOrNull(said, triggers) != null;
+        }
+
+        /// <summary>The same question, answered with WHICH phrase matched, or null for none.
+        /// The journal names it: with a dozen fragments in the box, "the boss paste went out"
+        /// does not say whether the right one fired or a careless one caught a passing line.</summary>
+        internal static string HitOrNull(string said, List<string> triggers)
+        {
+            if (triggers == null || triggers.Count == 0) return null;
             string hay = Normalise(said);
-            if (hay.Length == 0) return false;
+            if (hay.Length == 0) return null;
             for (int i = 0; i < triggers.Count; i++)
-                if (hay.IndexOf(triggers[i], StringComparison.Ordinal) >= 0) return true;
-            return false;
+                if (hay.IndexOf(triggers[i], StringComparison.Ordinal) >= 0) return triggers[i];
+            return null;
         }
 
         /// <summary>Which channel a line has to be on for a boss bark to be believed.
@@ -409,11 +417,22 @@ namespace PoeChatMacro
             if (!Pastes.CouldBeTheGame(channel)) return false;
             // Under the client's own header, like every other line believed by shape alone.
             if (headerLevel != "INFO") return false;
-            if (!Pastes.Hits(raw, Pastes.Triggers(bossLinesText))) return false;
+            string fired = Pastes.HitOrNull(raw, Pastes.Triggers(bossLinesText));
+            if (fired == null) return false;
 
+            // A second kill inside the quiet window says so. Silence here reads exactly like a
+            // trigger that never matched, which is the wrong half-hour to spend looking.
             double since = (now - bossPasteSaid).TotalMilliseconds;
-            if (since >= 0 && since < BossPasteQuietMs) return false;
+            if (since >= 0 && since < BossPasteQuietMs)
+            {
+                J(Journal.Say, "paste boss dead held back: \"" + fired + "\" fired again "
+                    + ((int)(since / 1000.0)).ToString(CultureInfo.InvariantCulture)
+                    + " s after the last one");
+                return false;
+            }
             bossPasteSaid = now;
+
+            J(Journal.Say, "paste boss dead: the phrase \"" + fired + "\" matched");
 
             SayPaste("boss dead", Pastes.TextOr(pasteBossDeadText, Pastes.BossDeadDefault));
             return true;

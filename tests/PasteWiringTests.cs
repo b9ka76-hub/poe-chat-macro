@@ -49,6 +49,7 @@ namespace PoeChatMacro
             APendingBriefingIsDropped();
             TheDropIsAskedForAtEveryExit();
             TheDelayRowReachesTheMirrorAndTheProfile();
+            TheMatchedFragmentIsNamed();
             TheShippedFragmentsFireOnEveryDeathLine();
             TheHideoutHourglassNeverFires();
             TheFragmentsShipInTheBoxItself();
@@ -1036,6 +1037,23 @@ namespace PoeChatMacro
                 if (cand.Name == name && cand.GetParameters().Length == args.Length)
                     return cand.Invoke(o, args);
             throw new Exception("no method " + name + "/" + args.Length);
+        }
+
+        // The journal has to say WHICH of his fragments fired. With twelve of them
+        // in the box, "the boss paste went out" does not tell him whether the right
+        // line matched or a careless fragment caught something else.
+        private static void TheMatchedFragmentIsNamed()
+        {
+            List<string> triggers = Pastes.Triggers("it is not my time\r\nmy sand");
+
+            TestKit.Eq(Pastes.HitOrNull("Zarokh: It is not my time!", triggers), "it is not my time",
+                "the fragment that matched comes back, not just a yes");
+            TestKit.Eq(Pastes.HitOrNull("Zarokh: My sand runs on.", triggers), "my sand",
+                "and it is the one that really matched, not the first in the list");
+            TestKit.Eq(Pastes.HitOrNull("A buyer says hello", triggers), null,
+                "and nothing comes back when nothing matched");
+            TestKit.Eq(Pastes.Hits("Zarokh: It is not my time!", triggers), true,
+                "the old yes-or-no answer is unchanged");
         }
     }
 }
