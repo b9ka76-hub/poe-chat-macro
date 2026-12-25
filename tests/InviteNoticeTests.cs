@@ -17,18 +17,79 @@ namespace PoeChatMacro
             NoPlateNoName();
             ThePlateGivesTheName();
             AnotherCaptionIsNotAnInvite();
+            TheTextIsMatchedWithTolerance();
+            AFaintPlateIsStillRead();
+            OneBadGlyphIsStillTheInvite();
             ANameThatCannotBeTypedIsRefused();
             OnTheRealFrames();
         }
 
         private static FakeEyes APlate(int y, string name)
         {
+            return APlate(y, name, InviteNotice.Caption, false);
+        }
+
+        private static FakeEyes APlate(int y, string name, string caption, bool dim)
+        {
             FakeEyes e = new FakeEyes("");
             e.Put("Varnhol#7674", 1567, 1701, y);
-            e.Put(InviteNotice.Caption, 1716, 1841, y);
+            if (dim) e.PutDim(caption, 1716, 1841, y);
+            else e.Put(caption, 1716, 1841, y);
             e.Put(name, 1580, 1704, y + 40);
             e.Put("Level 95, Acolyte", 1721, 1902, y + 40);
             return e;
+        }
+
+        // The rule, stated once: the caption is matched by a bounded edit
+        // distance against the best-matching stretch of the line, so whatever
+        // the reader puts in FRONT of it costs nothing and a couple of bad
+        // glyphs inside it cost one edit each.
+        private static void TheTextIsMatchedWithTolerance()
+        {
+            TestKit.Ok(InviteNotice.SaysInvite("SENT A PARTY INVITE"), "сама надпись");
+            TestKit.Ok(InviteNotice.SaysInvite("Testy#1234 SENT A PARTY INVITE"),
+                       "с аккаунтом перед ней - тоже: начало строки бесплатно");
+            TestKit.Ok(InviteNotice.SaysInvite("sent a party invite"),
+                       "регистр не важен: капитель читается по-разному");
+            TestKit.Ok(InviteNotice.SaysInvite("SENT A PARTY INVTTE"), "одна битая буква - всё ещё она");
+            TestKit.Ok(InviteNotice.SaysInvite("SENT  A PARTY  INVITE"), "лишние пробелы схлопываются");
+            TestKit.Ok(InviteNotice.SaysInvite("SENT A PARTY INVIT"), "съеденная буква - тоже");
+
+            TestKit.Ok(!InviteNotice.SaysInvite("SENT A TRADE REQUEST"),
+                       "другая плашка - не приглашение");
+            TestKit.Ok(!InviteNotice.SaysInvite("HAS JOINED YOUR PARTY"), "и ещё одна - тоже нет");
+            TestKit.Ok(!InviteNotice.SaysInvite(""), "пустая строка - нет");
+            TestKit.Ok(!InviteNotice.SaysInvite(null), "ничего - нет");
+            TestKit.Check(InviteNotice.Edits(InviteNotice.Caption,
+                              InviteNotice.Normalise("SENT A TRADE REQUEST")) > InviteNotice.MaxEdits + 4,
+                          "до ближайшей чужой плашки запас больше, чем мы тратим",
+                          "правок " + InviteNotice.Edits(InviteNotice.Caption,
+                              InviteNotice.Normalise("SENT A TRADE REQUEST")));
+        }
+
+        // The bug this whole file was rewritten for: on another player's
+        // screen the SAME plate is drawn so faintly that the absolute ink
+        // threshold cuts the caption into pieces, and the old code never
+        // offered it to the reader at all - his journal has no invite line in
+        // the whole life of 1.19.0. The text decides now, so it is read.
+        private static void AFaintPlateIsStillRead()
+        {
+            string acc;
+            TestKit.Eq(InviteNotice.Find(APlate(667, "Testy_Buyer", InviteNotice.Caption, true),
+                                         1920, 1080, out acc, null), "Testy_Buyer",
+                       "тусклая плашка - тот же ник: решает текст, а не яркость");
+            TestKit.Eq(acc, "Varnhol#7674", "и аккаунт с неё читается");
+        }
+
+        private static void OneBadGlyphIsStillTheInvite()
+        {
+            string acc;
+            TestKit.Eq(InviteNotice.Find(APlate(667, "Testy_Buyer", "SENT A PARTY INVTTE", false),
+                                         1920, 1080, out acc, null), "Testy_Buyer",
+                       "одна битая буква в надписи - плашка всё равно наша");
+            TestKit.Eq(InviteNotice.Find(APlate(667, "Testy_Buyer", "SENT A PARTY INVTTE", true),
+                                         1920, 1080, out acc, null), "Testy_Buyer",
+                       "и тусклая с битой буквой - тоже");
         }
 
         private static void TheRowsAreFound()

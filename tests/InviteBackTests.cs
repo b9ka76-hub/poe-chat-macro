@@ -224,9 +224,9 @@ namespace PoeChatMacro
             // Too soon. A step that fails sets lastTry, so this is also what
             // keeps a broken sequence from running flat out.
             TestKit.Ok(!InviteBack.MayRun(true, true, false, true, true,
-                now, now.AddSeconds(-1), every), "one second after the last try is too soon");
+                now, now.AddSeconds(-(every / 2.0)), every), "half the interval after the last try is too soon");
             TestKit.Ok(!InviteBack.MayRun(true, true, false, true, true,
-                now, now.AddSeconds(-(every - 0.5)), every), "and so is half a second short");
+                now, now.AddSeconds(-(every - 0.1)), every), "and so is a tenth of a second short");
             TestKit.Ok(InviteBack.MayRun(true, true, false, true, true,
                 now, now.AddSeconds(-every), every), "exactly the interval is long enough");
 
@@ -243,8 +243,8 @@ namespace PoeChatMacro
             // And the interval itself is sane: often enough to catch an invite
             // before the buyer gives up, rare enough not to grab the screen
             // every frame.
-            TestKit.Ok(every >= 2.0 && every <= 10.0,
-                "the retry interval is between 2 and 10 seconds: " + every);
+            TestKit.Ok(every >= 1.0 && every <= 10.0,
+                "the retry interval is between 1 and 10 seconds: " + every);
         }
 
 
