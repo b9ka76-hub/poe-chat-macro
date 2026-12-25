@@ -63,22 +63,25 @@ namespace PoeChatMacro
         // owner's own frames:
         //
         //   one ReadLine of a 389x25 strip   20 - 272 ms, and it is the TEXT
-        //                                    in the strip that decides: 46 ms
-        //                                    mean over 40 mostly-empty strips,
-        //                                    272 ms for the plate's own line,
-        //                                    which carries the account AND the
-        //                                    caption;
-        //   the ink hint offers              up to 11 rows when the chat is
-        //                                    open across the band;
-        //   one whole Find, end to end       308 - 493 ms with this cap, and
-        //                                    324 ms on the faint frame whose
-        //                                    plate the old code never found.
+        //                                    in the strip that decides, not
+        //                                    its area;
+        //   candidate strips in a band       10 - 18 after the split;
+        //   one whole Find, end to end       254 - 770 ms with this cap.
         //
-        // So the band is read from the BOTTOM up, where the newest notice is,
-        // and the reading stops after this many strips. Even so a poll is up
-        // to half a second of reading: a second between polls is the floor,
-        // not a number with room under it (InviteBack.InviteBackEverySeconds).
-        public const int MaxReads = 6;
+        // The band is read from the BOTTOM up, where the newest notice is, and
+        // the reading stops on the first strip that says it is an invite - so
+        // a poll with an invite on screen is the CHEAP one and a poll with
+        // none is the expensive one, which is also the common one.
+        //
+        // The cap is 10 because that is what the two real plates need: the
+        // caption is the 4th candidate from the bottom on the faint frame and
+        // the 8th on the owner's own, which leaves room for roughly one more
+        // notice stacked under it. Cutting it to 8 would save a sixth of the
+        // worst poll and leave his plate with no margin at all, so it stays at
+        // 10, and the honest consequence is that a poll can be three quarters
+        // of a second of reading: if that shows up as stutter beside the game,
+        // InviteBack.InviteBackEverySeconds is the dial, not this.
+        public const int MaxReads = 10;
 
         // The character's name: 40 px under the caption's centre, starting
         // right of the little status icon, which ends at x 1566.
@@ -94,48 +97,177 @@ namespace PoeChatMacro
         // how a buyer gets annoyed.
         public const double RepeatSeconds = 120.0;
 
-        // The centres of the text lines in a band: runs of rows that hold ink,
-        // tall enough to be glyphs and not so tall as to be a picture.
-        public static List<int> TextRows(byte[] band, int bw, int bh)
+        // A run of rows shorter than this is not a line of text on its own:
+        // the caption's glyph body is around 12 rows tall, and runs of 1 to 3
+        // rows turn up all over both measured frames. The DELIBERATE choice,
+        // and the reason: such a run is ABSORBED into a neighbour only when it
+        // is within AbsorbGap rows of it, because at that distance it is the
+        // dot of an i or the top of a glyph whose body is the next run and
+        // dropping it would cut the line. Standing further off it is left out:
+        // there it is a rule or a divider - the owner's frame has one of ink
+        // 71 eleven rows under the caption - and absorbing THAT would drag the
+        // strip off the text it is meant to hold, which is worse than not
+        // reading a divider.
+        public const int MinRunRows = 4;
+        public const int AbsorbGap = 3;
+
+        // The runs of rows in a band that hold ink, as { firstRow, lastRow }.
+        // The threshold is a HINT for where the lines are and nothing else:
+        // nothing here can reject a run, only place it.
+        public static List<int[]> InkRuns(byte[] band, int bw, int bh)
         {
-            List<int> rows = new List<int>();
-            if (band == null || bw <= 0 || bh <= 0 || band.Length < bw * bh) return rows;
+            List<int[]> runs = new List<int[]>();
+            if (band == null || bw <= 0 || bh <= 0 || band.Length < bw * bh) return runs;
 
             int start = -1;
             for (int y = 0; y <= bh; y++)
             {
-                int ink = 0;
-                if (y < bh)
-                {
-                    int o = y * bw;
-                    for (int x = 0; x < bw; x++) if (band[o + x] > Promote.Ink) ink++;
-                }
+                int ink = y < bh ? RowInk(band, bw, y) : 0;
                 bool text = ink >= 4;
                 if (text && start < 0) start = y;
-                if (!text && start >= 0)
-                {
-                    int height = y - start;
-                    if (height >= 6 && height <= 20) rows.Add(start + height / 2);
-                    start = -1;
-                }
+                if (!text && start >= 0) { runs.Add(new int[] { start, y - 1 }); start = -1; }
             }
-            return rows;
+            return runs;
+        }
+
+        public static int RowInk(byte[] band, int bw, int y)
+        {
+            int ink = 0, o = y * bw;
+            for (int x = 0; x < bw; x++) if (band[o + x] > Promote.Ink) ink++;
+            return ink;
+        }
+
+        // ---- splitting a run that holds more than one line ------------------
+        //
+        // On a brighter screen the glyphs are thicker and neighbouring lines
+        // MERGE into one run: measured at Promote.Ink, the owner's caption run
+        // is 31 rows and the other player's 33, both holding the caption plus
+        // a rule and the tails of their neighbours, where one line of text is
+        // about 12. The old code answered that with an absolute height window
+        // of 6 to 20 rows and DISCARDED everything else, which is how his own
+        // plate came to be invisible - his run is 22 rows where the faint
+        // one's is 20, and two pixels decided whether the plate existed.
+        //
+        // A tall run is split by its OWN ink profile instead: the rows whose
+        // ink reaches a quarter of that run's peak row are the glyph bodies,
+        // and the thin tails between them are not. A quarter OF THE RUN is a
+        // relative test - it says nothing about how bright the screen is - and
+        // on both frames it recovers the caption's body (ink 39-105 against
+        // tails of 1-23) to within a row of where it actually sits.
+        public static List<int[]> SplitRun(byte[] band, int bw, int[] run)
+        {
+            List<int[]> parts = new List<int[]>();
+            if (band == null || run == null) return parts;
+
+            int peak = 0;
+            for (int y = run[0]; y <= run[1]; y++)
+            {
+                int ink = RowInk(band, bw, y);
+                if (ink > peak) peak = ink;
+            }
+            int floor = peak / 4;
+            if (floor < 4) floor = 4;
+
+            int start = -1;
+            for (int y = run[0]; y <= run[1] + 1; y++)
+            {
+                bool body = y <= run[1] && RowInk(band, bw, y) >= floor;
+                if (body && start < 0) start = y;
+                if (!body && start >= 0) { parts.Add(new int[] { start, y - 1 }); start = -1; }
+            }
+            return parts;
+        }
+
+        // The runs with the short ones absorbed into their neighbours, per
+        // MinRunRows and AbsorbGap above.
+        //
+        // An absorption that would push the line PAST one strip is refused.
+        // Absorbing exists to keep a line whole, not to build something that
+        // no longer fits in a reading - and a line over the strip height is
+        // sliced, which is how two stray pixels above the owner's caption once
+        // turned his one 21-row line into two misaligned strips, neither of
+        // which held the caption.
+        public static List<int[]> Absorbed(List<int[]> runs, int rowH)
+        {
+            List<int[]> kept = new List<int[]>();
+            if (runs == null) return kept;
+
+            int[] waiting = null;        // a short run still looking for a neighbour
+            for (int i = 0; i < runs.Count; i++)
+            {
+                int[] r = new int[] { runs[i][0], runs[i][1] };
+                if (r[1] - r[0] + 1 < MinRunRows)
+                {
+                    int[] above = kept.Count > 0 ? kept[kept.Count - 1] : null;
+                    if (above != null && r[0] - above[1] - 1 <= AbsorbGap
+                        && r[1] - above[0] + 1 <= rowH)
+                        above[1] = r[1];                       // joins the run above
+                    else if (waiting != null && r[0] - waiting[1] - 1 <= AbsorbGap)
+                        waiting[1] = r[1];                     // joins the one waiting
+                    else
+                        waiting = r;                           // may join the run below
+                    continue;
+                }
+
+                if (waiting != null && r[0] - waiting[1] - 1 <= AbsorbGap
+                    && r[1] - waiting[0] + 1 <= rowH) r[0] = waiting[0];
+                waiting = null;
+                kept.Add(r);
+            }
+            if (waiting != null && waiting[1] - waiting[0] + 1 >= MinRunRows) kept.Add(waiting);
+            return kept;
         }
 
         // Where to try a reading, the LOWEST first: the newest notice is the
-        // lowest one. The ink hint comes first, and when it finds nothing -
-        // which is what a screen dimmer still than the one measured would do
-        // to it - the bottom of the band is covered by fixed overlapping
-        // strips instead, so a faint plate is read rather than refused
-        // without a reading.
+        // lowest one. Nothing here can reject a line - a run is split, sliced
+        // or offered whole, never discarded for its size.
+        //
+        // A piece STILL taller than a row after the split is a picture or a
+        // block of merged lines the profile could not separate - the owner's
+        // band carries one of 125 rows, the quest tracker. It is sliced into
+        // row-sized strips overlapping by half a row, so a line straddling a
+        // slice boundary is read whole by one of them; on another screen that
+        // block could be the plate.
+        //
+        // When the hint finds nothing at all - a screen fainter than either
+        // measured - the bottom of the band is covered by fixed strips.
         public static List<int> CandidateRows(byte[] band, int bw, int bh, int rowH)
         {
-            List<int> rows = TextRows(band, bw, bh);
-            if (rows.Count > 0) { rows.Reverse(); return rows; }
+            List<int> rows = new List<int>();
             if (rowH <= 1 || bh < rowH) return rows;
             int half = rowH / 2;
             if (half < 1) half = 1;
-            for (int y = bh - half - 1; y > half; y -= half) rows.Add(y);
+
+            List<int[]> runs = InkRuns(band, bw, bh);
+            List<int[]> lines = new List<int[]>();
+            for (int i = 0; i < runs.Count; i++)
+            {
+                if (runs[i][1] - runs[i][0] + 1 <= rowH) { lines.Add(runs[i]); continue; }
+                List<int[]> parts = SplitRun(band, bw, runs[i]);
+                // nothing came apart: keep the run itself, to be sliced below
+                if (parts.Count == 0) lines.Add(runs[i]);
+                else for (int k = 0; k < parts.Count; k++) lines.Add(parts[k]);
+            }
+
+            lines = Absorbed(lines, rowH);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                int top = lines[i][0], bottom = lines[i][1];
+                if (bottom - top + 1 <= rowH) { rows.Add((top + bottom) / 2); continue; }
+                for (int y = top; ; y += half)
+                {
+                    rows.Add(y + rowH / 2);
+                    if (y + rowH - 1 >= bottom) break;
+                }
+            }
+
+            if (rows.Count == 0)
+                for (int y = bh - half - 1; y > half; y -= half) rows.Add(y);
+
+            rows.Sort();
+            for (int i = rows.Count - 1; i > 0; i--)
+                if (rows[i] == rows[i - 1]) rows.RemoveAt(i);
+            rows.Reverse();
             return rows;
         }
 

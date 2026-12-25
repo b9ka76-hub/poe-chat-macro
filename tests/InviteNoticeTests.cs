@@ -25,6 +25,7 @@ namespace PoeChatMacro
             ANameThatCannotBeTypedIsRefused();
             OnTheRealFrames();
             OnTheFaintFrame();
+            OnTheBrightFrame();
         }
 
         private static FakeEyes APlate(int y, string name)
@@ -140,11 +141,38 @@ namespace PoeChatMacro
             byte[] b = new byte[200 * 100];
             for (int y = 20; y < 30; y++) for (int x = 10; x < 80; x++) b[y * 200 + x] = 200;
             for (int y = 60; y < 69; y++) for (int x = 10; x < 80; x++) b[y * 200 + x] = 200;
-            for (int y = 80; y < 82; y++) for (int x = 10; x < 80; x++) b[y * 200 + x] = 200;   // a rule, not text
-            List<int> rows = InviteNotice.TextRows(b, 200, 100);
-            TestKit.Eq(rows.Count, 2, "две строки текста найдены, линия-разделитель - нет");
-            TestKit.Eq(rows[0] + "," + rows[1], "25,64", "и их центры там, где чернила");
-            TestKit.Eq(InviteNotice.TextRows(null, 200, 100).Count, 0, "пустой буфер не роняет");
+            for (int y = 90; y < 92; y++) for (int x = 10; x < 80; x++) b[y * 200 + x] = 200;   // a rule, not text
+
+            // The candidates come back LOWEST first and the lonely 2 px rule
+            // is left out: it cannot be a line and reading it costs a whole
+            // ReadLine. 25 is the first row of text, 64 the second.
+            List<int> rows = InviteNotice.CandidateRows(b, 200, 100, 25);
+            TestKit.Eq(rows.Count, 2, "две строки текста найдены, одинокая линия-разделитель - нет");
+            TestKit.Eq(rows[0] + "," + rows[1], "64,24", "и их центры там, где чернила, нижняя первой");
+            TestKit.Ok(InviteNotice.CandidateRows(null, 200, 100, 25).Count > 0,
+                       "пустой буфер не роняет: полосу кроют фиксированные срезы");
+
+            // A run two pixels under the next line is part of that line - the
+            // dot of an i - and is absorbed instead of dropped.
+            byte[] c = new byte[200 * 100];
+            for (int y = 18; y < 20; y++) for (int x = 10; x < 80; x++) c[y * 200 + x] = 200;
+            for (int y = 22; y < 32; y++) for (int x = 10; x < 80; x++) c[y * 200 + x] = 200;
+            List<int[]> abs = InviteNotice.Absorbed(InviteNotice.InkRuns(c, 200, 100), 25);
+            TestKit.Eq(abs.Count, 1, "короткий огрызок вплотную - часть соседней строки");
+            TestKit.Eq(abs[0][0] + ".." + abs[0][1], "18..31", "и строка считается целиком");
+
+            // The run the OWNER's frame has: 22 rows, which the old 6..20
+            // filter threw away. It is one strip now. And a block far taller
+            // than a row is sliced, not discarded.
+            byte[] d = new byte[200 * 400];
+            for (int y = 40; y < 62; y++) for (int x = 10; x < 80; x++) d[y * 200 + x] = 200;
+            for (int y = 200; y < 322; y++) for (int x = 10; x < 80; x++) d[y * 200 + x] = 200;
+            List<int> sliced = InviteNotice.CandidateRows(d, 200, 400, 25);
+            TestKit.Ok(sliced.Contains(50), "строка высотой 22 строки предлагается как есть");
+            int inBlock = 0;
+            for (int i = 0; i < sliced.Count; i++) if (sliced[i] >= 200 && sliced[i] <= 334) inBlock++;
+            TestKit.Ok(inBlock >= 8, "а слипшийся блок в 122 строки нарезан: срезов " + inBlock);
+            TestKit.Ok(sliced[0] > sliced[sliced.Count - 1], "и весь список идёт снизу вверх");
         }
 
         private static void ANameIsAName()
@@ -269,6 +297,32 @@ namespace PoeChatMacro
             List<string> log = new List<string>();
             string name = InviteNotice.Find(f, 1920, 1080, out acc, delegate(string t) { log.Add(t); });
             TestKit.Check(name != null, "на тусклом кадре другого игрока приглашение найдено и ник прочитан",
+                          name == null ? "не прочитан" : name.Length + " символов");
+            TestKit.Ok(name != null && name.Length >= InviteNotice.MinNameLen
+                                    && name.Length <= InviteNotice.MaxNameLen,
+                       "и его длина - правдоподобная для ника");
+            TestKit.Ok(name == null || InviteNotice.LooksLikeAName(name),
+                       "и его можно отправить в чат как есть");
+        }
+
+        // The owner's OWN frame of the same plate, through the same code path
+        // as the faint one. His glyphs are thicker, so at Promote.Ink the
+        // caption's row merges with its neighbours and comes out 22 rows tall
+        // where the other player's is 20: the old 6..20 height filter decided
+        // on two pixels that his plate did not exist. Same rules as every
+        // other real-frame test: outside the repository, no name printed, the
+        // LENGTH asserted, a clean skip without the file.
+        private static void OnTheBrightFrame()
+        {
+            if (GameEyesTests.Eyes == null || !GameEyesTests.Eyes.Available)
+            { TestKit.Skip("яркий кадр", "нет model.bin"); return; }
+
+            FrameEyes f = Load("invite-bright-1080.png");
+            if (f == null) { TestKit.Skip("яркий кадр", "нет файла"); return; }
+
+            string acc;
+            string name = InviteNotice.Find(f, 1920, 1080, out acc, null);
+            TestKit.Check(name != null, "на его собственном кадре приглашение найдено и ник прочитан",
                           name == null ? "не прочитан" : name.Length + " символов");
             TestKit.Ok(name != null && name.Length >= InviteNotice.MinNameLen
                                     && name.Length <= InviteNotice.MaxNameLen,
