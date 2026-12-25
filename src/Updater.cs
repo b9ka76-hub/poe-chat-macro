@@ -55,7 +55,7 @@ namespace PoeChatMacro
     internal static class Updater
     {
         // Bumped by hand with every release, and the tag must match it.
-        public const string Version = "1.19.0";
+        public const string Version = "1.19.1";
 
         public const string Repo = "b9ka76-hub/poe-chat-macro";
 

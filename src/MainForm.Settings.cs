@@ -156,6 +156,8 @@ namespace PoeChatMacro
             pasteBossDeadText = cfg.PasteBossDead;
             bossLinesText = cfg.BossLines == null ? Pastes.BossLinesDefault : cfg.BossLines;
             showKey = (Keys)cfg.ShowKey;
+            pastePartyFullKey = (Keys)cfg.PastePartyFullKey;
+            pasteBossDeadKey = (Keys)cfg.PasteBossDeadKey;
             autoNextRound = cfg.AutoNextRound;
             nextRoundMinutes = cfg.NextRoundMinutes;
             promoteDy = cfg.PromoteOffsetKnown ? cfg.PromoteDy : Promote.Unknown;
@@ -285,6 +287,8 @@ namespace PoeChatMacro
                 PasteBossDead = pasteBossDeadText,
                 BossLines = bossLinesText,
                 ShowKey = ShowKeySaved,
+                PastePartyFullKey = PastePartyFullKeySaved,
+                PasteBossDeadKey = PasteBossDeadKeySaved,
                 AutoNextRound = autoNextRound,
                 NextRoundMinutes = nextRoundMinutes,
                 PromoteOffsetKnown = promoteDy != Promote.Unknown,

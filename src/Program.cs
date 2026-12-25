@@ -332,6 +332,11 @@ namespace PoeChatMacro
         [DataMember] public int PastePartyFullDelaySec;
         [DataMember] public int ShowKey;                // 0 = Keys.None = the bind is off
 
+        // The two pastes by hand. 0 = Keys.None = no bind, which is the default: a key nobody
+        // asked for must not be taken from the game.
+        [DataMember] public int PastePartyFullKey;
+        [DataMember] public int PasteBossDeadKey;
+
         // The overlay over the game's chat. Off, and with a zero rectangle, on every profile that
         // predates it - and off is the only safe answer: the program has never drawn over his game
         // before. A zero or impossible rectangle means "never placed": NormaliseInvite puts the
@@ -727,6 +732,9 @@ namespace PoeChatMacro
         private const int HK_STOP = 2;
         // Raises this window (backlog item 3). Beside HK_COLLECT (3), in MainForm.Collect.cs.
         private const int HK_SHOW = 4;
+        // The two pastes, sent by hand (backlog: "по бинду и по автомату").
+        private const int HK_PASTE_FULL = 5;
+        private const int HK_PASTE_BOSS = 6;
 
         // widgets rebuilt on theme switch
         private ShadInput inpMessage, inpSteps, inpWindow, inpName, inpCommand, inpTag, inpLang;
@@ -1924,6 +1932,8 @@ namespace PoeChatMacro
             UnregisterHotKey(Handle, HK_STOP);
             for (int i = 0; i < Settings.MacroCount; i++) UnregisterHotKey(Handle, HK_MACRO_BASE + i);
             UnregisterHotKey(Handle, HK_SHOW);
+            UnregisterHotKey(Handle, HK_PASTE_FULL);
+            UnregisterHotKey(Handle, HK_PASTE_BOSS);
 
             Keys ks = hkStart != null ? hkStart.Key : Keys.F8;
             Keys kp = hkStop != null ? hkStop.Key : Keys.F9;
@@ -1967,6 +1977,7 @@ namespace PoeChatMacro
             // is that every bind is asked for HERE, in the one place that asks.
             bool collectOk = RebindCollectHotkey();
             bool showOk = RebindShowHotkey();
+            bool pasteOk = RebindPasteHotkeys();
 
             // Stored for the rail (docs/REDESIGN.md section 12): a fault on the Start lever.
             hotkeyStartOk = a;
@@ -1979,6 +1990,7 @@ namespace PoeChatMacro
             // A bind the owner CLEARED is not a fault and is not mentioned; one Windows refused is.
             if (!collectOk) extra += "  · сбор: клавиша занята";
             if (!showOk) extra += "  · окно: клавиша занята";
+            if (!pasteOk) extra += "  · паста: клавиша занята";
             UpdateStatus(HotkeyLine(ks, a, kp, b, extra, clash));
         }
 
@@ -2037,6 +2049,64 @@ namespace PoeChatMacro
         }
 
         /// <summary>WndProc's one line: true when this press was ours and has been handled.</summary>
+        // ---- the two pastes by hand -----------------------------------------
+        //
+        // Global hotkeys, for the same reason the window key is one: they are pressed with the
+        // GAME in front. A bind sends the paste whatever the automatic switch says - the switch
+        // decides whether the program says it BY ITSELF, not whether the owner may say it.
+
+        private Keys pastePartyFullKey = Keys.None;
+        private Keys pasteBossDeadKey = Keys.None;
+
+        internal int PastePartyFullKeySaved
+        {
+            get { return (int)(hkPasteFull != null ? hkPasteFull.Key : pastePartyFullKey); }
+        }
+
+        internal int PasteBossDeadKeySaved
+        {
+            get { return (int)(hkPasteBoss != null ? hkPasteBoss.Key : pasteBossDeadKey); }
+        }
+
+        /// <summary>Called from RebindHotkeys, the one place that asks. False when Windows refused
+        /// a key the owner really put in a box; a cleared key is not a fault.</summary>
+        private bool RebindPasteHotkeys()
+        {
+            if (!IsHandleCreated) return true;
+            UnregisterHotKey(Handle, HK_PASTE_FULL);
+            UnregisterHotKey(Handle, HK_PASTE_BOSS);
+
+            Keys kf = hkPasteFull != null ? hkPasteFull.Key : pastePartyFullKey;
+            Keys kb = hkPasteBoss != null ? hkPasteBoss.Key : pasteBossDeadKey;
+            pastePartyFullKey = kf;
+            pasteBossDeadKey = kb;
+
+            bool ok = true;
+            // Each other's keys count as taken too: two pastes on one key is a bind that sends
+            // whichever Windows happened to give the key to.
+            if (kf != Keys.None)
+            {
+                if (HeldByALever(kf) || kf == showKey) ok = false;
+                else if (!RegisterHotKey(Handle, HK_PASTE_FULL,
+                             HotkeyBox.ModifiersOf(kf), HotkeyBox.VirtualKeyOf(kf))) ok = false;
+            }
+            if (kb != Keys.None)
+            {
+                if (HeldByALever(kb) || kb == showKey || kb == kf) ok = false;
+                else if (!RegisterHotKey(Handle, HK_PASTE_BOSS,
+                             HotkeyBox.ModifiersOf(kb), HotkeyBox.VirtualKeyOf(kb))) ok = false;
+            }
+            return ok;
+        }
+
+        /// <summary>WndProc's one line: true when this press was ours and has been handled.</summary>
+        internal bool PasteHotkey(int id)
+        {
+            if (id == HK_PASTE_FULL) { SayPasteByHand("party full"); return true; }
+            if (id == HK_PASTE_BOSS) { SayPasteByHand("boss dead"); return true; }
+            return false;
+        }
+
         internal bool ShowHotkey(int id)
         {
             if (id != HK_SHOW) return false;
@@ -2700,6 +2770,7 @@ namespace PoeChatMacro
                 }
                 else if (CollectHotkey(id)) { }
                 else if (ShowHotkey(id)) { }
+                else if (PasteHotkey(id)) { }
             }
             base.WndProc(ref m);
         }

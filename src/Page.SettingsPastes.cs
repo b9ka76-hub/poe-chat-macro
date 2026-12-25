@@ -44,6 +44,15 @@ namespace PoeChatMacro
         {
             int y = Kit.PadY;
 
+            // The page outgrows the window now that the two key rows are on it, so it carries its
+            // own themed bar (Ui.Scroll, at the end). With a bar up, EVERYTHING on the page has to
+            // end before it - the layout sweep measures against bar.Left - so this is the right
+            // edge for every row here, panes included, and not Kit.SectionW.
+            // Exactly where ShadScroll.Place puts the bar: the page's own inset plus the bar's
+            // column. Measured, not guessed - the sweep compares against bar.Left, and a width
+            // that merely subtracted the column was 12 px too wide.
+            int pageW = Kit.SectionW - Ui.PageX - Ui.ScrollbarW;
+
             Label head = Kit.Head(s, "Pastes", 0, y);
             Kit.Help(s, head,
                 "Две пасты, которые программа пишет в чат пати сама.\r\n\r\n"
@@ -78,20 +87,20 @@ namespace PoeChatMacro
             // scroll bar and 14 px to spare (the arithmetic above), so a row of its own would clip
             // the window and the sweep would catch it. The delay is what the owner asked for -
             // the spam stops the moment the party fills, the briefing follows x seconds later.
-            numPastePartyFullDelay = Kit.Numeric(s, Kit.SectionW - Kit.FieldW, y, Kit.FieldW,
+            numPastePartyFullDelay = Kit.Numeric(s, pageW - Kit.FieldW, y, Kit.FieldW,
                 Pastes.PartyFullDelayMin, Pastes.PartyFullDelayMax, 1);
             numPastePartyFullDelay.Value = Pastes.ClampDelay(pastePartyFullDelaySec);
             numPastePartyFullDelay.ValueChanged += delegate
             {
                 pastePartyFullDelaySec = Pastes.ClampDelay(numPastePartyFullDelay.Value);
             };
-            Kit.Unit(s, "sec", Kit.SectionW - Kit.FieldW - Kit.Gap8
+            Kit.Unit(s, "sec", pageW - Kit.FieldW - Kit.Gap8
                 - Kit.TextW("sec", Theme.FontBodyMedium), y);
             y += Kit.ListPitch;
 
             Control briefCap = Kit.Caption(s, "Briefing for newcomers (one sentence a line)", 0, y);
             y = Kit.Bottom(briefCap) + Kit.Gap4;
-            panePastePartyFull = Kit.Pane(s, 0, y, Kit.SectionW, BriefPaneH, false, false);
+            panePastePartyFull = Kit.Pane(s, 0, y, pageW, BriefPaneH, false, false);
             // A pane over 80 px that says nothing while it is empty is a hole in the page, and the
             // scale sweep refuses one (WiringTests OffScale). This one opens at the built-in
             // briefing, so it is only ever empty because he CLEARED it - and then it has to say what
@@ -114,7 +123,7 @@ namespace PoeChatMacro
             };
             y += Kit.ListPitch;
 
-            panePasteBossDead = Kit.Pane(s, 0, y, Kit.SectionW, ShortPaneH, false, false);
+            panePasteBossDead = Kit.Pane(s, 0, y, pageW, ShortPaneH, false, false);
             // Under the 80 px the sweep asks about, but an empty box is just as puzzling at 56 px.
             panePasteBossDead.SetPlaceholder(
                 "по одному предложению в строке - пусто значит \"ничего не писать\"");
@@ -156,13 +165,56 @@ namespace PoeChatMacro
                 + "не вызовет.",
                 470);
             y = Kit.Bottom(linesCap) + Kit.Gap4;
-            paneBossLines = Kit.Pane(s, 0, y, Kit.SectionW, ShortPaneH, false, false);
+            paneBossLines = Kit.Pane(s, 0, y, pageW, ShortPaneH, false, false);
             paneBossLines.Text = bossLinesText == null ? Pastes.BossLinesDefault : bossLinesText;
             paneBossLines.SetPlaceholder("одна фраза в строку - пусто значит \"не срабатывать никогда\"");
             paneBossLines.Inner.TextChanged += delegate
             {
                 bossLinesText = paneBossLines.Text;
             };
+
+            // His own ask: each paste by a bind as well as by itself. The boxes are read by
+            // RebindPasteHotkeys, the same way the levers' boxes are read, so the ask happens in
+            // the ONE place that asks and cannot be forgotten here.
+            y = Kit.Bottom(paneBossLines) + Kit.FormPitch;
+            // The page now outgrows the window, so it carries its own themed bar (Ui.Scroll at the
+            // end). Every row below has to stay clear of that bar, and a key box has to start past
+            // its caption AND the caption's help badge - a badge laid over a control was a shipped
+            // defect, and the layout sweep refuses an overlap.
+            int keyX = 184;
+            int keyW = pageW - keyX;
+            Label fullKeyCap = Kit.Caption(s, "Briefing by a key", 0, y);
+            hkPasteFull = Kit.Hotkey(s, keyX, y, keyW);
+            hkPasteFull.Key = pastePartyFullKey;
+            hkPasteFull.KeyChanged += delegate { RebindHotkeys(); };
+            Kit.Help(s, fullKeyCap,
+                "Отправляет брифинг прямо сейчас, по нажатию - с игрой впереди.\r\n\r\n"
+                + "Галочка выше решает, говорит ли программа его САМА при полной пати. "
+                + "На эту клавишу она не влияет: нажал - сказал.\r\n\r\n"
+                + "Если брифинг уже ждёт своей задержки, нажатие говорит его сейчас "
+                + "и отменяет ожидание - пати не услышит его дважды.\r\n\r\n"
+                + "По умолчанию клавиша не назначена.",
+                470);
+            y += Kit.FormPitch;
+
+            Label bossKeyCap = Kit.Caption(s, "Boss line by a key", 0, y);
+            hkPasteBoss = Kit.Hotkey(s, keyX, y, keyW);
+            hkPasteBoss.Key = pasteBossDeadKey;
+            hkPasteBoss.KeyChanged += delegate { RebindHotkeys(); };
+            Kit.Help(s, bossKeyCap,
+                "Отправляет \"заходите\" прямо сейчас, по нажатию.\r\n\r\n"
+                + "Пригодится, когда босс умер, а фраза не поймалась - или когда "
+                + "позвать надо раньше.\r\n\r\n"
+                + "Двухминутная тишина после ручной отправки отсчитывается заново, "
+                + "чтобы автоматика не повторила то же самое следом.\r\n\r\n"
+                + "По умолчанию клавиша не назначена.",
+                470);
+
+            // Measured last, like the widgets page's: the bar reads the rows above it, and is TOLD
+            // what it measured. Without the telling its content height stays 0, Needed() is false,
+            // the page does not scroll at all - and the rows below the fold are simply unreachable.
+            ShadScroll bar = Ui.Scroll(s);
+            bar.AfterLayoutMeasured(Kit.PadY);
         }
     }
 }

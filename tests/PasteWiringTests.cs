@@ -58,6 +58,7 @@ namespace PoeChatMacro
             ASpeakingPlayerIsNotTheBoss();
             TheSameBarkTwiceIsOneDeath();
             TheWindowKeyIsBoundAndAskedFor();
+            ThePastesCanBeSentByABind();
             TheCollectKeyIsAskedForToo();
         }
 
@@ -869,6 +870,58 @@ namespace PoeChatMacro
         // Read, not pressed: registering a global hotkey in a suite would take a key off the owner.
         // What is read is the CALL SITE, because that is the thing that was missing - both of these
         // methods existed and compiled for releases while nothing called either.
+
+        // His own ask: the two pastes must be sendable BY HAND as well as automatically - a bind
+        // for each, pressed with the game in front. The whole chain is pinned here, not just the
+        // saving of a key: a bind that is stored and never registered is the defect this project
+        // has shipped eight times.
+        private static void ThePastesCanBeSentByABind()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                Panel section = TestKit.SettingsSection(f, "Pastes");
+                HotkeyBox full = (HotkeyBox)Get(f, "hkPasteFull");
+                HotkeyBox boss = (HotkeyBox)Get(f, "hkPasteBoss");
+                TestKit.Ok(full != null, "the briefing has a key box");
+                TestKit.Ok(boss != null, "and so has the boss line");
+                if (full == null || boss == null) return;
+                TestKit.Ok(TestKit.IsDescendant(full, section), "the briefing's box is on the Pastes page");
+                TestKit.Ok(TestKit.IsDescendant(boss, section), "and the boss line's box too");
+                TestKit.Eq(full.Key, Keys.None, "both unbound out of the box");
+                TestKit.Eq(boss.Key, Keys.None, "- the boss one as well");
+
+                full.Key = Keys.F10;
+                boss.Key = Keys.F11;
+                Settings saved = (Settings)Call(f, "CaptureSettings");
+                TestKit.Eq(saved.PastePartyFullKey, (int)Keys.F10, "the briefing's key is saved");
+                TestKit.Eq(saved.PasteBossDeadKey, (int)Keys.F11, "and the boss line's key");
+
+                // And back out of a profile, or he loses his binds on the next load.
+                MainForm g = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+                try
+                {
+                    Settings cfg = new Settings();
+                    cfg.PastePartyFullKey = (int)Keys.F10;
+                    cfg.PasteBossDeadKey = (int)Keys.F11;
+                    Call(g, "AdoptInviteSettings", cfg);
+                    TestKit.Eq(Get(g, "pastePartyFullKey"), Keys.F10, "a loaded profile brings the briefing's key back");
+                    TestKit.Eq(Get(g, "pasteBossDeadKey"), Keys.F11, "and the boss line's");
+                }
+                finally { g.Dispose(); }
+            }
+            finally { f.Dispose(); }
+
+            string src = TestKit.FormSource();
+            if (src == null) { TestKit.Skip("the form's sources", "not next to the suite"); return; }
+            TestKit.Ok(Has(src, "RebindPasteHotkeys()"), "RebindPasteHotkeys is defined");
+            TestKit.Ok(Calls(src, "RebindPasteHotkeys") >= 1,
+                "and RebindHotkeys asks for it - the binds are REGISTERED, not merely saved");
+            TestKit.Ok(Has(src, "PasteHotkey(id)"), "and WndProc hands the press to PasteHotkey");
+            TestKit.Ok(Has(src, "UnregisterHotKey(Handle, HK_PASTE_FULL)")
+                && Has(src, "UnregisterHotKey(Handle, HK_PASTE_BOSS)"),
+                "and a rebind gives both old keys back");
+        }
 
         private static void TheWindowKeyIsBoundAndAskedFor()
         {

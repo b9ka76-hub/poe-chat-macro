@@ -347,6 +347,7 @@ namespace PoeChatMacro
 
         // Their rows, built by BuildSettingsPastes in Page.SettingsPastes.cs.
         private ShadCheck chkPastePartyFull, chkPasteBossDead;
+        private HotkeyBox hkPasteFull, hkPasteBoss;
         private ShadInput panePastePartyFull, panePasteBossDead, paneBossLines;
         private ShadNumeric numPastePartyFullDelay;
 
@@ -402,6 +403,28 @@ namespace PoeChatMacro
         /// <summary>The party filled. Called from ApplyInviteAction, on the watcher's path, beside
         /// AnnouncePartyFull - the engine raises PartyFilled once a round, so this counts nothing of
         /// its own.</summary>
+        /// <summary>A bind was pressed. The automatic switch is NOT consulted: it says whether the
+        /// program speaks by itself, not whether the owner may. The quiet window is not consulted
+        /// either - he pressed the key, so he means now. Everything else is the ordinary road: an
+        /// empty box still says so in the journal, and the strict window test still refuses to type
+        /// into anything that is not the game.</summary>
+        private void SayPasteByHand(string which)
+        {
+            J(Journal.Say, "paste " + which + " asked for by the bind");
+            if (which == "boss dead")
+            {
+                bossPasteSaid = DateTime.UtcNow;
+                SayPaste("boss dead", Pastes.TextOr(pasteBossDeadText, Pastes.BossDeadDefault));
+            }
+            else
+            {
+                // A briefing said by hand also cancels one that was waiting, or the party would
+                // hear it twice - once now and once when the delay runs out.
+                DropPartyFullPaste("said by the bind");
+                SayPaste("party full", Pastes.TextOr(pastePartyFullText, Pastes.PartyFullDefault));
+            }
+        }
+
         private void SayPartyFullPaste()
         {
             if (!pastePartyFullOn) return;
