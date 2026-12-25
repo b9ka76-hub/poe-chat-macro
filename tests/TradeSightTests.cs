@@ -199,6 +199,9 @@ namespace PoeChatMacro
             { note = ""; return false; }
             public string ReadLine(int x, int y, int w, int h, out string note)
             { note = ""; return null; }
+
+            public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+            { note = ""; return null; }
         }
 
         private sealed class BlackEyes : IScreenText
@@ -209,6 +212,9 @@ namespace PoeChatMacro
             public bool Confirm(int x, int y, int w, int h, string e, out string note)
             { note = ""; return false; }
             public string ReadLine(int x, int y, int w, int h, out string note)
+            { note = ""; return null; }
+
+            public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
             { note = ""; return null; }
         }
 

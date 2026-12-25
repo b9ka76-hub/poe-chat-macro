@@ -32,6 +32,27 @@ namespace PoeChatMacro
         // reason on a refusal, the confidence on a reading.
         string ReadLine(int x, int y, int w, int h, out string note);
 
+        // The line as read EVEN WHEN the reader refused it - its refusal
+        // carries the reading it refused, and this hands that reading back
+        // instead of dropping it. Only null when there was no text at all.
+        //
+        // This is safe for ONE job and one only: looking for a phrase that is
+        // known in advance. Measured on another player's 1920x1080 frame of
+        // the party-invite plate: the reader read his caption as "SENT A
+        // PARTYINVITE" - one missing space - and then threw the whole reading
+        // away as "low confidence", so the plate was never found however
+        // generous the phrase matching above it was. Six of that frame's ten
+        // candidate rows came back null the same way, on readings that are
+        // plainly correct English.
+        //
+        // When the phrase is known, a bounded edit distance against it IS the
+        // confidence test, and a stricter one than the reader's own: a wrong
+        // plate would have to be read as almost exactly this caption. A NAME
+        // is the opposite case - it is acted on as typed, nothing to compare
+        // it with, and I for l is a different player - so the name keeps the
+        // strict path and this call is never used for it.
+        string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note);
+
         // The raw grey rectangle, or null and a reason. Promote needs the
         // pixels, not a reading: the menu's entries are centred on a plate
         // whose width depends on the member's name, so the rectangle to read
@@ -181,6 +202,40 @@ namespace PoeChatMacro
             }
         }
 
+        // The reading the reader refused, handed back instead of dropped.
+        // See IScreenText.ReadLineEvenIfUnsure for when this may be used.
+        public string ReadLineEvenIfUnsure(byte[] grey, int w, int h, out string note)
+        {
+            note = "";
+            if (!Available) { note = why; return null; }
+            if (grey == null) { note = "нет картинки"; return null; }
+
+            try
+            {
+                PoeOcr.ReadResult r = reader.Read(grey, w, h,
+                    PoeOcr.GameTextReader.GeneralConfMin, PoeOcr.GameTextReader.GeneralGapMax);
+                bool empty = r.Text == null || r.Text.Trim().Length == 0;
+                // The heartbeat counts a reading we USE as a reading: eyes
+                // that keep returning text are not the eyes it watches for.
+                Counted(empty);
+                if (empty)
+                {
+                    note = (r.Refused ? r.Reason : "пусто");
+                    return null;
+                }
+                note = r.Refused
+                    ? "несмотря на отказ (" + r.Reason + "), conf " + r.MinCharConf.ToString("0.000")
+                    : "conf " + r.MinCharConf.ToString("0.000");
+                return r.Text;
+            }
+            catch (Exception ex)
+            {
+                Counted(true);
+                note = "чтение сорвалось: " + ex.Message;
+                return null;
+            }
+        }
+
         // A refused reading goes into the journal only as evidence, so it is
         // kept short and kept on one line.
         public static string Short(string s)
@@ -289,6 +344,14 @@ namespace PoeChatMacro
             byte[] grey = Grab(x, y, w, h, out gw, out gh, out note);
             if (grey == null) return null;
             return eyes.ReadLine(grey, gw, gh, out note);
+        }
+
+        public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+        {
+            int gw, gh;
+            byte[] grey = Grab(x, y, w, h, out gw, out gh, out note);
+            if (grey == null) return null;
+            return eyes.ReadLineEvenIfUnsure(grey, gw, gh, out note);
         }
     }
 }

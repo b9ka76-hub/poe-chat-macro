@@ -646,6 +646,12 @@ namespace PoeChatMacro
                 return null;
             }
 
+            public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+            {
+                note = "";
+                return null;
+            }
+
             public byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string note)
             {
                 Rectangle r = new Rectangle(x, y, w, h);

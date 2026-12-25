@@ -690,6 +690,8 @@ namespace PoeChatMacro
             public int X1;
             public int CentreY;
             public string Text;
+            public bool Dim;
+            public bool Unsure;
         }
 
         private readonly List<Line> lines = new List<Line>();
@@ -711,6 +713,34 @@ namespace PoeChatMacro
             lines.Add(l);
         }
 
+        // The same line as a dimmer screen draws it. Measured on another
+        // player's screenshot of the SAME plate: the caption's ink peaks at
+        // 76-84 instead of the owner's 107, and at Promote.Ink (70) the one
+        // 126 px run the old code demanded falls apart into runs of 26, 1, 1,
+        // 4 and 57 px. Here that is drawn as ink just over the threshold with
+        // holes under it wider than Promote.LetterGap, which is the same thing
+        // for every piece of code that hunts for a continuous run.
+        public void PutDim(string text, int x0, int x1, int centreY)
+        {
+            Line l = new Line();
+            l.X0 = x0; l.X1 = x1; l.CentreY = centreY; l.Text = text; l.Dim = true;
+            lines.Add(l);
+        }
+
+        // A line the READER refuses, though it read it: "low confidence",
+        // "possible missing character", "unstable" - the refusals measured all
+        // over another player's real frame, on readings that are plainly
+        // correct. A box holding one of these gives nothing to ReadLine and
+        // gives the text to ReadLineEvenIfUnsure. dim says it is faintly drawn
+        // as well, which is the real frame's case.
+        public void PutUnsure(string text, int x0, int x1, int centreY, bool dim)
+        {
+            Line l = new Line();
+            l.X0 = x0; l.X1 = x1; l.CentreY = centreY; l.Text = text;
+            l.Dim = dim; l.Unsure = true;
+            lines.Add(l);
+        }
+
         public byte[] Grab(int x, int y, int w, int h, out int gotW, out int gotH, out string note)
         {
             note = ""; gotW = 0; gotH = 0;
@@ -726,7 +756,10 @@ namespace PoeChatMacro
                     for (int lx = l.X0; lx <= l.X1; lx++)
                     {
                         int rx = lx - x;
-                        if (rx >= 0 && rx < w) b[ry * w + rx] = 200;
+                        if (rx < 0 || rx >= w) continue;
+                        if (!l.Dim) { b[ry * w + rx] = 200; continue; }
+                        // 14 px of faint ink, then 12 px under the threshold
+                        b[ry * w + rx] = (byte)((lx - l.X0) % 26 < 14 ? 80 : 60);
                     }
                 }
             }
@@ -762,12 +795,44 @@ namespace PoeChatMacro
             return true;
         }
 
+        // Everything the box holds, left to right, the way a reader given a
+        // rectangle with two words in it returns both: the plate's caption is
+        // now read together with the account in front of it, in one reading.
         public string ReadLine(int x, int y, int w, int h, out string note)
         {
-            Line l = At(x, y, w, h);
-            if (l == null) { note = "low confidence"; return null; }
+            List<Line> inside = Inside(x, y, w, h);
+            for (int i = 0; i < inside.Count; i++)
+                if (inside[i].Unsure) { note = "low confidence"; return null; }
+            return Joined(inside, out note);
+        }
+
+        // The same box, and the reading even when the reader refused it.
+        public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+        {
+            return Joined(Inside(x, y, w, h), out note);
+        }
+
+        private List<Line> Inside(int x, int y, int w, int h)
+        {
+            List<Line> inside = new List<Line>();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                Line l = lines[i];
+                if (l.CentreY < y || l.CentreY >= y + h) continue;
+                if (l.X0 < x || l.X1 > x + w - 1) continue;
+                inside.Add(l);
+            }
+            inside.Sort(delegate(Line a, Line b) { return a.X0 - b.X0; });
+            return inside;
+        }
+
+        private static string Joined(List<Line> inside, out string note)
+        {
+            if (inside.Count == 0) { note = "low confidence"; return null; }
+            string text = "";
+            for (int i = 0; i < inside.Count; i++) text += (i > 0 ? " " : "") + inside[i].Text;
             note = "conf 0.990";
-            return l.Text;
+            return text;
         }
     }
 }

@@ -82,6 +82,14 @@ namespace PoeChatMacro
             return model.ReadLine(c, gw, gh, out note);
         }
 
+        public string ReadLineEvenIfUnsure(int x, int y, int w, int h, out string note)
+        {
+            int gw, gh;
+            byte[] c = Crop(x, y, w, h, out gw, out gh);
+            if (c == null) { note = "прямоугольник вне кадра"; return null; }
+            return model.ReadLineEvenIfUnsure(c, gw, gh, out note);
+        }
+
         // Loads a PNG the way the live grab would see it. Returns null if the
         // file is not there: the frames live in a git-ignored folder because
         // they carry other players' names, so a test that needs one skips.

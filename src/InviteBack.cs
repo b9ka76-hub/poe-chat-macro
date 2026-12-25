@@ -282,7 +282,10 @@ namespace PoeChatMacro
         // once in the instant before the click that sends the invite. The
         // party can fill while the context menu is opening, and the sixth
         // invite is a slot he paid for.
-        public const double InviteBackEverySeconds = 4.0;
+        // Once a second. It was four, which is three seconds of a buyer
+        // staring at an unanswered invite; the reading costs about 300 ms of
+        // one poll (see InviteNotice.MaxReads), so a second is affordable.
+        public const double InviteBackEverySeconds = 1.0;
 
         public static bool MayRun(bool on, bool roundLive, bool partyFull, bool foreground,
                                   bool haveNotice, DateTime now, DateTime lastTry,
