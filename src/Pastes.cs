@@ -403,15 +403,40 @@ namespace PoeChatMacro
         /// <summary>The party filled. Called from ApplyInviteAction, on the watcher's path, beside
         /// AnnouncePartyFull - the engine raises PartyFilled once a round, so this counts nothing of
         /// its own.</summary>
+        /// A press is NOT one press. Windows repeats a global hotkey while the key is held, and a
+        /// paste is six messages, so the first release of this bind sent them in a flood: 35 presses
+        /// in three minutes, some 0.2 s apart, the queue going stale behind them (the owner, 2026-12-25).
+        /// So a paste said by hand holds its own key quiet for a while afterwards. Shorter than the
+        /// boss bark's two minutes, because a second DELIBERATE press is a thing he may really want -
+        /// but long enough that a held key, a double tap or a stuck key cannot reach the party.
+        private const int ByHandQuietMs = 15000;
+        private DateTime fullSaidByHand = DateTime.MinValue;
+        private DateTime bossSaidByHand = DateTime.MinValue;
+
         /// <summary>A bind was pressed. The automatic switch is NOT consulted: it says whether the
-        /// program speaks by itself, not whether the owner may. The quiet window is not consulted
-        /// either - he pressed the key, so he means now. Everything else is the ordinary road: an
-        /// empty box still says so in the journal, and the strict window test still refuses to type
-        /// into anything that is not the game.</summary>
+        /// program speaks by itself, not whether the owner may. Everything else is the ordinary road:
+        /// an empty box still says so in the journal, and the strict window test still refuses to
+        /// type into anything that is not the game.</summary>
         private void SayPasteByHand(string which)
         {
+            bool boss = which == "boss dead";
+            DateTime now = DateTime.UtcNow;
+            DateTime last = boss ? bossSaidByHand : fullSaidByHand;
+            double since = (now - last).TotalMilliseconds;
+            if (last != DateTime.MinValue && since >= 0 && since < ByHandQuietMs)
+            {
+                // Said out loud, because a key that does nothing is the other half of this defect:
+                // he has to be able to see WHY the paste did not go out.
+                J(Journal.Say, "paste " + which + " by the bind held back: "
+                    + ((int)(since / 1000.0)).ToString(CultureInfo.InvariantCulture)
+                    + " s since the last one, the key stays quiet for "
+                    + (ByHandQuietMs / 1000).ToString(CultureInfo.InvariantCulture) + " s");
+                return;
+            }
+            if (boss) bossSaidByHand = now; else fullSaidByHand = now;
+
             J(Journal.Say, "paste " + which + " asked for by the bind");
-            if (which == "boss dead")
+            if (boss)
             {
                 bossPasteSaid = DateTime.UtcNow;
                 SayPaste("boss dead", Pastes.TextOr(pasteBossDeadText, Pastes.BossDeadDefault));

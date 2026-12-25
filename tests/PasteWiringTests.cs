@@ -59,6 +59,7 @@ namespace PoeChatMacro
             TheSameBarkTwiceIsOneDeath();
             TheWindowKeyIsBoundAndAskedFor();
             ThePastesCanBeSentByABind();
+            AHeldBindCannotFloodTheParty();
             TheCollectKeyIsAskedForToo();
         }
 
@@ -875,6 +876,52 @@ namespace PoeChatMacro
         // for each, pressed with the game in front. The whole chain is pinned here, not just the
         // saving of a key: a bind that is stored and never registered is the defect this project
         // has shipped eight times.
+        // 2026-12-25, from his own journal: the first build with these binds sent 35 pastes in three
+        // minutes, some 0.2 s apart - Windows repeats a global hotkey while the key is held, and one
+        // paste is six messages. A press that comes too soon after the last one must be REFUSED, and
+        // must say so, while a press after the quiet window is still obeyed.
+        private static void AHeldBindCannotFloodTheParty()
+        {
+            MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
+            try
+            {
+                // A const is static: Get reads instance fields only.
+                FieldInfo qf = typeof(MainForm).GetField("ByHandQuietMs",
+                    BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                TestKit.Ok(qf != null, "the quiet window is a named constant, not a number in the code");
+                if (qf == null) return;
+                int quiet = (int)qf.GetValue(null);
+                TestKit.Ok(quiet >= 5000, "the quiet window is long enough to outlast a held key [" + quiet + " ms]");
+
+                // Nothing said yet: the first press is obeyed, whatever the automatic switch says.
+                Call(f, "SayPasteByHand", "party full");
+                DateTime first = (DateTime)Get(f, "fullSaidByHand");
+                TestKit.Ok(first != DateTime.MinValue, "the first press is obeyed and remembered");
+
+                // The repeat Windows sends while the key is held must change nothing.
+                Call(f, "SayPasteByHand", "party full");
+                TestKit.Eq((DateTime)Get(f, "fullSaidByHand"), first,
+                    "a press inside the quiet window is refused - the party is not flooded");
+
+                // The two binds are quiet on their OWN clocks: the boss line is not silenced by the
+                // briefing, or one key would mute the other.
+                Call(f, "SayPasteByHand", "boss dead");
+                TestKit.Ok((DateTime)Get(f, "bossSaidByHand") != DateTime.MinValue,
+                    "the boss key has its own quiet window, not the briefing's");
+
+                // And the window really ends: pushed into the past, the next press is obeyed.
+                // Compared against the PAST stamp, not against `first`: the two calls above can
+                // land in one tick of DateTime.UtcNow (about 16 ms), and "greater than first"
+                // would then fail for a clock reason and tell us nothing about the guard.
+                DateTime past = DateTime.UtcNow.AddMilliseconds(-(quiet + 1000));
+                Set(f, "fullSaidByHand", past);
+                Call(f, "SayPasteByHand", "party full");
+                TestKit.Ok((DateTime)Get(f, "fullSaidByHand") > past,
+                    "once the window has passed, the key works again");
+            }
+            finally { f.Dispose(); }
+        }
+
         private static void ThePastesCanBeSentByABind()
         {
             MainForm f = (MainForm)Activator.CreateInstance(typeof(MainForm), true);
